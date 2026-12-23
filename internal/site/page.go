@@ -66,7 +66,7 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 	switch code {
 	case "linked", "saved", "needs_choice", "yandex_forbidden":
 		fits = linked
-	case "needs_basket", "choose_address":
+	case "needs_basket":
 		fits = linked && s.cfg.Ordering
 	case "needs_limit":
 		fits = linked && s.cfg.Ordering && rec.Settings.Ordering && rec.Settings.Limit == nil
