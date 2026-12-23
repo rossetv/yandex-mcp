@@ -235,7 +235,7 @@ func cartBill(total, bag string) string {
 		  "subtotal":"1801.50","promo_subtotal":"450.75","item_options":[],
 		  "place_menu_item":{"available":true,"in_stock":2,"is_catch_weight":true,"weight_data":{"price_per_kg":"353","quantim_value_g":500}}},
 		 {"id":2,"item_id":0,"public_id":"p-2","name":"Kefir","quantity":1,"decimal_price":"524","subtotal":"524",
-		  "place_menu_item":{"available":false,"adult":true}}],
+		  "place_menu_item":{"available":false,"adult":true,"labels":["need_verification"]}}],
 		"charges":[{"title":"A bag","cost":"` + bag + `","type":"delivery"},{"title":"Courier","cost":"1 610,50 $SIGN$$CURRENCY$","type":"delivery"}],
 		"additional_payments":[{"amount":{"amount":"25 $SIGN$$CURRENCY$"},"title":{"text":"A bag"},"type":"delivery_fee"}],
 		"expenses_holding":{"title":"Running the service","holding_amount":1099,"description":"d"},
@@ -279,7 +279,7 @@ func TestCartBillIsReadExactly(t *testing.T) {
 		Lines: []CartLine{
 			{ID: "9223441683084", ItemID: "p-1", Name: "Plums", Quantity: 3, UnitPrice: cartKZT(15025), Total: cartKZT(45075),
 				Weight: &Weight{StepGrams: 500, PerKg: cartKZT(35300)}},
-			{ID: "2", ItemID: "p-2", Name: "Kefir", Quantity: 1, UnitPrice: cartKZT(52400), Total: cartKZT(52400), Adult: true},
+			{ID: "2", ItemID: "p-2", Name: "Kefir", Quantity: 1, UnitPrice: cartKZT(52400), Total: cartKZT(52400), Adult: true, NeedsDocs: true},
 		},
 		Charges: []Charge{{"A bag", cartKZT(2500), ChargeOther}, {"Courier", cartKZT(161050), ChargeDelivery},
 			{"Running the service", cartKZT(109900), ChargeService}},
@@ -312,15 +312,31 @@ func TestCartChargeIsReadOnlyFromItsTemplate(t *testing.T) {
 	t.Parallel()
 	const tpl = " $SIGN$$CURRENCY$"
 	for text, want := range map[string]int64{"25" + tpl: 2500, "1099" + tpl: 109900, "12 345" + tpl: 1234500,
-		"1\u00a0099" + tpl: 109900, "1\u202f099.5" + tpl: 109950, "0,05\u00a0$SIGN$$CURRENCY$": 5} {
+		"1\u00a0099" + tpl: 109900, "1\u202f099.5" + tpl: 109950, "0,05\u00a0$SIGN$$CURRENCY$": 5,
+		"1,500.00" + tpl: 150000, "1.500,5" + tpl: 150050, "12,345,678.90" + tpl: 1234567890, "1 500,00" + tpl: 150000} {
 		if got, err := cartAmount(text, "KZT"); err != nil || got != cartKZT(want) {
 			t.Errorf("%q: %v %v", text, got, err)
 		}
 	}
-	for _, text := range []string{"", "25", "25 ₸", "free" + tpl, "-25" + tpl, "1,099.00" + tpl, "10 99" + tpl, "25" + tpl + " x", "0.001" + tpl} {
-		if got, _, err := cartRead(t, cartBill("3699.25", text)); err == nil {
-			t.Errorf("%q was read: %+v", text, got.Charges)
+	// A comma or a point before three digits may mark thousands or decimals.
+	for _, text := range []string{"", "25", "25 ₸", "free" + tpl, "-25" + tpl, "10 99" + tpl, "25" + tpl + " x", "0.001" + tpl,
+		"1,500" + tpl, "1.500" + tpl, "1 500,000" + tpl, "1,500,000" + tpl, "1.500.00" + tpl, "1,50.00" + tpl, "25.0000" + tpl} {
+		if got, err := cartAmount(text, "KZT"); err == nil {
+			t.Errorf("%q was read as %v", text, got)
 		}
+	}
+}
+
+func TestCartChargeThatCannotBeReadIsLeftToTheUnitemisedRest(t *testing.T) {
+	t.Parallel()
+	body := strings.Replace(cartBill("3699.25", "1,500 $SIGN$$CURRENCY$"), `"holding_amount":1099`, `"holding_amount":"free"`, 1)
+	got, _, err := cartRead(t, body)
+	want := []Charge{{"Courier", cartKZT(161050), ChargeDelivery}, {"Not itemised by Yandex", cartKZT(112400), ChargeOther}}
+	if err != nil || got.Total != cartKZT(369925) || !slices.Equal(got.Charges, want) {
+		t.Errorf("total=%v charges=%+v %v", got.Total, got.Charges, err)
+	}
+	if got, _, err := cartRead(t, cartBill("1,500", "25 $SIGN$$CURRENCY$")); err == nil {
+		t.Errorf("a basket with an unreadable total was read: %v", got.Total)
 	}
 }
 

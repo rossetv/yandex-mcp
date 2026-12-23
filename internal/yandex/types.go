@@ -58,17 +58,16 @@ type Weight struct {
 // Item is a shop's product or a restaurant's dish.
 type Item struct {
 	// ID is the public UUID of a shop's product and the numeric id of a restaurant's dish.
-	ID        string        `json:"id"`
-	Name      string        `json:"name"`
-	Price     Money         `json:"price"`
-	OldPrice  *Money        `json:"old_price,omitempty"`
-	Size      string        `json:"size,omitempty"`
-	InStock   *int          `json:"in_stock,omitempty"` // nil when Yandex does not count it
-	Adult     bool          `json:"adult,omitempty"`
-	NeedsDocs bool          `json:"needs_documents,omitempty"`
-	Weight    *Weight       `json:"weight,omitempty"`
-	ImageURL  string        `json:"image_url,omitempty"`
-	Groups    []OptionGroup `json:"option_groups,omitempty"`
+	ID       string        `json:"id"`
+	Name     string        `json:"name"`
+	Price    Money         `json:"price"`
+	OldPrice *Money        `json:"old_price,omitempty"`
+	Size     string        `json:"size,omitempty"`
+	InStock  *int          `json:"in_stock,omitempty"` // nil when Yandex does not count it
+	Adult    bool          `json:"adult,omitempty"`
+	Weight   *Weight       `json:"weight,omitempty"`
+	ImageURL string        `json:"image_url,omitempty"`
+	Groups   []OptionGroup `json:"option_groups,omitempty"`
 }
 
 // OptionGroup is one set of choices of an item. Min and Max count how many are taken, repeats included.
@@ -133,6 +132,8 @@ type CartLine struct {
 	Available bool     `json:"available"`
 	Weight    *Weight  `json:"weight,omitempty"`
 	Adult     bool     `json:"adult,omitempty"`
+	// NeedsDocs says the courier checks a document before handing the goods over.
+	NeedsDocs bool `json:"needs_documents,omitempty"`
 }
 
 // ChargeKind says what a charge is for, so that nothing has to tell it by its title.

@@ -176,7 +176,10 @@ func (co Checkout) Offer(cardID string, speed Speed) (Offer, error) {
 	offered := false
 	var usable []wireOffer
 	for _, o := range co.offers {
-		if o.Pay.Type != "card" || o.Pay.ID != cardID || o.Receiving.Type != "native" || mappingSpeeds[o.Receiving.Mapping] != speed {
+		if o.Pay.Type != "card" || o.Pay.ID != cardID || o.Receiving.Type != "native" {
+			continue
+		}
+		if s, known := mappingSpeeds[o.Receiving.Mapping]; !known || s != speed {
 			continue
 		}
 		offered = true
@@ -210,7 +213,8 @@ func (co Checkout) Offer(cardID string, speed Speed) (Offer, error) {
 		}
 		*m.to = amount
 	}
-	if o.RequestID == "" {
+	// The bank holds the price or more; less means the two are not what they are taken for.
+	if o.RequestID == "" || o.Hold.Amount < o.Total.Amount {
 		return Offer{}, &shapeError{}
 	}
 	return o, nil

@@ -104,7 +104,7 @@ func TestExactlyOneOfferMustBeLeft(t *testing.T) {
 	t.Parallel()
 	one := offerJSON("a", "card-1", "delivery", "2393.00", "")
 	other := offerJSON("b", "card-2", "delivery", "2393.00", "")
-	fast := offerJSON("fast", "card-1", "priority_delivery", "2600.00", "")
+	fast := offerJSON("fast", "card-1", "priority_delivery", "2450.00", "")
 	change := func(from, to string) string { return strings.Replace(one, from, to, 1) }
 	for name, x := range map[string]struct {
 		offers []string
@@ -132,17 +132,28 @@ func TestExactlyOneOfferMustBeLeft(t *testing.T) {
 	}
 }
 
+func TestAnOfferNobodyNamedIsNeverChosen(t *testing.T) {
+	t.Parallel()
+	co := checkoutOf(t, checkoutJSON(offerJSON("a", "card-1", "scheduled", "1", ""), offerJSON("b", "card-1", "delivery", "1", "")))
+	for _, speed := range []Speed{"", "scheduled"} {
+		if o, err := co.Offer("", speed); !errors.Is(err, ErrSpeedNotOffered) {
+			t.Errorf("speed %q: chose %q, %v", speed, o.RequestID, err)
+		}
+	}
+}
+
 func TestAnOfferWithAMissingAmountIsAnErrorAndNotZero(t *testing.T) {
 	t.Parallel()
 	good := offerJSON("a", "card-1", "delivery", "2393.00", "")
 	for name, body := range map[string]string{
-		"no cost":          checkoutJSON(strings.Replace(good, `"costForCustomer":{"value":"2393.00"},`, ``, 1)),
-		"null hold":        checkoutJSON(strings.Replace(good, `{"value":"2500.50"}`, `null`, 1)),
-		"empty fee":        checkoutJSON(strings.Replace(good, `{"value":"99"}`, `{}`, 1)),
-		"null delivery":    checkoutJSON(strings.Replace(good, `"310.00"`, `null`, 1)),
-		"no currency":      strings.Replace(checkoutJSON(good), `{"code":"KZT"}`, `{}`, 1),
-		"no request id":    checkoutJSON(strings.Replace(good, `"requestId":"cart.a",`, ``, 1)),
-		"a negative value": checkoutJSON(strings.Replace(good, `"310.00"`, `"-1"`, 1)),
+		"no cost":                checkoutJSON(strings.Replace(good, `"costForCustomer":{"value":"2393.00"},`, ``, 1)),
+		"null hold":              checkoutJSON(strings.Replace(good, `{"value":"2500.50"}`, `null`, 1)),
+		"empty fee":              checkoutJSON(strings.Replace(good, `{"value":"99"}`, `{}`, 1)),
+		"null delivery":          checkoutJSON(strings.Replace(good, `"310.00"`, `null`, 1)),
+		"no currency":            strings.Replace(checkoutJSON(good), `{"code":"KZT"}`, `{}`, 1),
+		"no request id":          checkoutJSON(strings.Replace(good, `"requestId":"cart.a",`, ``, 1)),
+		"a negative value":       checkoutJSON(strings.Replace(good, `"310.00"`, `"-1"`, 1)),
+		"a hold below the price": checkoutJSON(strings.Replace(good, `"2500.50"`, `"2392.99"`, 1)),
 	} {
 		if o, err := checkoutOf(t, body).Offer("", SpeedStandard); err == nil {
 			t.Errorf("%s: gave %+v", name, o)

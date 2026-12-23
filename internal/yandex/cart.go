@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -56,17 +57,24 @@ type cartCountry struct {
 	} `json:"currency"`
 }
 
-// cartAmountRE is how a charge is written: a number and then a template for the currency's sign.
-var cartAmountRE = regexp.MustCompile(`^([0-9]+|[0-9]{1,3}(?:[ \x{a0}\x{202f}][0-9]{3})+)(?:[.,]([0-9]+))?[ \x{a0}\x{202f}]\$SIGN\$\$CURRENCY\$$`)
+// cartAmountRE is how a charge is written: a number and then a template for the currency's sign. A comma
+// or a point before three digits may mark thousands or decimals, so it is read only when the other mark
+// follows and settles it.
+var cartAmountRE = regexp.MustCompile(`^(?:` +
+	`([0-9]+|[0-9]{1,3}(?:[ \x{a0}\x{202f}][0-9]{3})+)(?:[.,]([0-9]{1,2}))?` +
+	`|([0-9]{1,3}(?:,[0-9]{3})+)\.([0-9]{1,2})` +
+	`|([0-9]{1,3}(?:\.[0-9]{3})+),([0-9]{1,2})` +
+	`)[ \x{a0}\x{202f}]\$SIGN\$\$CURRENCY\$$`)
 
 func cartAmount(text, currency string) (Money, error) {
 	m := cartAmountRE.FindStringSubmatch(text)
 	if m == nil {
 		return Money{}, errBadAmount
 	}
-	number := strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "").Replace(m[1])
-	if m[2] != "" {
-		number += "." + m[2]
+	// Only one of the three forms matched, so the others' groups are empty.
+	number := strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "", ",", "", ".", "").Replace(m[1] + m[3] + m[5])
+	if frac := m[2] + m[4] + m[6]; frac != "" {
+		number += "." + frac
 	}
 	return ParseMoney(number, currency)
 }
@@ -124,12 +132,13 @@ type cartLineWire struct {
 		} `json:"group_options"`
 	} `json:"item_options"`
 	Menu struct {
-		Available  *bool `json:"available"`
-		Adult      bool  `json:"adult"`
-		InStock    *int  `json:"in_stock"`
-		Left       int   `json:"available_quantity"`
-		Short      int   `json:"out_of_stock_quantity"`
-		ByWeight   bool  `json:"is_catch_weight"`
+		Available  *bool    `json:"available"`
+		Adult      bool     `json:"adult"`
+		Labels     []string `json:"labels"`
+		InStock    *int     `json:"in_stock"`
+		Left       int      `json:"available_quantity"`
+		Short      int      `json:"out_of_stock_quantity"`
+		ByWeight   bool     `json:"is_catch_weight"`
 		WeightData struct {
 			PerKg      cartText `json:"price_per_kg"`
 			PromoPerKg cartText `json:"promo_price_per_kg"`
@@ -278,8 +287,11 @@ func readCart(slug string, w *cartWire) (Cart, error) {
 	out.Delivery, out.Discount, out.MinOrder = orZero(w.Delivery), orZero(w.Discount), orZero(w.Requirements.MinOrder)
 	delivery := -1
 	for _, x := range w.Charges {
+		// A charge that cannot be read is left to the rest that is not itemised.
 		amount, err := cartAmount(x.Cost, currency)
-		bad = bad || err != nil
+		if err != nil {
+			continue
+		}
 		// A bag is of the delivery type too and comes first: the fee is the last that equals it.
 		if x.Type == "delivery" && amount == out.Delivery {
 			delivery = len(out.Charges)
@@ -289,8 +301,8 @@ func readCart(slug string, w *cartWire) (Cart, error) {
 	if delivery >= 0 {
 		out.Charges[delivery].Kind = ChargeDelivery
 	}
-	if w.Holding.Amount != "" {
-		out.Charges = append(out.Charges, Charge{Title: w.Holding.Title, Amount: money(w.Holding.Amount), Kind: ChargeService})
+	if fee, err := ParseMoney(w.Holding.Amount, currency); err == nil {
+		out.Charges = append(out.Charges, Charge{Title: w.Holding.Title, Amount: fee, Kind: ChargeService})
 	}
 	for _, v := range w.Requirements.Violated {
 		if v.Message == "" {
@@ -303,7 +315,8 @@ func readCart(slug string, w *cartWire) (Cart, error) {
 		menu := x.Menu
 		line := CartLine{ID: string(x.ID), ItemID: x.PublicID, Name: x.Name, Quantity: x.Quantity,
 			UnitPrice: first(x.PromoPrice, x.Price), Total: first(x.PromoSubtotal, x.Subtotal),
-			Available: menu.Available == nil || *menu.Available, Adult: menu.Adult}
+			Available: menu.Available == nil || *menu.Available, Adult: menu.Adult,
+			NeedsDocs: slices.Contains(menu.Labels, "need_verification")}
 		if out.Kind == KindRestaurant {
 			line.ItemID = string(x.ItemID)
 		}
