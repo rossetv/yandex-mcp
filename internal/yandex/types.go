@@ -171,6 +171,8 @@ type Cart struct {
 	Total      Money      `json:"total"`    // Yandex's own
 	MinOrder   Money      `json:"min_order"`
 	Violations []string   `json:"violations,omitempty"`
+	// UnderMinimum says Yandex counts the goods short of the store's minimum order.
+	UnderMinimum bool `json:"under_minimum,omitempty"`
 	// PricesUpdated is Yandex's own word that prices in this basket have been updated.
 	PricesUpdated bool `json:"prices_updated,omitempty"`
 }

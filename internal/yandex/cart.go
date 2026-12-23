@@ -106,8 +106,9 @@ type cartWire struct {
 	Discount     cartText `json:"decimal_discount"`
 	Total        cartText `json:"decimal_total"`
 	Requirements struct {
-		MinOrder cartText `json:"min_order_cost"`
-		Violated []struct {
+		MinOrder   cartText `json:"min_order_cost"`
+		ToMinOrder cartText `json:"sum_to_min_order"`
+		Violated   []struct {
 			Title   string `json:"title"`
 			Message string `json:"violation_message"`
 		} `json:"violated_constraints"`
@@ -287,6 +288,8 @@ func readCart(slug string, w *cartWire) (Cart, error) {
 	}
 	out.Total = money(w.Total)
 	out.Delivery, out.Discount, out.MinOrder = orZero(w.Delivery), orZero(w.Discount), orZero(w.Requirements.MinOrder)
+	short, err := ParseMoney(w.Requirements.ToMinOrder, currency)
+	out.UnderMinimum = err == nil && short.Amount > 0
 	delivery := -1
 	for _, x := range w.Charges {
 		// A charge that cannot be read is left to the rest that is not itemised.

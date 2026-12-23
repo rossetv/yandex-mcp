@@ -356,3 +356,15 @@ func TestCartRefusalsKeepYandexsCodeAndWords(t *testing.T) {
 		t.Errorf("err=%v", err)
 	}
 }
+
+func TestCartSaysWhenYandexCountsTheGoodsUnderTheMinimum(t *testing.T) {
+	t.Parallel()
+	for written, under := range map[string]bool{`549.25`: true, `"100"`: true, `0`: false, `"0.00"`: false, `null`: false, `"much"`: false} {
+		body := strings.Replace(cartBill("3491.25", "50 $SIGN$$CURRENCY$"), `"min_order_cost":1500,`,
+			`"min_order_cost":1500,"sum_to_min_order":`+written+`,`, 1)
+		got, _, err := cartRead(t, body)
+		if err != nil || got.UnderMinimum != under {
+			t.Errorf("%s: under=%v %v", written, got.UnderMinimum, err)
+		}
+	}
+}
