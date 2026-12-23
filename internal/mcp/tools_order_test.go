@@ -421,3 +421,13 @@ func TestASignInThatEndedIsToldAsLinkAgainAtPrepareAndPlace(t *testing.T) {
 		t.Errorf("%d orders sent", r.sent())
 	}
 }
+
+// The arrival and the link are track_order's to give, so a placed answer sends Claude there.
+func TestAPlacedOrderSaysWhereItsArrivalAndLinkAreFound(t *testing.T) {
+	t.Parallel()
+	_, said, err := resultAnswer(order.Result{Status: order.StatusPlaced, Store: grocer, OrderNr: "111111-222222"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAll(t, said, "call track_order with order_number 111111-222222", "expected arrival", "link")
+}

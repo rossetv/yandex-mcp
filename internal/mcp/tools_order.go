@@ -260,6 +260,9 @@ func resultAnswer(res order.Result) (orderOut, string, error) {
 	switch res.Status {
 	case order.StatusPlaced:
 		said = "The order" + which + sum + " is PLACED."
+		if out.OrderNumber != "" {
+			said += " For its expected arrival and the link to follow it, call track_order with order_number " + out.OrderNumber + "."
+		}
 	case order.StatusWaiting:
 		out.VerifyLink = res.VerifyURL
 		said = "WAITING FOR THE BANK: order" + which + sum + " is made and NOT yet paid. Tell the person their banking app should show a " +
