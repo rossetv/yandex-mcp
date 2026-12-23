@@ -95,7 +95,7 @@
 {{if .Ordering}}
 <section>
 <h2>Ordering</h2>
-{{with .Waiting}}<p class="notice"><b>An order at {{.Store}} is waiting for your bank.</b> Approve {{.Total}} in your banking app. Nothing else can be ordered until it is paid or given up.</p>
+{{with .Waiting}}{{if .GivingUp}}<p class="notice"><b>An order at {{.Store}} is being given up.</b> Do not approve {{.Total}} in your banking app. Nothing else can be ordered until this is settled.</p>{{else}}<p class="notice"><b>An order at {{.Store}} is waiting for your bank.</b> Approve {{.Total}} in your banking app. Nothing else can be ordered until it is paid or given up.</p>{{end}}
 {{end}}{{template "blocked" .}}
 {{if .CheckHistory}}<p class="notice">Check your Yandex Eats order history before you turn ordering on: an earlier record on this server could not be read, so an order you made here before may have gone through.</p>{{end}}
 {{if .CardGone}}<p class="notice">The card you chose{{with .CardLabel}}, {{.}}{{end}} can&#39;t be used any more.</p>{{end}}

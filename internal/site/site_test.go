@@ -431,6 +431,18 @@ func TestAnOrderWaitingForTheBankIsToldAndOnlyItsOwnChoicesStay(t *testing.T) {
 	has(t, g.after(t, "/unlink", nil), true, "Not linked", "Ordering at store Example Market is on hold", "resolve_order")
 }
 
+func TestAnOrderBeingGivenUpIsNotToBeApprovedOnThePage(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.edit(t, func(r *accounts.Record) {
+		r.Attempts = []accounts.Attempt{{Key: "k", Store: "s1", StoreName: "Example Market", State: accounts.AttemptWaiting, OrderNr: "n",
+			Total: yandex.Money{Amount: 239300, Currency: "KZT"}, Outcome: "Yandex Eats refused to cancel the order"}}
+	})
+	body := g.visit(t, alex, "/")
+	has(t, body, true, "An order at Example Market is being given up.", "Do not approve 2,393 KZT")
+	has(t, body, false, "Approve 2,393 KZT", "waiting for your bank")
+}
+
 func TestOnlyAnUnsettledOrderPutsItsStoreOnHold(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, true).linked(t, alex, devyandex.SessionA)

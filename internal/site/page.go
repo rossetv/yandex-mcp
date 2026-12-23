@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/order"
 	"github.com/rossetv/yandex-mcp/internal/shop"
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
@@ -119,8 +120,9 @@ type option struct {
 }
 
 type waiting struct {
-	Store string
-	Total string
+	Store    string
+	Total    string
+	GivingUp bool // a cancel was sent: the payment is not to be approved
 }
 
 type view struct {
@@ -311,7 +313,7 @@ func blockedStores(attempts []accounts.Attempt) []string {
 func waitingOrder(attempts []accounts.Attempt) *waiting {
 	for _, a := range attempts {
 		if a.State == accounts.AttemptWaiting {
-			return &waiting{Store: storeName(a), Total: grouped(money(a.Total)) + " " + a.Total.Currency}
+			return &waiting{Store: storeName(a), Total: grouped(money(a.Total)) + " " + a.Total.Currency, GivingUp: order.GivingUp(a)}
 		}
 	}
 	return nil
