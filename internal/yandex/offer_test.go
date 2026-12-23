@@ -192,3 +192,21 @@ func TestALongAgreementIsKeptWholeBesideTheCutText(t *testing.T) {
 		t.Errorf("the uncut text is written out: %s %v", b, err)
 	}
 }
+
+func TestACardsLabelHoldsAtMostItsLastFourDigits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ title, number, want string }{
+		{"Visa", "•• 0000", "Visa •• 0000"},
+		{"Visa •• 0000", "•• 0000", "Visa •• 0000"},
+		{"Visa", "1111222233334444", "Visa 4444"},
+		{"Visa 1111 22** **** 4444", "111122******4444", "Visa ** **** 4444"},
+		{"Card 1111222233334444", "", "Card 4444"},
+		{"", "", "Card"},
+	} {
+		var o wireOffer
+		o.Pay.Title, o.Pay.Number = c.title, c.number
+		if got := cardLabel(o); got != c.want {
+			t.Errorf("%q %q: %q, want %q", c.title, c.number, got, c.want)
+		}
+	}
+}

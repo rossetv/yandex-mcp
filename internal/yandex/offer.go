@@ -242,10 +242,36 @@ func cardLabel(o wireOffer) string {
 	if label == "" {
 		label = "Card"
 	}
-	if !strings.Contains(label, o.Pay.Number) {
-		label += " " + o.Pay.Number
+	full := label
+	if !strings.Contains(full, o.Pay.Number) {
+		full += " " + o.Pay.Number
 	}
-	return cleanWords(label)
+	all := digits(full)
+	if len(all) <= 4 {
+		return cleanWords(full)
+	}
+	// Whatever Yandex sends, at most four digits are passed on: the number's last, none of the title's.
+	last := digits(o.Pay.Number)
+	if last == "" {
+		last = all
+	}
+	words := strings.Fields(strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return ' '
+		}
+		return r
+	}, label))
+	return cleanWords(strings.Join(append(words, last[max(len(last)-4, 0):]), " "))
+}
+
+// digits is the ASCII digits of a text, alone.
+func digits(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, s)
 }
 
 // agreementText reads a text given as a string or as an object with it in value or text.
