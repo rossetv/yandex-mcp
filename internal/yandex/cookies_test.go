@@ -246,7 +246,7 @@ func TestForgetBetweenTwoRequestsOfOneOperationLeavesNothing(t *testing.T) {
 			_, err := c.StoreKind(as("a"), layout.Token, slug, at)
 			return err
 		}},
-		"read items": {3, func(c *Client) error {
+		"read items": {2, func(c *Client) error {
 			_, err := c.ItemsByID(as("a"), layout.Token, slug, []string{"1"}, at)
 			return err
 		}},

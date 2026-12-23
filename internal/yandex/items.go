@@ -306,14 +306,14 @@ func (c *Client) searchStore(send sender, token, slug, words string, at Point, m
 
 // StoreKind says whether a store is a shop or a restaurant, asking Yandex only the first time.
 func (c *Client) StoreKind(ctx context.Context, token, slug string, at Point) (Kind, error) {
-	return c.storeKind(c.operation(ctx), token, slug, at)
+	return c.storeKind(c.operation(ctx), token, slug, at, c.menuOnce(token, slug, at))
 }
 
-func (c *Client) storeKind(send sender, token, slug string, at Point) (Kind, error) {
+func (c *Client) storeKind(send sender, token, slug string, at Point, menu menuReader) (Kind, error) {
 	if k := c.knownKind(slug); k != "" {
 		return k, nil
 	}
-	k, _, err := c.searchStore(send, token, slug, "a", at, c.menuOnce(token, slug, at))
+	k, _, err := c.searchStore(send, token, slug, "a", at, menu)
 	return k, err
 }
 
@@ -324,14 +324,14 @@ func (c *Client) ItemsByID(ctx context.Context, token, slug string, ids []string
 	if err := checkStore(slug); err != nil {
 		return nil, err
 	}
-	send := c.operation(ctx)
-	kind, err := c.storeKind(send, token, slug, at)
+	send, menu := c.operation(ctx), c.menuOnce(token, slug, at)
+	kind, err := c.storeKind(send, token, slug, at, menu)
 	if err != nil {
 		return nil, err
 	}
 	byID := map[string]Item{}
 	if kind == KindRestaurant {
-		dishes, err := c.menu(send, token, slug, at)
+		dishes, err := menu(send)
 		if err != nil {
 			return nil, err
 		}
