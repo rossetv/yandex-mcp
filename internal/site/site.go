@@ -53,10 +53,11 @@ type Identifier interface {
 	AccountID(email string) string
 }
 
-// Choices is what the page asks Yandex Eats for, as the signed-in person: *accounts.Sessions fits.
+// Choices is what the page needs of the signed-in person's session: *accounts.Sessions fits.
 type Choices interface {
 	Addresses(ctx context.Context, id string) (accounts.AddressChoices, error)
 	Cards(ctx context.Context, id string, list accounts.CardList) (accounts.CardChoices, error)
+	RefreshBrowser(id string, b accounts.Browser) error
 }
 
 // Config is what the site needs to know about the server.

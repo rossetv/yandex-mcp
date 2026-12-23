@@ -180,6 +180,11 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusInternalServerError, view{State: "error"})
 		return
 	}
+	if b := browserOf(r); b != nil {
+		if err := s.choices.RefreshBrowser(id, *b); err != nil {
+			s.log.Warn("browser not recorded", "account", accounts.ShortID(id), "error", accounts.Pathless(err))
+		}
+	}
 	v := s.view(r.Context(), id, rec)
 	// The sign-in may have ended while Yandex Eats was being asked.
 	if rec.State == accounts.Linked {
