@@ -352,6 +352,7 @@ func TestRelinkingResetsTheChoicesAndKeepsTheRest(t *testing.T) {
 	unclear := Attempt{Key: "u", Store: "t", State: AttemptUnknown, StartedAt: noon}
 	e.edit(t, e.id, func(r *Record) {
 		r.Settings = Settings{AddressID: "101", AddressName: "home", CardID: "c", CardLabel: "Card", Ordering: true, Limit: limit}
+		waiting.Login = r.LoginKey
 		r.Attempts = []Attempt{waiting, unclear}
 	})
 	e.link(t, e.id, devyandex.SessionA)
@@ -447,6 +448,63 @@ func TestUnlinkRemovesTheCookieAndLosesNoOrder(t *testing.T) {
 	}
 	if err := e.use(nothing); !errors.Is(err, ErrNotLinked) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestLinkingAnotherLoginLetsGoOfAWaitingOrder(t *testing.T) {
+	for name, c := range map[string]struct {
+		cookie  string
+		expired bool
+		unnamed bool
+		want    AttemptState
+	}{
+		"another login":                          {cookie: devyandex.SessionB, want: AttemptUnknown},
+		"another login after the sign-in ended":  {cookie: devyandex.SessionB, expired: true, want: AttemptUnknown},
+		"an order whose login was not known":     {cookie: devyandex.SessionA, unnamed: true, want: AttemptUnknown},
+		"the same login again":                   {cookie: devyandex.SessionA, want: AttemptWaiting},
+		"the same login after the sign-in ended": {cookie: devyandex.SessionA, expired: true, want: AttemptWaiting},
+	} {
+		e := newEnv(t).linked(t)
+		e.edit(t, e.id, func(r *Record) {
+			login := r.LoginKey
+			if c.unnamed {
+				login = ""
+			}
+			r.Attempts = []Attempt{{Key: "k", Store: "a-shop", State: AttemptWaiting, OrderNr: "111111-222222", Deadline: noon.Add(time.Hour), Login: login}}
+			if c.expired {
+				r.State, r.Session = Expired, nil
+			}
+		})
+		e.link(t, e.id, c.cookie)
+		r := e.state(t)
+		a := r.Attempts[0]
+		if a.State != c.want || a.OrderNr != "111111-222222" || a.FinishedAt.IsZero() != (c.want == AttemptWaiting) {
+			t.Errorf("%s: %+v", name, a)
+		}
+		err := BeginAttempt(&r, Attempt{Key: "next", Store: "another-shop"})
+		if (err == nil) != (c.want == AttemptUnknown) {
+			t.Errorf("%s: an order at another store: %v", name, err)
+		}
+	}
+}
+
+func TestACheckAfterTheCallNeverSaysNothingWasSent(t *testing.T) {
+	e := newEnv(t).linked(t)
+	if err := e.use(nothing); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	err := e.sess.WithSession(ctx, e.id, func(context.Context, string) error {
+		cancel()
+		return yandex.ErrUnauthorized
+	})
+	if !errors.Is(err, context.Canceled) || errors.Is(err, yandex.ErrNotSent) || yandex.SortOrderError(err) != yandex.OrderUnknown {
+		t.Errorf("after fn: %v", err)
+	}
+	// Before fn nothing has gone out, and the error may say so.
+	err = e.sess.WithFreshSession(ctx, e.id, nothing)
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, yandex.ErrNotSent) {
+		t.Errorf("before fn: %v", err)
 	}
 }
 

@@ -101,10 +101,25 @@ func (s *Sessions) run(ctx context.Context, id string, fresh bool, fn func(conte
 		return err
 	}
 	if err := s.check(ctx, id, rec.LoginKey, token); err != nil {
+		if errors.Is(err, yandex.ErrNotSent) {
+			return afterCall{err}
+		}
 		return err
 	}
 	return refusedOnce{}
 }
+
+// afterCall is the error of a check that never left, made after fn: what fn sent did leave, so it must
+// not match yandex.ErrNotSent. It does not unwrap, so that nothing reaches the mark behind it.
+type afterCall struct{ err error }
+
+func (e afterCall) Error() string { return e.err.Error() }
+
+func (e afterCall) Is(target error) bool {
+	return target != yandex.ErrNotSent && errors.Is(e.err, target)
+}
+
+func (e afterCall) As(target any) bool { return errors.As(e.err, target) }
 
 // refused is true for an answer that says the cookie may no longer sign in.
 func refused(err error) bool {
@@ -178,7 +193,8 @@ func stateError(rec Record) error {
 // LinkWithCookie links the account from the pasted Session_id and sessionid2 cookie values. They are
 // tried at Yandex first, and nothing is saved unless they sign in; an earlier link then stays as it
 // was. b, when given and usable, is the browser the person links from: it is recorded, and Yandex sees
-// it. Order attempts are left as they are.
+// it. An order waiting for the bank that was made under another login, or one not known, becomes unknown,
+// keeping its number, since the new cookie cannot follow it.
 func (s *Sessions) LinkWithCookie(ctx context.Context, id, sessionID, sessionID2 string, b *Browser) error {
 	rec, err := s.store.Get(id)
 	if err != nil {
@@ -235,6 +251,7 @@ func (s *Sessions) LinkWithCookie(ctx context.Context, id, sessionID, sessionID2
 		if recorded != nil {
 			r.Browser = recorded
 		}
+		loseWaiting(r, now, func(a Attempt) bool { return a.Login != login })
 		return nil
 	})
 	if err != nil {
@@ -263,11 +280,7 @@ func (s *Sessions) Unlink(id string) error {
 	err := s.store.Update(id, func(r *Record) error {
 		login = r.LoginKey
 		r.Session, r.State = nil, NotLinked
-		for i := range r.Attempts {
-			if a := &r.Attempts[i]; a.State == AttemptWaiting {
-				a.State, a.FinishedAt = AttemptUnknown, now
-			}
-		}
+		loseWaiting(r, now, func(Attempt) bool { return true })
 		return nil
 	})
 	if err != nil {
@@ -275,6 +288,15 @@ func (s *Sessions) Unlink(id string) error {
 	}
 	s.yandex.Forget(login)
 	return nil
+}
+
+// loseWaiting makes unknown the waiting orders that lost says can no longer be followed.
+func loseWaiting(r *Record, now time.Time, lost func(Attempt) bool) {
+	for i := range r.Attempts {
+		if a := &r.Attempts[i]; a.State == AttemptWaiting && lost(*a) {
+			a.State, a.FinishedAt = AttemptUnknown, now
+		}
+	}
 }
 
 // Run deletes idle accounts until ctx ends: at once and then every hour.
