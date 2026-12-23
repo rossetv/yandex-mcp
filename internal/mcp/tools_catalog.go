@@ -1,5 +1,3 @@
-//go:build unported
-
 package mcp
 
 import (
@@ -10,19 +8,21 @@ import (
 	"net/http"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/rossetv/yandex-mcp/internal/images"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 const (
 	maxSearches      = 25 // searches in one search_items call
 	defaultPerSearch = 8
 	maxPerSearch     = 20
+	perStore         = 5       // items search_all_stores lists for one store
 	maxImages        = 6       // items in one get_item_images call
 	maxImageBytes    = 1 << 20 // all pictures of one answer together
 	searchesAtOnce   = 3       // searches of one search_items call that run together
@@ -48,41 +48,65 @@ type searchItemsIn struct {
 	Limit    int      `json:"limit,omitempty" jsonschema:"most items per search, default 8, at most 20"`
 }
 
+// itemText is what Yandex Eats or the store writes of an item.
+type itemText struct {
+	Name string `json:"name"`
+	Size string `json:"size,omitempty"`
+}
+
 type itemOut struct {
-	ID            string    `json:"id"`
-	Price         Money     `json:"price"`
-	PreviousPrice *Money    `json:"previous_price,omitempty"`
-	UnitPrice     string    `json:"unit_price,omitempty"`
-	InStock       bool      `json:"in_stock"`
-	MaxQuantity   int       `json:"max_quantity,omitempty"`
-	ByWeight      bool      `json:"sold_by_weight"`
-	ByPiece       bool      `json:"sold_by_piece,omitempty"` // priced by weight but bought by the piece
-	GramsPerStep  int       `json:"grams_per_step,omitempty"`
-	PricePerKg    *Money    `json:"price_per_kg,omitempty"`
-	NeedsOptions  bool      `json:"needs_options"`
-	Restricted    bool      `json:"age_restricted"`
-	HasImage      bool      `json:"has_image"`
-	Untrusted     Untrusted `json:"untrusted"`
+	ID            string `json:"item_id"`
+	Price         Money  `json:"price"`
+	PreviousPrice *Money `json:"previous_price,omitempty"`
+	InStock       bool   `json:"in_stock"`
+	Stock         *int   `json:"stock,omitempty"`
+	ByWeight      bool   `json:"sold_by_weight"`
+	GramsPerStep  int    `json:"grams_per_step,omitempty"`
+	PricePerKg    *Money `json:"price_per_kg,omitempty"`
+	Restricted    bool   `json:"age_restricted"`
+	// HasChoices and MustChoose are left out where a search does not say.
+	HasChoices *bool    `json:"has_choices,omitempty"`
+	MustChoose bool     `json:"choice_required,omitempty"`
+	HasImage   bool     `json:"has_image"`
+	Untrusted  itemText `json:"untrusted"`
 }
 
 type searchOut struct {
 	Search  string    `json:"search"`
 	Items   []itemOut `json:"items"`
+	Matches int       `json:"matches"` // how many Yandex Eats found; items may hold fewer
+	Cut     bool      `json:"cut,omitempty"`
 	Problem string    `json:"problem,omitempty"` // why this search gave nothing; the others are unaffected
 }
 
 type searchItemsOut struct {
 	Store   string      `json:"store"`
+	Kind    yandex.Kind `json:"kind,omitempty"`
 	Results []searchOut `json:"results"`
+}
+
+type searchAllIn struct {
+	Query string `json:"query" jsonschema:"what to look for, such as milk or a dish's name"`
+	Kind  string `json:"kind,omitempty" jsonschema:"shop or restaurant, to search only those; empty for both"`
+}
+
+type matchOut struct {
+	storeOut
+	Items []itemOut `json:"items"`
+}
+
+type searchAllOut struct {
+	DeliveredTo Untrusted  `json:"delivered_to"`
+	Stores      []matchOut `json:"stores"`
 }
 
 type itemImagesIn struct {
 	Store   string   `json:"store" jsonschema:"the store field from find_stores"`
-	ItemIDs []string `json:"item_ids" jsonschema:"up to 6 item ids from search_items"`
+	ItemIDs []string `json:"item_ids" jsonschema:"up to 6 item ids from a search of this store"`
 }
 
 type pictureOut struct {
-	ID        string    `json:"id"`
+	ID        string    `json:"item_id"`
 	Shown     bool      `json:"shown"`          // the picture is attached to this answer
 	Link      string    `json:"link,omitempty"` // opens the picture, for when the app does not show it
 	Untrusted Untrusted `json:"untrusted"`
@@ -90,25 +114,29 @@ type pictureOut struct {
 }
 
 type itemImagesOut struct {
-	Pictures  []pictureOut `json:"pictures"`
-	NotFound  []string     `json:"not_found,omitempty"` // well-formed ids the store does not have
-	Malformed []string     `json:"malformed,omitempty"` // ids that are not item ids at all
+	Pictures []pictureOut `json:"pictures"`
+	NotFound []string     `json:"not_found,omitempty"`
 }
 
 func registerCatalog(r *registry) {
-	readTool(r, "search_items", "Search one store for several items at once (a whole shopping list, up to 25 searches). "+
-		"Takes the store field from find_stores. Gives each item's id, price, previous price, price per kg or litre, stock, most you can buy, whether it is sold by weight (in steps of grams_per_step; with sold_by_piece, that is the weight of one piece) and whether it needs options chosen.",
+	readTool(r, "search_items", "Search one store for several things at once (a whole shopping list, up to 25 searches), a shop or a restaurant. "+
+		"Takes the store field from find_stores. Gives each item's item_id, price, previous price, stock, size, whether it is for adults only, "+
+		"whether it is sold by weight (a quantity then counts steps of grams_per_step) and whether it has choices (get them with item_options). "+
+		"A search with more matches than the limit is cut to the best ones and says so.",
 		searchItems)
+	readTool(r, "search_all_stores", "Ask once which nearby stores have something (\"who has milk?\"), with each store's matching items and prices. "+
+		"It is Yandex Eats' own search across stores: the answer is what Yandex chose to return, not proof that no other store has it or has it cheaper.",
+		searchAllStores)
 	registerItemImages(r)
 }
 
-// mustSee reports an error that stops a call: a refused token (so the session refreshes) or a stopped context.
+// mustSee reports an error that stops a call: a refused sign-in (so the session hears of it) or a stopped context.
 func mustSee(ctx context.Context, err error) bool {
 	return signInRefused(err) || ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)
 }
 
 func signInRefused(err error) bool {
-	return errors.Is(err, wolt.ErrUnauthorized) || errors.Is(err, wolt.ErrSignedOut)
+	return errors.Is(err, yandex.ErrUnauthorized) || errors.Is(err, yandex.ErrSignedOut)
 }
 
 // collecting is ctx ending a little early, so an answer cut short by time can still be sent.
@@ -121,30 +149,24 @@ func collecting(ctx context.Context) (context.Context, context.CancelFunc) {
 
 func outOfTime(ctx context.Context) bool { return errors.Is(ctx.Err(), context.DeadlineExceeded) }
 
-const noStoreNamed = "No store with that name; use one from find_stores."
+const noStoreNamed = "No store with that name delivers there; use one from find_stores."
 
 // noSuchStore turns Yandex Eats' 404 for a store into a sentence that says what to do.
 func noSuchStore(err error) error {
-	var st *wolt.StatusError
+	var st *yandex.StatusError
 	if errors.As(err, &st) && st.Status == http.StatusNotFound {
 		return refuse(noStoreNamed)
 	}
 	return err
 }
 
-// currency reads the store's currency for the delivery address.
-func currency(ctx context.Context, c *Call, tok, slug string, addr wolt.Address) (string, error) {
-	v, err := c.d.Wolt.VenueDynamic(ctx, tok, slug, addr.Lat, addr.Lon)
-	if err != nil {
-		return "", noSuchStore(err)
-	}
-	return v.Currency, nil
+// deliveryPoint is where deliveries go, as Yandex Eats is asked about it.
+func deliveryPoint(ctx context.Context, c *Call) (yandex.Address, yandex.Point, error) {
+	addr, err := address(ctx, c)
+	return addr, yandex.Point{Lat: addr.Lat, Lon: addr.Lon}, err
 }
 
 func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, error) {
-	if err := wolt.CheckSlug(in.Store); err != nil {
-		return nil, "", err
-	}
 	if len(in.Searches) == 0 || len(in.Searches) > maxSearches {
 		return nil, "", refuse("Give between 1 and %d searches.", maxSearches)
 	}
@@ -155,17 +177,14 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 	limit = min(limit, maxPerSearch)
 	ctx, cancel := collecting(ctx)
 	defer cancel()
-	addr, err := address(ctx, c)
+	_, at, err := deliveryPoint(ctx, c)
 	if err != nil {
 		return nil, "", err
 	}
-	out := searchItemsOut{Store: in.Store}
+	out := searchItemsOut{Store: shortened(in.Store)}
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
-		cur, err := currency(ctx, c, tok, in.Store, addr)
-		if err != nil {
-			return err
-		}
 		results := make([]searchOut, len(in.Searches))
+		kinds := make([]yandex.Kind, len(in.Searches))
 		// Cancelled at the first error that stops the call, so no further search is started.
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -175,6 +194,12 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 			stop  error
 			slots = make(chan struct{}, searchesAtOnce)
 		)
+		halt := func(err error) {
+			mu.Lock()
+			stop = errors.Join(stop, err)
+			mu.Unlock()
+			cancel()
+		}
 		for i, q := range in.Searches {
 			slots <- struct{}{}
 			if ctx.Err() != nil {
@@ -184,23 +209,35 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 			wg.Add(1)
 			go func() {
 				defer func() { <-slots; wg.Done() }()
+				res := searchOut{Search: shortened(q), Items: []itemOut{}}
 				// A panic here would not reach the handler's recover, which covers the request goroutine only.
 				defer func() {
 					if r := recover(); r != nil {
 						c.d.Log.Error("mcp panic", "tool", "search_items", "panic", fmt.Sprintf("%T", r))
-						results[i] = searchOut{Search: shortened(q), Items: []itemOut{}, Problem: problemText(errors.New("the search failed"), c.d.Site)}
+						res.Problem = problemText(errors.New("the search failed"), c.d.Site)
+						results[i] = res
 					}
 				}()
-				res, err := oneSearch(ctx, c, tok, in.Store, cur, q, limit)
+				var err error
+				if strings.TrimSpace(q) == "" {
+					err = refuse("This search is empty.")
+				} else {
+					var found []yandex.Item
+					kinds[i], found, err = c.d.Accounts.Client().SearchStore(ctx, tok, in.Store, shortened(q), at)
+					if err == nil {
+						err = res.take(c.d, kinds[i], found, limit)
+					}
+				}
 				switch {
 				case err == nil:
 				case outOfTime(ctx) && !signInRefused(err):
 					res.Problem = notInTime
 				case mustSee(ctx, err):
-					mu.Lock()
-					stop = errors.Join(stop, err)
-					mu.Unlock()
-					cancel()
+					halt(err)
+					return
+				// Every search of an unknown store would fail alike.
+				case storeUnknown(err):
+					halt(noSuchStore(err))
 					return
 				default:
 					c.d.Log.Warn("mcp search failed", "cause", causeClass(err))
@@ -225,22 +262,28 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 				return ctx.Err()
 			}
 		}
-		out.Results = results
+		out.Results, out.Kind = results, cmp.Or(kinds...)
 		return nil
 	})
 	if err != nil {
 		return nil, "", err
 	}
-	n, failed, unfinished := 0, 0, 0
+	n, failed, unfinished, cut := 0, 0, 0, 0
 	for _, r := range out.Results {
 		n += len(r.Items)
+		if r.Cut {
+			cut++
+		}
 		if r.Problem == notInTime {
 			unfinished++
 		} else if r.Problem != "" {
 			failed++
 		}
 	}
-	said := fmt.Sprintf("%d items found for %d searches.", n, len(out.Results))
+	said := fmt.Sprintf("%d items listed for %d searches.", n, len(out.Results))
+	if cut > 0 {
+		said += fmt.Sprintf(" %d searches had more matches than are listed: they are cut to the best; search with more exact words to see others.", cut)
+	}
 	if failed > 0 {
 		said += fmt.Sprintf(" %d searches failed; each says why under problem.", failed)
 	}
@@ -251,45 +294,105 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 	return out, said, nil
 }
 
-// oneSearch runs one search of search_items; on an error the result still names the search.
-func oneSearch(ctx context.Context, c *Call, tok, store, cur, q string, limit int) (searchOut, error) {
-	res := searchOut{Search: shortened(q), Items: []itemOut{}}
-	found, err := c.d.Wolt.SearchItems(ctx, tok, store, cur, shortened(q))
-	if err != nil {
-		return res, err
-	}
-	for _, it := range found[:min(len(found), limit)] {
-		o, err := itemView(c.d, it)
-		if err != nil {
-			return res, err
-		}
-		res.Items = append(res.Items, o)
-	}
-	return res, nil
+func storeUnknown(err error) bool {
+	var st *yandex.StatusError
+	return errors.Is(err, yandex.ErrInvalidID) || errors.As(err, &st) && st.Status == http.StatusNotFound
 }
 
-func itemView(d *Deps, it wolt.Item) (itemOut, error) {
+// take keeps the best of one search's matches.
+func (res *searchOut) take(d *Deps, kind yandex.Kind, found []yandex.Item, limit int) error {
+	res.Matches, res.Cut = len(found), len(found) > limit
+	for _, it := range found[:min(len(found), limit)] {
+		o, err := itemView(d, it)
+		if err != nil {
+			return err
+		}
+		has := len(it.Groups) > 0
+		o.HasChoices = &has
+		o.MustChoose = slices.ContainsFunc(it.Groups, func(g yandex.OptionGroup) bool { return g.Required })
+		res.Items = append(res.Items, o)
+	}
+	return nil
+}
+
+func itemView(d *Deps, it yandex.Item) (itemOut, error) {
 	price, err := money(it.Price)
 	if err != nil {
 		return itemOut{}, err
 	}
-	o := itemOut{ID: it.ID, Price: price, UnitPrice: it.UnitPrice, InStock: it.InStock, MaxQuantity: it.MaxQuantity,
-		ByWeight: it.ByWeight, ByPiece: it.WeightInput == wolt.ByPiece, GramsPerStep: it.GramsPerStep, NeedsOptions: it.NeedsOptions, Restricted: it.Restricted,
-		HasImage: it.ImageURL != "" && d.Pictures.Allowed(it.ImageURL) == nil, Untrusted: Untrusted{Name: shortened(it.Name)}}
-	for _, p := range []struct {
-		from *wolt.Money
-		to   **Money
-	}{{it.OriginalPrice, &o.PreviousPrice}, {it.PricePerKg, &o.PricePerKg}} {
-		if p.from == nil {
-			continue
-		}
-		m, err := money(*p.from)
-		if err != nil {
+	o := itemOut{ID: it.ID, Price: price, InStock: it.InStock == nil || *it.InStock > 0, Stock: it.InStock, Restricted: it.Adult,
+		HasImage:  it.ImageURL != "" && d.Pictures.Allowed(it.ImageURL) == nil,
+		Untrusted: itemText{Name: shortened(it.Name), Size: shortened(it.Size)}}
+	if o.PreviousPrice, err = moneyOf(it.OldPrice); err != nil {
+		return itemOut{}, err
+	}
+	if w := it.Weight; w != nil {
+		o.ByWeight, o.GramsPerStep = true, w.StepGrams
+		if o.PricePerKg, err = moneyOf(&w.PerKg); err != nil {
 			return itemOut{}, err
 		}
-		*p.to = &m
 	}
 	return o, nil
+}
+
+// moneyOf is money for an amount that may be absent.
+func moneyOf(m *yandex.Money) (*Money, error) {
+	if m == nil {
+		return nil, nil
+	}
+	out, err := money(*m)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func searchAllStores(ctx context.Context, c *Call, in searchAllIn) (any, string, error) {
+	kind := yandex.Kind(in.Kind)
+	if kind != "" && kind != yandex.KindShop && kind != yandex.KindRestaurant {
+		return nil, "", refuse("kind is shop, restaurant or empty.")
+	}
+	words := shortened(strings.TrimSpace(in.Query))
+	if words == "" {
+		return nil, "", refuse("Say what to look for.")
+	}
+	addr, at, err := deliveryPoint(ctx, c)
+	if err != nil {
+		return nil, "", err
+	}
+	var found []yandex.StoreMatch
+	err = c.Session(ctx, func(ctx context.Context, tok string) error {
+		found, err = c.d.Accounts.Client().SearchAll(ctx, tok, words, at, kind)
+		return err
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	// A store that only matched by its name is find_stores' business.
+	found = slices.DeleteFunc(found, func(m yandex.StoreMatch) bool { return len(m.Items) == 0 })
+	out := searchAllOut{DeliveredTo: Untrusted{Name: shortened(addr.Title)}, Stores: []matchOut{}}
+	for _, m := range found[:min(len(found), maxStores)] {
+		s := m.Store
+		match := matchOut{storeOut: storeOut{Slug: s.Slug, Kind: s.Kind, Link: storeLink(c.d.Host, s), Open: s.Open, ClosesAt: closingTime(s.ClosesAt),
+			Untrusted: storeText{Name: shortened(s.Name), DeliveryTime: shortened(s.DeliveryText), Rating: shortened(s.Rating)}}, Items: []itemOut{}}
+		for _, it := range m.Items[:min(len(m.Items), perStore)] {
+			o, err := itemView(c.d, it)
+			if err != nil {
+				return nil, "", err
+			}
+			match.Items = append(match.Items, o)
+		}
+		out.Stores = append(out.Stores, match)
+	}
+	said := "This is what Yandex Eats' own search across stores chose to return, asked once: it is not proof that no other store has it or has it cheaper."
+	if len(out.Stores) == 0 {
+		return out, "It named no store with a matching item. " + said, nil
+	}
+	said = fmt.Sprintf("%d stores with matching items, each with a few of them. ", len(out.Stores)) + said
+	if more := len(found) - len(out.Stores); more > 0 {
+		said += fmt.Sprintf(" %d more stores are left out.", more)
+	}
+	return out, said, nil
 }
 
 // registerItemImages adds get_item_images by hand: its answer carries pictures, which readTool's does not.
@@ -299,8 +402,8 @@ func registerItemImages(r *registry) {
 	r.names["get_item_images"] = true
 	sdk.AddTool(r.s, &sdk.Tool{
 		Name: "get_item_images",
-		Description: "Show pictures of up to 6 items of one store, by item id. Each comes with a link to the picture, " +
-			"for apps that do not show images in the answer.",
+		Description: "Show pictures of up to 6 items of one store, by item_id. Each comes with a link to the picture, " +
+			"for apps that do not show images in the answer. A shop's product must have come up in a search within the last hour.",
 		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in itemImagesIn) (*sdk.CallToolResult, any, error) {
 		id, ok := ctx.Value(callerKey{}).(string)
@@ -332,6 +435,9 @@ func registerItemImages(r *registry) {
 			}
 		}
 		said := fmt.Sprintf("%d of %d pictures are attached; %d have a link.", len(shots), len(out.Pictures), links)
+		if len(out.NotFound) > 0 {
+			said += " The ids in not_found were not found: search the store for them first."
+		}
 		if slices.ContainsFunc(out.Pictures, cutOff) {
 			said += partialSaid
 		}
@@ -344,42 +450,24 @@ func registerItemImages(r *registry) {
 }
 
 func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, []images.Image, error) {
-	if err := wolt.CheckSlug(in.Store); err != nil {
-		return itemImagesOut{}, nil, err
-	}
 	if len(in.ItemIDs) == 0 || len(in.ItemIDs) > maxImages {
 		return itemImagesOut{}, nil, refuse("Give between 1 and %d item ids.", maxImages)
 	}
-	out := itemImagesOut{Pictures: []pictureOut{}}
-	var ids []string
-	for _, id := range in.ItemIDs {
-		if wolt.CheckID(id) != nil {
-			out.Malformed = append(out.Malformed, shortened(id))
-		} else {
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 {
-		return out, nil, nil
-	}
 	ctx, cancel := collecting(ctx)
 	defer cancel()
-	addr, err := address(ctx, c)
+	_, at, err := deliveryPoint(ctx, c)
 	if err != nil {
 		return itemImagesOut{}, nil, err
 	}
+	out := itemImagesOut{}
 	var shots []images.Image
 	fetched := false
 	var refused error // the first picture address that is not allowed
 	err = c.Session(ctx, func(ctx context.Context, tok string) error {
 		out.Pictures, out.NotFound, shots, refused = []pictureOut{}, nil, nil, nil
-		cur, err := currency(ctx, c, tok, in.Store, addr)
+		items, err := c.d.Accounts.Client().ItemsByID(ctx, tok, in.Store, in.ItemIDs, at)
 		if err != nil {
-			return err
-		}
-		items, err := c.d.Wolt.ItemsByID(ctx, tok, in.Store, cur, ids)
-		if err != nil {
-			return err
+			return noSuchStore(err)
 		}
 		seen := map[string]bool{}
 		total := 0
@@ -421,9 +509,9 @@ func itemImages(ctx context.Context, c *Call, in itemImagesIn) (itemImagesOut, [
 			}
 			out.Pictures = append(out.Pictures, p)
 		}
-		for _, id := range ids {
+		for _, id := range in.ItemIDs {
 			if !seen[id] {
-				out.NotFound = append(out.NotFound, id)
+				out.NotFound = append(out.NotFound, shortened(id))
 			}
 		}
 		return nil

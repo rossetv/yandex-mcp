@@ -1,26 +1,23 @@
-//go:build unported
-
 package mcp
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"slices"
+	"strings"
 
 	"github.com/rossetv/yandex-mcp/internal/shop"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 // maxUpdateLines bounds one request, so one call cannot become a flood of work at Yandex Eats.
 const maxUpdateLines = 50
 
-// UpdateLine is one change: set Quantity, or for an item sold by weight, Grams; one sold by weight but by the piece
-// takes either. Quantity 0 removes the line.
+// UpdateLine is one change to a basket: a new line by ItemID, or a line the basket has by Line.
 type UpdateLine struct {
-	ItemID   string `json:"item_id" jsonschema:"the item id from a search of this store"`
-	Quantity *int   `json:"quantity,omitempty" jsonschema:"how many to have in the basket; 0 removes the line"`
-	Grams    int    `json:"grams,omitempty" jsonschema:"for items sold by weight: the weight to have in the basket, in grams, a multiple of the item's grams_per_step"`
+	ItemID   string       `json:"item_id,omitempty" jsonschema:"the item id from a search of this store; give this or line, not both"`
+	Line     string       `json:"line,omitempty" jsonschema:"the line id from view_baskets or update_basket, to change that line"`
+	Quantity *int         `json:"quantity,omitempty" jsonschema:"how many the line is to hold; 0 removes it. Sold by weight: a count of steps of grams_per_step"`
+	Options  yandex.Picks `json:"options,omitempty" jsonschema:"all of the line's choices, replacing any it has; an empty list takes none; leave out to keep them"`
 }
 
 // UpdateIn is the input of update_basket.
@@ -29,36 +26,38 @@ type UpdateIn struct {
 	Lines []UpdateLine `json:"lines" jsonschema:"the changes; lines not named stay as they are"`
 }
 
+type lineResultText struct {
+	Name   string `json:"name,omitempty"`
+	Reason string `json:"reason,omitempty"` // may quote the store's names
+	Words  string `json:"yandex_says,omitempty"`
+}
+
 type lineResult struct {
-	ItemID string `json:"item_id"`
-	Result string `json:"result"`
+	ItemID string      `json:"item_id,omitempty"`
+	Line   string      `json:"line,omitempty"`
+	Result shop.Result `json:"result"`
+	// Quantity is what the basket holds of the line; null when that is not known.
+	Quantity  *int           `json:"quantity"`
+	Options   []choiceOut    `json:"options,omitempty"`
+	Groups    []groupOut     `json:"option_groups,omitempty"` // the item's choices, when the line is refused over them
+	Untrusted lineResultText `json:"untrusted"`
 }
 
 type updateOut struct {
 	Store   string       `json:"store"`
 	Results []lineResult `json:"results"`
-	Basket  basketView   `json:"basket"`
-}
-
-var resultWords = map[shop.Result]string{
-	shop.Added:        "added",
-	shop.Updated:      "updated",
-	shop.Removed:      "removed",
-	shop.Unavailable:  "unavailable",
-	shop.Capped:       "capped at the maximum",
-	shop.NotFound:     "not found",
-	shop.NeedsOptions: "needs options (add it in the Yandex Eats app)",
-	shop.NeedsGrams:   "this item is sold by weight; give grams",
-	shop.Invalid:      "invalid amount",
-	shop.HasOptions: "not changed, it has chosen options: change it in the Yandex Eats app, " +
-		"or set it to 0, which also drops the options, then set the amount for a plain one",
+	Basket  *basketView  `json:"basket"` // null when it could not be read
+	Problem string       `json:"problem,omitempty"`
 }
 
 func registerUpdate(r *registry) {
 	writeTool(r, "update_basket",
-		"Set lines in the person's basket at one store: give each item's quantity (0 removes every line of it) or, for items sold by weight, grams. An item with sold_by_piece takes a quantity of pieces. "+
-			"Lines not named stay. An amount above 0 does not change an item that has chosen options (picked in the Yandex Eats app). Prices come only from Yandex Eats. The answer says what happened to each line and shows the basket with Yandex Eats' bill. "+
-			"It changes the basket only; the person reviews and pays in the Yandex Eats app.",
+		"Set lines in the person's basket at one store; lines not named stay. Add with item_id, change or remove with line (or item_id when one "+
+			"line holds it); quantity 0 removes; a new line with no quantity gets 1. A dish with choices needs options: [{group, option, count}] "+
+			"from item_options. Ask the person about them first, never guess, never add a paid extra unasked. options replaces all of a line's "+
+			"choices, so send the ones to keep too. The same dish with other choices is a separate line. Each line answers added, changed, removed, "+
+			"unchanged, refused (with why) or unclear; unclear may or may not be made: never say it is done, look with view_baskets before sending again. "+
+			"It only changes the basket; nothing is ordered or paid.",
 		true, updateBasket)
 }
 
@@ -69,141 +68,78 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	if len(in.Lines) > maxUpdateLines {
 		return nil, "", refuse("That is too many lines at once; send at most %d.", maxUpdateLines)
 	}
-	d := c.Deps()
-	addr, ok, err := deliveryAddress(ctx, c)
+	_, at, err := deliveryPoint(ctx, c)
 	if err != nil {
-		return nil, "", atStep("the delivery addresses", err)
+		return nil, "", err
 	}
-	if !ok {
-		return nil, "", refuse("There is no delivery address on the Yandex account yet. Add one in the Yandex Eats app.")
-	}
-
-	// A line that cannot be sent as it is stays out of the request and is reported as an invalid amount.
-	var req []shop.Line
-	asked := make([]shop.Outcome, len(in.Lines))
-	sent := make([]int, 0, len(in.Lines))
+	req := make([]shop.Line, len(in.Lines))
 	for i, l := range in.Lines {
-		asked[i] = shop.Outcome{ItemID: l.ItemID, Result: shop.Invalid}
-		if l.Quantity == nil && l.Grams == 0 || l.Quantity != nil && l.Grams != 0 {
-			continue
-		}
-		q := 0
-		if l.Quantity != nil {
-			q = *l.Quantity
-		}
-		req = append(req, shop.Line{ItemID: l.ItemID, Quantity: q, Grams: l.Grams})
-		sent = append(sent, i)
+		req[i] = shop.Line(l)
+	}
+	got, err := shop.Update(ctx, c.d.Accounts, c.ID, in.Store, at, req)
+	if err != nil && !got.Sent {
+		return nil, "", noSuchStore(err)
 	}
 
-	var bill shop.Bill
-	var outcomes []shop.Outcome
-	wrote, unread := false, false
-	err = c.Session(ctx, func(ctx context.Context, tok string) error {
-		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
-		if err != nil {
-			return noSuchStore(atStep("the store page", err))
-		}
-		// A basket cannot be written without one.
-		if info.Currency == "" {
-			said := "The currency of this store is not known, so the basket was not changed. Change it in the Yandex Eats app."
-			// A retry can get here after the first attempt wrote.
-			if wrote {
-				said = "The currency of this store is not known. Change the basket in the Yandex Eats app."
-			}
-			return errors.Join(refuse("%s", said), noCurrency{})
-		}
-		v := shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
-		basket, outs, err := d.Shop.Update(ctx, tok, c.ID, v, req)
-		// A retry meets the lines the first attempt already wrote, so it would call an added line updated.
-		for i := range outs {
-			if i < len(outcomes) && outcomes[i].Result.Changed() {
-				outs[i] = outcomes[i]
-			}
-		}
-		// An attempt that stopped before writing gives no outcomes and must not lose the earlier ones.
-		if outs != nil {
-			outcomes = outs
-		}
-		wrote = wrote || slices.ContainsFunc(outs, func(o shop.Outcome) bool { return o.Result.Changed() })
-		if unread = errors.Is(err, shop.ErrNotReadBack); unread {
-			bill = shop.Bill{Basket: basket, Subtotal: wolt.Money{Currency: basket.Currency}}
-			return nil
-		}
-		if err != nil {
-			return atStep("the basket change", err)
-		}
-		if basket.Currency == "" {
-			basket.Currency = info.Currency
-		}
-		// Quote fails only for a refused token or a stopped call; the session refreshes and sets the same lines again.
-		if bill, err = d.Shop.Quote(shop.WithStorePage(ctx, info), tok, basket, addr); err != nil {
-			return atStep("the bill", err)
-		}
-		return nil
-	})
+	out := updateOut{Store: shortened(in.Store), Results: make([]lineResult, len(got.Outcomes))}
 	if err != nil {
-		if wrote {
-			err = maybeSaved(err, d.Site)
-		}
-		return nil, "", err
+		c.d.Log.Warn("mcp basket change stopped", "cause", causeClass(err))
+		out.Problem = problemText(err, c.d.Site)
 	}
-	for i, o := range outcomes {
-		if i < len(sent) {
-			asked[sent[i]] = o
+	// What was done is told even when an amount of the basket cannot be shown.
+	if got.Bill != nil {
+		view, err := renderBill(c.d.Host, *got.Bill)
+		if err != nil {
+			c.d.Log.Warn("mcp basket unshown", "cause", causeClass(err))
+		} else {
+			out.Basket = &view
 		}
 	}
-	logUnpriced(d, bill)
-	return updateAnswer(ctx, c, in.Store, asked, bill, unread)
+	said := "Basket at " + out.Store + "."
+	unclear := false
+	for i, o := range got.Outcomes {
+		res := lineResult{ItemID: shortened(o.ItemID), Line: shortened(o.Line), Result: o.Result, Quantity: o.Quantity,
+			Untrusted: lineResultText{Name: shortened(o.Name), Reason: shortened(o.Reason), Words: shortened(o.Words)}}
+		if res.Options, err = renderChoices(o.Options); err != nil {
+			c.d.Log.Warn("mcp choices unshown", "cause", causeClass(err))
+		}
+		if res.Groups, err = groupViews(o.Groups); err != nil {
+			c.d.Log.Warn("mcp choices unshown", "cause", causeClass(err))
+		}
+		out.Results[i] = res
+		unclear = unclear || o.Result == shop.Unclear
+		said += " " + outcomeSaid(i, res)
+	}
+	if unclear {
+		said += " An unclear change may or may not be made: do not say it is done, and look with view_baskets before sending it again."
+	}
+	switch b := out.Basket; {
+	case b == nil:
+		said += " The basket could not be read or shown, so look with view_baskets before changing anything again."
+	case b.Total != nil:
+		said += " Yandex Eats' total is " + b.Total.String() + "." + warned(*b)
+	default:
+		said += " The basket is empty."
+	}
+	if out.Problem != "" {
+		said += " The call stopped partway: " + out.Problem
+	}
+	return out, said, nil
 }
 
-// noCurrency gives the log its cause for a store whose currency Yandex Eats does not say.
-type noCurrency struct{}
-
-func (noCurrency) Error() string { return "mcp: the store gave no currency" }
-
-func (noCurrency) Cause() string { return "the store gave no currency" }
-
-// maybeSaved adds to a failure after the write that the change may already be in the basket.
-func maybeSaved(err error, site string) error {
-	return maybeDone(err, site, "The change may already be saved; look with view_baskets before changing anything again.")
-}
-
-// maybeDone adds to a failure that what was sent may have taken effect all the same.
-func maybeDone(err error, site, may string) error {
-	if errors.Is(err, context.DeadlineExceeded) {
-		err = errTimeout
-	}
-	return errors.Join(refuse("%s %s", problemText(err, site), may), err)
-}
-
-func updateAnswer(ctx context.Context, c *Call, store string, asked []shop.Outcome, b shop.Bill, unread bool) (any, string, error) {
-	view, err := renderBill(c.Deps().Language, b)
-	if err != nil {
-		return nil, "", err
-	}
-	if unread {
-		// No lines and no amounts would read as an empty basket, which invites sending the change again.
-		view.Subtotal = Money{}
-		view.Message = "The change was sent, but the basket could not be read back. Look with view_baskets before changing it again."
-	}
-	marked := []basketView{view}
-	warning := markUnclear(ctx, c, marked)
-	warning += markHeld(ctx, c, marked)
-	view = marked[0]
-	out := updateOut{Store: store, Results: make([]lineResult, len(asked)), Basket: view}
-	said := "Basket at " + store + "."
-	for i, o := range asked {
-		w := resultWords[o.Result]
-		if o.Result == shop.BetweenSteps {
-			w = fmt.Sprintf("not changed: it is sold in steps of %d g; give a multiple of that in grams", o.GramsPerStep)
+// outcomeSaid words one line's result with no text of the store's.
+func outcomeSaid(i int, r lineResult) string {
+	said := fmt.Sprintf("Request %d: %s", i+1, strings.ToUpper(string(r.Result)))
+	switch {
+	case r.Result == shop.Refused:
+		said += ", its reason is under untrusted"
+		if len(r.Groups) > 0 {
+			said += "; ask the person about the choices in option_groups"
 		}
-		out.Results[i] = lineResult{ItemID: o.ItemID, Result: w}
-		said += " " + shortened(o.ItemID) + ": " + w + "."
+	case r.Quantity == nil:
+		said += ", how many the basket holds is unknown"
+	default:
+		said += fmt.Sprintf(", the basket holds %d", *r.Quantity)
 	}
-	if view.Total != nil {
-		said += " Total " + view.Total.String() + "."
-	} else {
-		said += " " + view.Message
-	}
-	return out, said + warning, nil
+	return said + "."
 }
