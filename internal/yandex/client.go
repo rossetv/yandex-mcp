@@ -51,6 +51,8 @@ type Client struct {
 
 	mu     sync.Mutex
 	logins map[string]*login
+
+	stores storeMemory
 }
 
 // Format keeps what is remembered of people out of anything that prints a client.
