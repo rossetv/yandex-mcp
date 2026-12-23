@@ -723,3 +723,19 @@ func TestASettledOrderWithANumberIsDoubtedOnlyByItsNumber(t *testing.T) {
 	got := r.tool(t, ann, "check_payment", `{}`)
 	wantAll(t, got.said, "PLACED", "not the order number that place_order gave", "may have sent nothing")
 }
+
+func TestOrderingTurnedOffIsAnsweredWithTheSitesAddress(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.fill(t, ann)
+	r.ordering(t, ann, false)
+	for name, args := range map[string]string{
+		"prepare_order":   `{"store":"green_crate"}`,
+		"set_order_limit": `{"amount":"5000","currency":"KZT"}`,
+	} {
+		wantAll(t, r.tool(t, ann, name, args).said, r.d.Site)
+	}
+	if r.d.Site == "" {
+		t.Fatal("no site to name")
+	}
+}

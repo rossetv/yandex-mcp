@@ -103,6 +103,8 @@ func orderRefusal(err error, site string) error {
 		switch {
 		case ref.Setting == order.SettingOrdering && site == "":
 			ref.Advice = "The person turns ordering on by starting this server with YANDEX_MCP_ORDERING=on."
+		case ref.Setting == order.SettingOrdering:
+			ref.Advice = "The person turns ordering on at " + site + "."
 		case ref.Setting == order.SettingAddress:
 			ref.Advice = "Ask the person to choose one " + chooseHow(site, "address") + ", then prepare the order again."
 		case ref.Setting == order.SettingCard:
@@ -472,7 +474,7 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 	}
 	said := changed + ". Claude may place orders up to that amount once the person says yes to them."
 	if !set.Ordering {
-		turnOn := "they turn it on at the site"
+		turnOn := "they turn it on at " + c.d.Site
 		if c.d.Site == "" {
 			turnOn = "this server is started with YANDEX_MCP_ORDERING=on"
 		}
