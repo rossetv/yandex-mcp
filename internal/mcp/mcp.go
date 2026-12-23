@@ -78,7 +78,7 @@ func groups(ordering bool, order ...func(*registry)) []func(*registry) {
 // newServer builds the one server every caller shares, so it holds nothing about any of them.
 func newServer(d *Deps, cache *sdk.SchemaCache, gs []func(*registry)) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "yandex", Title: "Yandex Eats", Version: "1"},
-		&sdk.ServerOptions{Instructions: instructions,SchemaCache: cache,
+		&sdk.ServerOptions{Instructions: instructionsFor(d.Ordering), SchemaCache: cache,
 			// The tool list never changes while the server runs, so no change notices are offered.
 			Capabilities: &sdk.ServerCapabilities{Tools: &sdk.ToolCapabilities{}}})
 	r := &registry{s: s, d: d, names: map[string]bool{}, gate: newGate()}
