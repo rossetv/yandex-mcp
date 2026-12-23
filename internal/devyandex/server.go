@@ -72,6 +72,12 @@ type Server struct {
 	failures map[string][]int // by path, in order
 	calls    []Call
 	counts   map[string]int
+
+	checkout Checkout
+	cards    map[string][]string // saved card ids by login, where not the usual one
+	payment  Payment
+	next     *nextOrder
+	orders   []*order // oldest first
 }
 
 // New returns a Server with the made-up city and no carts.
@@ -79,7 +85,9 @@ func New() *Server {
 	s := &Server{
 		mux: http.NewServeMux(), now: time.Now, places: newWorld(), people: newPeople(), agedOut: map[string]bool{},
 		carts: map[string]map[string]*cart{}, failures: map[string][]int{}, counts: map[string]int{},
+		cards: map[string][]string{},
 	}
+	s.orders = pastOrders(s.places)
 	for pattern, h := range routes {
 		s.mux.Handle(pattern, s.answer(h))
 	}
@@ -235,6 +243,9 @@ func (s *Server) answer(h handler) http.Handler {
 				c.owner = c.person.uid
 			}
 			status, answer := h(s, c)
+			if status == cut {
+				panic(http.ErrAbortHandler)
+			}
 			if answer == nil {
 				return status, nil
 			}
@@ -280,7 +291,7 @@ func (s *Server) launch(c *call) (int, any) {
 
 func (s *Server) addresses(c *call) (int, any) {
 	if c.person == nil {
-		return http.StatusUnauthorized, map[string]any{"code": "USER_UNAUTHORIZED", "message": "The user is not signed in"} //nolint:misspell // wire text
+		return signedOut()
 	}
 	return http.StatusOK, c.person.addresses
 }
