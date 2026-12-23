@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -50,44 +50,51 @@ func (t *cartText) UnmarshalJSON(b []byte) error {
 	return err
 }
 
-// cartCurrency is a currency given as its code or as an object with the code in it.
-type cartCurrency string
+type cartCountry struct {
+	Currency struct {
+		Code string `json:"code"`
+	} `json:"currency"`
+}
 
-func (c *cartCurrency) UnmarshalJSON(b []byte) error {
-	if len(b) > 0 && b[0] == '{' {
-		var o struct {
-			Code string `json:"code"`
-		}
-		err := json.Unmarshal(b, &o)
-		*c = cartCurrency(o.Code)
-		return err
+// cartAmountRE is how a charge is written: a number and then a template for the currency's sign.
+var cartAmountRE = regexp.MustCompile(`^([0-9]+|[0-9]{1,3}(?:[ \x{a0}\x{202f}][0-9]{3})+)(?:[.,]([0-9]+))?[ \x{a0}\x{202f}]\$SIGN\$\$CURRENCY\$$`)
+
+func cartAmount(text, currency string) (Money, error) {
+	m := cartAmountRE.FindStringSubmatch(text)
+	if m == nil {
+		return Money{}, errBadAmount
 	}
-	return json.Unmarshal(b, (*string)(c))
+	number := strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "").Replace(m[1])
+	if m[2] != "" {
+		number += "." + m[2]
+	}
+	return ParseMoney(number, currency)
 }
 
 type cartWire struct {
-	ID       cartText     `json:"id"`
-	Revision cartText     `json:"revision"`
-	Slug     string       `json:"place_slug"`
-	Currency cartCurrency `json:"currency"`
+	ID       cartText    `json:"id"`
+	Revision cartText    `json:"revision"`
+	Slug     string      `json:"place_slug"`
+	Country  cartCountry `json:"country"`
 	Place    struct {
-		Name     string       `json:"name"`
-		Slug     string       `json:"slug"`
-		Brand    string       `json:"brand_slug"`
-		Business string       `json:"business"`
-		Currency cartCurrency `json:"currency"`
+		Name     string `json:"name"`
+		Slug     string `json:"slug"`
+		Brand    string `json:"brand_slug"`
+		Business string `json:"business"`
 	} `json:"place"`
 	Items   []cartLineWire `json:"items"`
 	Charges []struct {
-		Title string   `json:"title"`
-		Cost  cartText `json:"cost"`
+		Title string `json:"title"`
+		Cost  string `json:"cost"`
+		Type  string `json:"type"`
 	} `json:"charges"`
-	Additional []struct {
+	// The service fee is nowhere else.
+	Holding struct {
 		Title  string   `json:"title"`
-		Amount cartText `json:"amount"`
-	} `json:"additional_payments"`
-	Subtotal     cartText `json:"decimal_subtotal"`
+		Amount cartText `json:"holding_amount"`
+	} `json:"expenses_holding"`
 	Delivery     cartText `json:"decimal_delivery_fee"`
+	Discount     cartText `json:"decimal_discount"`
 	Total        cartText `json:"decimal_total"`
 	Requirements struct {
 		MinOrder cartText `json:"min_order_cost"`
@@ -153,15 +160,12 @@ func cartCall(method, path, token string, at Point, slug string, body any) reque
 }
 
 type cartEntry struct {
-	CartID    cartText `json:"cart_id"`
-	Slug      string   `json:"place_slug"`
-	Name      string   `json:"place_name"`
-	Business  string   `json:"place_business"`
-	Cost      cartText `json:"items_cost_decimal"`
-	PromoCost cartText `json:"promo_subtotal_decimal"`
-	Country   struct {
-		Currency cartCurrency `json:"currency"`
-	} `json:"country"`
+	CartID   cartText    `json:"cart_id"`
+	Slug     string      `json:"place_slug"`
+	Name     string      `json:"place_name"`
+	Business string      `json:"place_business"`
+	Cost     cartText    `json:"items_cost_decimal"`
+	Country  cartCountry `json:"country"`
 }
 
 func (c *Client) multiCarts(ctx context.Context, token string, at Point) ([]cartEntry, error) {
@@ -203,11 +207,7 @@ func (c *Client) Carts(ctx context.Context, token string, at Point) ([]CartSumma
 		if e.Business == "store" || strings.HasPrefix(e.Slug, "lavka") {
 			continue
 		}
-		cost := e.PromoCost
-		if cost == "" {
-			cost = e.Cost
-		}
-		money, err := ParseMoney(cost, string(e.Country.Currency))
+		money, err := ParseMoney(e.Cost, e.Country.Currency.Code)
 		if err != nil {
 			return nil, &shapeError{}
 		}
@@ -227,7 +227,7 @@ func (c *Client) Cart(ctx context.Context, token string, at Point, slug string) 
 	if err != nil {
 		return Cart{}, err
 	}
-	return c.readCart(ctx, token, at, slug, w)
+	return readCart(slug, w)
 }
 
 func cartKind(business string) Kind {
@@ -240,26 +240,13 @@ func cartKind(business string) Kind {
 	return KindShop
 }
 
-// readCart turns Yandex's basket at slug into a Cart. Where the basket names no currency, the list of
-// baskets is asked for it.
-func (c *Client) readCart(ctx context.Context, token string, at Point, slug string, w *cartWire) (Cart, error) {
-	currency := string(w.Currency)
-	if currency == "" {
-		currency = string(w.Place.Currency)
-	}
-	if currency == "" && len(w.Items) > 0 {
-		entries, err := c.multiCarts(ctx, token, at)
-		if err != nil {
-			return Cart{}, err
-		}
-		if i := slices.IndexFunc(entries, func(e cartEntry) bool { return e.Slug == slug }); i >= 0 {
-			currency = string(entries[i].Country.Currency)
-		}
-	}
+// readCart turns Yandex's basket at slug into a Cart.
+func readCart(slug string, w *cartWire) (Cart, error) {
+	currency := w.Country.Currency.Code
 	out := Cart{ID: string(w.ID), Revision: string(w.Revision), Slug: slug, Kind: cartKind(w.Place.Business),
 		Brand: w.Place.Brand, StoreName: w.Place.Name, Currency: currency, Lines: []CartLine{}}
 	zero := Money{Currency: currency}
-	out.Subtotal, out.Delivery, out.Total, out.MinOrder = zero, zero, zero, zero
+	out.Subtotal, out.Delivery, out.Discount, out.Total, out.MinOrder = zero, zero, zero, zero, zero
 	if len(w.Items) == 0 {
 		return out, nil
 	}
@@ -286,13 +273,23 @@ func (c *Client) readCart(ctx context.Context, token string, at Point, slug stri
 		}
 		return money(full)
 	}
-	out.Subtotal, out.Total = money(w.Subtotal), money(w.Total)
-	out.Delivery, out.MinOrder = orZero(w.Delivery), orZero(w.Requirements.MinOrder)
+	out.Total = money(w.Total)
+	out.Delivery, out.Discount, out.MinOrder = orZero(w.Delivery), orZero(w.Discount), orZero(w.Requirements.MinOrder)
+	delivery := -1
 	for _, x := range w.Charges {
-		out.Charges = append(out.Charges, Charge{Title: x.Title, Amount: money(x.Cost)})
+		amount, err := cartAmount(x.Cost, currency)
+		bad = bad || err != nil
+		// A bag is of the delivery type too and comes first: the fee is the last that equals it.
+		if x.Type == "delivery" && amount == out.Delivery {
+			delivery = len(out.Charges)
+		}
+		out.Charges = append(out.Charges, Charge{Title: x.Title, Amount: amount, Kind: ChargeOther})
 	}
-	for _, x := range w.Additional {
-		out.Charges = append(out.Charges, Charge{Title: x.Title, Amount: money(x.Amount)})
+	if delivery >= 0 {
+		out.Charges[delivery].Kind = ChargeDelivery
+	}
+	if w.Holding.Amount != "" {
+		out.Charges = append(out.Charges, Charge{Title: w.Holding.Title, Amount: money(w.Holding.Amount), Kind: ChargeService})
 	}
 	for _, v := range w.Requirements.Violated {
 		if v.Message == "" {
@@ -333,21 +330,29 @@ func (c *Client) readCart(ctx context.Context, token string, at Point, slug stri
 			out.Violations = append(out.Violations, fmt.Sprintf("Only %d of %s left", left, x.Name))
 		}
 		out.Lines = append(out.Lines, line)
+		out.Subtotal.Amount += line.Total.Amount
 	}
 	if bad {
 		return Cart{}, &shapeError{}
+	}
+	rest := out.Total.Amount - out.Subtotal.Amount + out.Discount.Amount
+	for _, x := range out.Charges {
+		rest -= x.Amount.Amount
+	}
+	if rest != 0 {
+		out.Charges = append(out.Charges, Charge{Title: "Not itemised by Yandex", Amount: Money{rest, currency}, Kind: ChargeOther})
 	}
 	return out, nil
 }
 
 // writtenCart is the basket an answer to a write holds, or nil when it holds none that can be read: the
 // write has happened by then, so this is never an error.
-func (c *Client) writtenCart(ctx context.Context, token string, at Point, slug string, raw json.RawMessage) *Cart {
+func writtenCart(slug string, raw json.RawMessage) *Cart {
 	var w cartWire
 	if json.Unmarshal(raw, &w) != nil || w.Slug != slug && w.Place.Slug != slug {
 		return nil
 	}
-	out, err := c.readCart(ctx, token, at, slug, &w)
+	out, err := readCart(slug, &w)
 	if err != nil {
 		return nil
 	}
@@ -432,7 +437,7 @@ func (c *Client) AddLine(ctx context.Context, token string, at Point, slug strin
 	if CheckLineID(string(out.ID)) != nil {
 		return "", nil, &shapeError{}
 	}
-	return string(out.ID), c.writtenCart(ctx, token, at, slug, out.Cart), nil
+	return string(out.ID), writtenCart(slug, out.Cart), nil
 }
 
 // lineCall is a call about one line of the basket at slug.
@@ -464,7 +469,7 @@ func (c *Client) ChangeLine(ctx context.Context, token string, at Point, slug, l
 	if err := c.do(ctx, r, &out); err != nil {
 		return nil, err
 	}
-	return c.writtenCart(ctx, token, at, slug, out.Cart), nil
+	return writtenCart(slug, out.Cart), nil
 }
 
 // RemoveLine takes one line out of the basket at slug.

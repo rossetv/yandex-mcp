@@ -135,10 +135,20 @@ type CartLine struct {
 	Adult     bool     `json:"adult,omitempty"`
 }
 
+// ChargeKind says what a charge is for, so that nothing has to tell it by its title.
+type ChargeKind string
+
+const (
+	ChargeService  ChargeKind = "service"
+	ChargeDelivery ChargeKind = "delivery"
+	ChargeOther    ChargeKind = "other"
+)
+
 // Charge is an amount Yandex adds to a cart by itself, such as a bag.
 type Charge struct {
-	Title  string `json:"title"`
-	Amount Money  `json:"amount"`
+	Title  string     `json:"title"`
+	Amount Money      `json:"amount"`
+	Kind   ChargeKind `json:"kind"`
 }
 
 // Cart is the basket at one store with Yandex's bill for it.
@@ -152,9 +162,10 @@ type Cart struct {
 	Currency   string     `json:"currency"`
 	Lines      []CartLine `json:"lines"`
 	Charges    []Charge   `json:"charges,omitempty"`
-	Subtotal   Money      `json:"subtotal"`
+	Subtotal   Money      `json:"subtotal"` // the goods, at the prices they are offered at
 	Delivery   Money      `json:"delivery"`
-	Total      Money      `json:"total"`
+	Discount   Money      `json:"discount"` // taken off the goods and charges
+	Total      Money      `json:"total"`    // Yandex's own
 	MinOrder   Money      `json:"min_order"`
 	Violations []string   `json:"violations,omitempty"`
 }

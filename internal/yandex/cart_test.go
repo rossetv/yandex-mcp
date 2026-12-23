@@ -224,17 +224,46 @@ func TestCartListCountsWhatWasOrderedAndNotTheBag(t *testing.T) {
 	}
 }
 
-func TestCartListLeavesOutLavkaAndReadsThePromoCost(t *testing.T) {
+// cartBill is a basket as Yandex words one: a bag and the delivery among the charges, the bag again
+// among the additional payments, and the service fee on its own.
+func cartBill(total, bag string) string {
+	return `{"cart":{"id":"c1","revision":4,"place_slug":"a-shop",
+		"country":{"code":"KZ","currency":{"code":"KZT","sign":"₸"}},
+		"place":{"name":"A Shop","slug":"a-shop","brand_slug":"a","business":"shop"},
+		"items":[
+		 {"id":9223441683084,"item_id":0,"public_id":"p-1","name":"Plums","quantity":3,"decimal_price":"600.50","decimal_promo_price":"150.25",
+		  "subtotal":"1801.50","promo_subtotal":"450.75","item_options":[],
+		  "place_menu_item":{"available":true,"in_stock":2,"is_catch_weight":true,"weight_data":{"price_per_kg":"353","quantim_value_g":500}}},
+		 {"id":2,"item_id":0,"public_id":"p-2","name":"Kefir","quantity":1,"decimal_price":"524","subtotal":"524",
+		  "place_menu_item":{"available":false,"adult":true}}],
+		"charges":[{"title":"A bag","cost":"` + bag + `","type":"delivery"},{"title":"Courier","cost":"1 610,50 $SIGN$$CURRENCY$","type":"delivery"}],
+		"additional_payments":[{"amount":{"amount":"25 $SIGN$$CURRENCY$"},"title":{"text":"A bag"},"type":"delivery_fee"}],
+		"expenses_holding":{"title":"Running the service","holding_amount":1099,"description":"d"},
+		"decimal_subtotal":"2350.50","decimal_delivery_fee":"1610.5","decimal_discount":"10","decimal_total":"` + total + `",
+		"requirements":{"min_order_cost":1500,"violated_constraints":[{"type":"min_order_cost","title":"Minimum order","violation_message":"Add more"}]}}}`
+}
+
+func cartRead(t *testing.T, body string) (Cart, []string, error) {
+	t.Helper()
+	c, asked := cartAnswers(t, map[string]string{"POST /eats/v1/cart/v2/full-carts": body})
+	got, err := c.Cart(context.Background(), cartTokenA, cartAt, "a-shop")
+	return got, *asked, err
+}
+
+func cartKZT(minor int64) Money { return Money{minor, "KZT"} }
+
+func TestCartListReadsTheWholeCostAndCountsNoBagAndNoLavka(t *testing.T) {
 	t.Parallel()
 	c, _ := cartAnswers(t, map[string]string{
 		"POST /eats/v1/cart/v2/multi-carts": `{"carts":[
-			{"cart_id":"c1","place_slug":"lavka_x","place_business":"shop","items_cost_decimal":"1","country":{"currency":{"code":"KZT"}}},
-			{"cart_id":"c2","place_slug":"a-store","place_business":"store","items_cost_decimal":"1","country":{"currency":{"code":"KZT"}}},
-			{"cart_id":"c3","place_slug":"a-shop","place_business":"shop","items_cost_decimal":"900","promo_subtotal_decimal":"850.5","country":{"currency":"KZT"}}]}`,
+			{"cart_id":"c1","place_slug":"lavka_x","place_business":"shop"},
+			{"cart_id":"c2","place_slug":"a-store","place_business":"store"},
+			{"cart_id":"c3","place_slug":"a-shop","place_business":"shop","items":[{"id":1},{"id":2}],
+			 "items_cost_decimal":"2323","promo_subtotal_decimal":"724","country":{"currency":{"code":"KZT"}}}]}`,
 		"POST /eats/v1/cart/v2/full-carts": `{"cart":{"items":[{"id":1}]}}`,
 	})
 	got, err := c.Carts(context.Background(), cartTokenA, cartAt)
-	want := []CartSummary{{Slug: "a-shop", Kind: KindShop, CartID: "c3", Lines: 1, Cost: Money{85050, "KZT"}}}
+	want := []CartSummary{{Slug: "a-shop", Kind: KindShop, CartID: "c3", Lines: 1, Cost: cartKZT(232300)}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v %v", got, err)
 	}
@@ -242,35 +271,56 @@ func TestCartListLeavesOutLavkaAndReadsThePromoCost(t *testing.T) {
 
 func TestCartBillIsReadExactly(t *testing.T) {
 	t.Parallel()
-	c, _ := cartAnswers(t, map[string]string{"POST /eats/v1/cart/v2/full-carts": `{"cart":{"id":"c1","revision":4,"place_slug":"a-shop",
-		"place":{"name":"A Shop","slug":"a-shop","brand_slug":"a","business":"shop","currency":{"code":"KZT"}},
-		"items":[
-		 {"id":9223441683084,"item_id":11,"public_id":"p-1","name":"Plums","quantity":3,"decimal_price":"176.50","decimal_promo_price":"150.25",
-		  "subtotal":"529.50","promo_subtotal":"450.75","item_options":[],
-		  "place_menu_item":{"available":true,"in_stock":2,"is_catch_weight":true,"weight_data":{"price_per_kg":"353","quantim_value_g":500}}},
-		 {"id":2,"item_id":12,"public_id":"p-2","name":"Kefir","quantity":1,"decimal_price":"524","subtotal":524,"promo_subtotal":null,
-		  "place_menu_item":{"available":false,"adult":true}}],
-		"charges":[{"title":"Service fee","cost":1099,"type":"service_fee"}],
-		"additional_payments":[{"title":"Bag","amount":"40.00","type":"auto_items_fee"}],
-		"decimal_subtotal":"974.75","decimal_delivery_fee":"610","decimal_total":"2723.75",
-		"requirements":{"min_order_cost":1500,"violated_constraints":[{"type":"min_order_cost","title":"Minimum order","violation_message":"Add more"}]}}}`})
-	got, err := c.Cart(context.Background(), cartTokenA, cartAt, "a-shop")
+	got, asked, err := cartRead(t, cartBill("3699.25", "25 $SIGN$$CURRENCY$"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	kzt := func(minor int64) Money { return Money{minor, "KZT"} }
 	want := Cart{ID: "c1", Revision: "4", Slug: "a-shop", Kind: KindShop, Brand: "a", StoreName: "A Shop", Currency: "KZT",
 		Lines: []CartLine{
-			{ID: "9223441683084", ItemID: "p-1", Name: "Plums", Quantity: 3, UnitPrice: kzt(15025), Total: kzt(45075),
-				Weight: &Weight{StepGrams: 500, PerKg: kzt(35300)}},
-			{ID: "2", ItemID: "p-2", Name: "Kefir", Quantity: 1, UnitPrice: kzt(52400), Total: kzt(52400), Adult: true},
+			{ID: "9223441683084", ItemID: "p-1", Name: "Plums", Quantity: 3, UnitPrice: cartKZT(15025), Total: cartKZT(45075),
+				Weight: &Weight{StepGrams: 500, PerKg: cartKZT(35300)}},
+			{ID: "2", ItemID: "p-2", Name: "Kefir", Quantity: 1, UnitPrice: cartKZT(52400), Total: cartKZT(52400), Adult: true},
 		},
-		Charges:  []Charge{{"Service fee", kzt(109900)}, {"Bag", kzt(4000)}},
-		Subtotal: kzt(97475), Delivery: kzt(61000), Total: kzt(272375), MinOrder: kzt(150000),
+		Charges: []Charge{{"A bag", cartKZT(2500), ChargeOther}, {"Courier", cartKZT(161050), ChargeDelivery},
+			{"Running the service", cartKZT(109900), ChargeService}},
+		Subtotal: cartKZT(97475), Delivery: cartKZT(161050), Discount: cartKZT(1000), Total: cartKZT(369925), MinOrder: cartKZT(150000),
 		Violations: []string{"Add more", "Only 2 of Plums left"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+	if len(asked) != 1 {
+		t.Errorf("asked %q", asked)
+	}
+}
+
+func TestCartBillThatDoesNotAddUpKeepsYandexsTotalAndSaysSo(t *testing.T) {
+	t.Parallel()
+	for total, rest := range map[string]int64{"3715": 1575, "3615": -8425} {
+		got, _, err := cartRead(t, cartBill(total, "25 $SIGN$$CURRENCY$"))
+		if err != nil || len(got.Charges) != 4 {
+			t.Fatalf("%s: %+v %v", total, got.Charges, err)
+		}
+		want := Charge{"Not itemised by Yandex", cartKZT(rest), ChargeOther}
+		if exact, _ := ParseMoney(total, "KZT"); got.Total != exact || got.Charges[3] != want {
+			t.Errorf("%s: total=%v charge=%+v", total, got.Total, got.Charges[3])
+		}
+	}
+}
+
+func TestCartChargeIsReadOnlyFromItsTemplate(t *testing.T) {
+	t.Parallel()
+	const tpl = " $SIGN$$CURRENCY$"
+	for text, want := range map[string]int64{"25" + tpl: 2500, "1099" + tpl: 109900, "12 345" + tpl: 1234500,
+		"1\u00a0099" + tpl: 109900, "1\u202f099.5" + tpl: 109950, "0,05\u00a0$SIGN$$CURRENCY$": 5} {
+		if got, err := cartAmount(text, "KZT"); err != nil || got != cartKZT(want) {
+			t.Errorf("%q: %v %v", text, got, err)
+		}
+	}
+	for _, text := range []string{"", "25", "25 ₸", "free" + tpl, "-25" + tpl, "1,099.00" + tpl, "10 99" + tpl, "25" + tpl + " x", "0.001" + tpl} {
+		if got, _, err := cartRead(t, cartBill("3699.25", text)); err == nil {
+			t.Errorf("%q was read: %+v", text, got.Charges)
+		}
 	}
 }
 
