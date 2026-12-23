@@ -38,7 +38,9 @@ var notices = map[string]string{
 	"needs_limit":    "Set a limit first: ordering stays refused until you do.",
 	"needs_choice":   "Pick one of the saved options.",
 	"needs_basket":   "Yandex Eats lists cards only while there is a basket. Add a basket to change the card.",
-	"order_held":     "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Yandex Eats order history first.",
+	"order_awaits": "Your cards are not listed while an order waits for its payment, as listing them would cancel it. " +
+		"Pay or cancel it in the Yandex Eats app, then reload this page.",
+	"order_held": "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Yandex Eats order history first.",
 }
 
 // noticeFor gives the message of a code from the address bar, if it is still true of the page: the address
@@ -49,7 +51,7 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 	switch code {
 	case "linked", "saved", "needs_choice":
 		fits = linked
-	case "needs_basket":
+	case "needs_basket", "order_awaits":
 		fits = linked && s.cfg.Ordering
 	case "needs_limit":
 		fits = linked && s.cfg.Ordering && rec.Settings.Ordering && rec.Settings.Limit == nil
@@ -258,6 +260,8 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	switch {
 	case errors.Is(err, shop.ErrChooseAddress):
 		v.Notice = notices["choose_address"]
+	case errors.Is(err, shop.ErrOrderAwaits):
+		v.Notice = notices["order_awaits"]
 	// The page already says that no address is saved.
 	case errors.Is(err, shop.ErrNoAddress):
 	case err != nil:

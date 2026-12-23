@@ -3,6 +3,7 @@ package order
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -105,6 +106,8 @@ func (p *Placer) Resolve(ctx context.Context, account, store string, ordered boo
 		note = "Recorded that the order went through. Nothing new was sent."
 		err := p.emptyOrdered(ctx, account, kept)
 		switch {
+		// Its basket is that login's, and blocks nothing under the one linked now.
+		case errors.Is(err, errOtherLogin):
 		case errors.Is(err, errBasketChanged):
 			note += " The basket it was made from was, or may have been, changed since, so it was not emptied. " + basketWayOut
 		case err != nil:
@@ -173,6 +176,11 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 	c := p.Preparer.Accounts.Client()
 	var waiting *yandex.AwaitingOrder
 	var found *yandex.Order
+	var made string
+	other, _ := ctx.Value(otherOrderKey{}).(string)
+	// Sent once, the order can only have been made until the sending of it was over.
+	from := a.StartedAt.Add(-clockSlack)
+	to := a.StartedAt.Add(orDefault(p.SendTimeout, DefaultSendTimeout) + sendGrace + clockSlack)
 	err := p.ofLogin(ctx, account, a, func(ctx context.Context, token string) (err error) {
 		if waiting, err = c.AwaitingPayment(ctx, token, a.Total.Currency); err != nil {
 			return err
@@ -185,7 +193,7 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 		if err != nil {
 			return err
 		}
-		found, err = mayBeIt(ctx, c, token, a, rec.Attempts, history)
+		found, made, err = mayBeIt(ctx, c, token, a, rec.Attempts, history, span{from, to}, p.now(), other)
 		return err
 	})
 	switch {
@@ -209,40 +217,96 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 		if found.Total != nil {
 			what += " for " + moneyText(*found.Total)
 		}
-		return &Refusal{Verb: VerbResolve, Reason: what + " is in Yandex Eats and may be that order",
-			Advice: "Ask the person to look at it, with order_history or track_order. If it is that order, or you cannot tell, " +
-				"call resolve_order with ordered, which never sends anything."}
+		advice := "Ask the person to look at it, with order_history or track_order. If it is that order, or you cannot tell, " +
+			"call resolve_order with ordered, which never sends anything."
+		if yandex.CheckOrderNr(found.Number) == nil {
+			advice += " Only if the person, having looked, says that it is a different order, call resolve_order again with not_ordered, " +
+				"person_checked_app and other_order_number " + found.Number + "."
+		}
+		return &Refusal{Verb: VerbResolve, Reason: what + made + " is in Yandex Eats and may be that order", Advice: advice}
 	}
 	return nil
 }
 
-// clockSlack is how far Yandex's clock may be behind this server's.
+// clockSlack is how far Yandex's clock may be from this server's.
 const clockSlack = 5 * time.Minute
 
-// mayBeIt gives the first order of a history, newest first, that no attempt holds and that may be a's:
-// one from its store or for its total, or of which too little is told to rule it out.
-func mayBeIt(ctx context.Context, c *yandex.Client, token string, a accounts.Attempt, held []accounts.Attempt,
-	history []yandex.Order) (*yandex.Order, error) {
-	signedOut := func(err error) bool {
-		return errors.Is(err, yandex.ErrUnauthorized) || errors.Is(err, yandex.ErrSignedOut)
+// storeZone is the time zone of the stores, in which Yandex Eats words the dates of its order list.
+var storeZone = time.FixedZone("Asia/Almaty", 5*60*60)
+
+// span is a stretch of time.
+type span struct{ from, to time.Time }
+
+// madeAt reads when Yandex Eats says an order was made, as a stretch: a minute's rounding either side of
+// a time, or the whole of a day given without one. A date that names no year is the latest such one that
+// is not after now.
+func madeAt(words string, now time.Time) (when span, layout string, ok bool) {
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05-0700"} {
+		if t, err := time.Parse(layout, words); err == nil {
+			return span{t.Add(-time.Minute), t.Add(time.Minute)}, layout, true
+		}
 	}
+	for layout, length := range map[string]time.Duration{"2 January 15:04": time.Minute, "2 January": 24 * time.Hour} {
+		t, err := time.Parse(layout, words)
+		if err != nil {
+			continue
+		}
+		// Far enough back to find a 29 February.
+		for year := now.In(storeZone).Year(); year > now.Year()-9; year-- {
+			at := time.Date(year, t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, storeZone)
+			if at.Day() == t.Day() && !at.After(now.Add(clockSlack)) {
+				return span{at.Add(-time.Minute), at.Add(length)}, layout, true
+			}
+		}
+	}
+	return span{}, "", false
+}
+
+// noSuchOrder is Yandex saying that it has nothing to tell of an order, unlike a failure to ask.
+func noSuchOrder(err error) bool {
+	var status *yandex.StatusError
+	return errors.Is(err, yandex.ErrNotTracked) || errors.As(err, &status) && status.Status == http.StatusNotFound
+}
+
+// mayBeIt gives the first order of a history, newest first, that no attempt holds and that may be a's,
+// with words for when it was made: one made while a's may have been, from its store or for its total,
+// or of which too little is told to rule it out. other is the number of an order the person says is
+// not a's.
+func mayBeIt(ctx context.Context, c *yandex.Client, token string, a accounts.Attempt, held []accounts.Attempt,
+	history []yandex.Order, sent span, now time.Time, other string) (*yandex.Order, string, error) {
 	for _, o := range history {
 		if o.Number != "" && slices.ContainsFunc(held, func(x accounts.Attempt) bool { return x.OrderNr == o.Number }) {
 			continue
 		}
-		// The list words its dates with no year or zone: only the details give a time.
-		details, err := c.OrderDetails(ctx, token, o.Number)
-		if signedOut(err) {
-			return nil, err
+		asks := yandex.CheckOrderNr(o.Number) == nil
+		when, layout, timed := madeAt(o.Date, now)
+		if !timed && asks {
+			details, err := c.OrderDetails(ctx, token, o.Number)
+			if err != nil && !noSuchOrder(err) {
+				return nil, "", err
+			}
+			when, layout, timed = madeAt(details.Date, now)
 		}
-		made, terr := time.Parse(time.RFC3339, details.Date)
-		timed := err == nil && terr == nil
-		if timed && made.Before(a.StartedAt.Add(-clockSlack)) {
+		if timed && when.to.Before(sent.from) {
+			break // and all that follow are older still
+		}
+		if timed && when.from.After(sent.to) || other != "" && o.Number == other {
 			continue
 		}
+		made := ""
+		switch {
+		case !timed:
+		case layout == "2 January":
+			made = ", made on " + when.to.Add(-time.Hour).In(storeZone).Format("2006-01-02")
+		default:
+			made = ", made " + when.from.Add(time.Minute).UTC().Format("2006-01-02 15:04 UTC")
+		}
+		if !asks {
+			return &o, made, nil
+		}
 		t, err := c.Track(ctx, token, o.Number)
-		if signedOut(err) {
-			return nil, err
+		if err != nil && !noSuchOrder(err) {
+			return nil, "", err
 		}
 		sameTotal := o.Total != nil && *o.Total == a.Total
 		switch {
@@ -254,9 +318,9 @@ func mayBeIt(ctx context.Context, c *yandex.Client, token string, a accounts.Att
 		case !sameTotal && o.Total != nil && !timed:
 			continue
 		}
-		return &o, nil
+		return &o, made, nil
 	}
-	return nil, nil
+	return nil, "", nil
 }
 
 // cleanEvidence is evidence on one line, without control characters, at most maxEvidence characters.

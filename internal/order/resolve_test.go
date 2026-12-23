@@ -2,6 +2,7 @@ package order
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -186,7 +187,13 @@ func (e *env) lost() {
 // shows makes Yandex Eats list one delivered order, made when created says and tracked at the store
 // of slug; "" leaves either untold.
 func (e *env) shows(nr, store, cost, created, slug string) {
-	list := `{"orders":[{"order_nr":"` + nr + `","widgets":{"general":{"name":"` + store + `","cost_value":"` + cost + `","currency":"KZT"}}}]}`
+	e.lists(nr, store, cost, "", created, slug)
+}
+
+// lists is shows with the words the list dates the order by.
+func (e *env) lists(nr, store, cost, date, created, slug string) {
+	list := `{"orders":[{"order_nr":"` + nr + `","widgets":{"general":{"name":"` + store + `","cost_value":"` + cost +
+		`","currency":"KZT","date":"` + date + `"}}}]}`
 	e.on(func(w http.ResponseWriter, r *http.Request) bool {
 		body, status := "", 200
 		switch {
@@ -257,5 +264,138 @@ func TestAnUnclearOrderWithNoNumberIsNotSettledWhileItMayStillBeSent(t *testing.
 	refused(t, err, "still be on its way", "12:00:50")
 	if e.only().State != accounts.AttemptUnknown {
 		t.Fatal("settled")
+	}
+}
+
+// The list's dates are the store's local time, five hours ahead of UTC, and name no year.
+func TestOnlyAnOrderMadeWhileTheUnclearOneWasSentMayBeIt(t *testing.T) {
+	sent := time.Date(2030, 12, 31, 18, 59, 30, 0, time.UTC) // 23:59:30 on 31 December there
+	for name, c := range map[string]struct {
+		date, created string
+		maybe         bool
+	}{
+		"the minute it was sent":        {"31 December 23:59", "", true},
+		"after midnight":                {"1 January 00:00", "", true},
+		"minutes before":                {"31 December 23:50", "", false},
+		"after it can have gone":        {"1 January 00:10", "", false},
+		"the day alone":                 {"31 December", "", true},
+		"the next day alone":            {"1 January", "", true},
+		"an earlier day":                {"30 December", "", false},
+		"details, with an offset":       {"", "2030-12-31T18:59:40+0000", true},
+		"details, long before":          {"", "2030-12-01T12:00:00+0000", false},
+		"details, long after":           {"", "2030-12-31T19:12:00Z", false},
+		"details, as the list words it": {"", "1 December 12:00", false},
+		"no time that can be read":      {"lately", "lately", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.advance(sent.Add(16 * time.Minute).Sub(noon))
+			e.put(accounts.Attempt{Key: "k", Store: noodles, StoreName: "Lantern", Total: kzt(1000), State: accounts.AttemptUnknown, StartedAt: sent})
+			e.lists("1-1", "Lantern", "1000.00", c.date, c.created, noodles)
+			_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
+			if c.maybe {
+				refused(t, err, "1-1", "may be that order")
+			} else {
+				must(t, err)
+			}
+		})
+	}
+}
+
+func TestAnOrderThePersonCallsAnotherIsRuledOutByItsNumberAlone(t *testing.T) {
+	e := newEnv(t)
+	e.lost()
+	e.lists("1-1", "Lantern", "1000.00", "2 January 17:00", "", noodles)
+	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
+	refused(t, err, "1-1", "Lantern", "KZT 1000.00", "2030-01-02 12:00 UTC", "other_order_number")
+	_, err = e.p.Resolve(WithOtherOrder(WithPersonChecked(ctx), "9-9"), person, noodles, false, "seen")
+	refused(t, err, "may be that order")
+	_, err = e.p.Resolve(WithOtherOrder(ctx, "1-1"), person, noodles, false, "seen")
+	refused(t, err, "bank statement")
+	if e.only().State != accounts.AttemptUnknown {
+		t.Fatal("settled")
+	}
+	res, err := e.p.Resolve(WithOtherOrder(WithPersonChecked(ctx), "1-1"), person, noodles, false, "seen")
+	must(t, err)
+	if res.Status != StatusNotOrdered {
+		t.Fatalf("result %+v", res)
+	}
+}
+
+func TestNotOrderedIsNotRecordedWhileYandexCannotBeAsked(t *testing.T) {
+	for name, c := range map[string]struct {
+		path   string
+		status int // 0 ends the caller's context instead of answering
+	}{
+		"details fail":        {"order-details", 500},
+		"details are limited": {"order-details", 429},
+		"tracking fails":      {"tracking-for-desktop", 500},
+		"the caller gives up": {"order-details", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.lost()
+			// Another store's, so that a skipped order would let "not ordered" through.
+			e.shows("1-1", "Other", "5.00", "", "")
+			caller, cancel := context.WithCancel(ctx)
+			defer cancel()
+			listed := e.intercept
+			e.on(func(w http.ResponseWriter, r *http.Request) bool {
+				if !strings.HasSuffix(r.URL.Path, c.path) {
+					return listed(w, r)
+				}
+				if c.status == 0 {
+					// The server sees the caller go only once the body is read.
+					_, _ = io.Copy(io.Discard, r.Body)
+					cancel()
+					<-r.Context().Done()
+					return true
+				}
+				w.WriteHeader(c.status)
+				return true
+			})
+			_, err := e.p.Resolve(WithPersonChecked(caller), person, noodles, false, "seen")
+			refused(t, err, "could not be asked")
+			if e.only().State != accounts.AttemptUnknown {
+				t.Fatal("settled")
+			}
+		})
+	}
+}
+
+func TestNoOrderOlderThanTheAttemptIsAskedAbout(t *testing.T) {
+	e := newEnv(t)
+	e.lost()
+	asked := 0
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		body := ""
+		switch {
+		case r.URL.Path == historyPath:
+			body = `{"orders":[{"order_nr":"1-2","widgets":{}},{"order_nr":"1-1","widgets":{}}]}`
+		case strings.HasSuffix(r.URL.Path, "order-details"):
+			asked++
+			body = `{"order":{"order_nr":"1-2","header":{"created_at":"2029-12-01T12:00:00Z"}}}`
+		default:
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+		return true
+	})
+	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
+	must(t, err)
+	if asked != 1 {
+		t.Fatalf("%d details asked", asked)
+	}
+}
+
+func TestOrderedUnderAnotherLoginDoesNotSayTheStoreStaysBlocked(t *testing.T) {
+	e := newEnv(t)
+	e.unclear()
+	e.edit(func(a *accounts.Attempt) { a.Login = "other" })
+	res, err := e.p.Resolve(ctx, person, noodles, true, "")
+	must(t, err)
+	if res.Status != StatusPlaced || strings.Contains(strings.Join(res.Notes, " "), "stays blocked") {
+		t.Fatalf("result %+v", res)
 	}
 }

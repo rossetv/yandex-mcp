@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -497,6 +498,16 @@ func TestAmountsAndAgesAreWrittenForAPerson(t *testing.T) {
 			t.Errorf("%s: %q, want %q", d, got, want)
 		}
 	}
+}
+
+func TestCardsNotReadForAWaitingOrderSayWhy(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.cardErr = fmt.Errorf("order 1-1: %w", shop.ErrOrderAwaits)
+	body := g.visit(t, alex, "/")
+	has(t, body, true, "waits for its payment")
+	has(t, body, false, "saved cards can't be read")
+	has(t, g.after(t, "/card", url.Values{"card_id": {"c1"}}), true, "waits for its payment")
 }
 
 func TestCardsNotReadForWantOfAnAddressAreNotCalledUnreadable(t *testing.T) {

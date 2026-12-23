@@ -5,6 +5,7 @@ package shop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
@@ -24,6 +25,9 @@ var (
 	ErrNoAddress = errors.New("shop: there is no saved delivery address")
 	// ErrChooseAddress means the person has several saved addresses and none of them is chosen.
 	ErrChooseAddress = errors.New("shop: there are several saved delivery addresses and none is chosen")
+	// ErrOrderAwaits means an order waits for its payment, which opening a checkout would cancel.
+	ErrOrderAwaits = errors.New("shop: an order waits for its payment at Yandex Eats, so the cards are not listed, " +
+		"as that would cancel it: pay or cancel it in the Yandex Eats app first")
 )
 
 // DeliveryAddress is the address the person chose, or else their only saved one.
@@ -205,14 +209,23 @@ func refused(err error) bool {
 
 // Cards lists the saved cards that Yandex's checkout offers, which it does only for a basket: it
 // opens the checkout of one basket after another until one names cards. With no basket it answers
-// accounts.ErrNeedBasket. Opening a checkout orders nothing.
+// accounts.ErrNeedBasket. Opening a checkout orders nothing, but cancels an order that waits for its
+// payment, so while there is one it answers ErrOrderAwaits.
 func Cards(s Sessions, account string) accounts.CardList {
 	return func(ctx context.Context, token string) ([]accounts.Card, error) {
+		c := s.Client()
+		// No currency: only the order's number is wanted.
+		waiting, err := c.AwaitingPayment(ctx, token, "")
+		if err != nil {
+			return nil, err
+		}
+		if waiting != nil {
+			return nil, fmt.Errorf("order %s: %w", waiting.Number, ErrOrderAwaits)
+		}
 		addr, err := DeliveryAddress(ctx, s, account)
 		if err != nil {
 			return nil, err
 		}
-		c := s.Client()
 		at := yandex.Point{Lat: addr.Lat, Lon: addr.Lon}
 		carts, err := c.Carts(ctx, token, at)
 		if err == nil && len(carts) == 0 {

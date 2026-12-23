@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -667,19 +668,41 @@ func TestAWriteThatCannotBeReadBackIsNotToldAsUnrecorded(t *testing.T) {
 	}
 }
 
-func TestAnUnclearOrderIsToldBeforeAnySettledOneHoweverOld(t *testing.T) {
+// The follower leaves why it could not tell, such as a cancel that was followed by a payment.
+func TestAnUnclearOrderIsToldWithWhatIsKnownOfIt(t *testing.T) {
 	e := newEnv(t)
-	e.put(accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptUnknown, StartedAt: noon, FinishedAt: noon})
-	for _, after := range []time.Duration{time.Hour, 25 * time.Hour} {
-		e.advance(after)
+	e.put(accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptUnknown, StartedAt: noon, Outcome: paidCancelled})
+	res, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	if res.Status != StatusUnknown || !slices.Contains(res.Notes, paidCancelled) {
+		t.Fatalf("got %+v", res)
+	}
+}
+
+// An old unclear order must not be taken for what became of a newer one.
+func TestCheckPaymentTellsTheLastSettledOrderAndNamesTheUnclearOne(t *testing.T) {
+	e := newEnv(t)
+	e.put(accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptUnknown, StartedAt: noon, FinishedAt: noon, Total: kzt(1000)})
+	e.advance(72 * time.Hour)
+	check := func(status, store string) Result {
+		t.Helper()
 		res, err := e.p.CheckPayment(ctx, person)
 		must(t, err)
-		if res.Status != StatusUnknown || res.Store != noodles {
+		if res.Status != status || res.Store != store {
 			t.Fatalf("got %+v", res)
 		}
-		// A later order elsewhere does not hide it.
-		e.put(accounts.Attempt{Key: after.String(), Store: grocer, State: accounts.AttemptPlaced, StartedAt: e.clock(), FinishedAt: e.clock()})
+		return res
 	}
+	check(StatusUnknown, noodles)
+	e.put(accounts.Attempt{Key: "l", Store: grocer, State: accounts.AttemptFailed, StartedAt: e.clock(), FinishedAt: e.clock()})
+	said := strings.Join(check(StatusNotOrdered, grocer).Notes, " ")
+	for _, want := range []string{noodles, "2030-01-02 12:00 UTC", "KZT 1000.00", "resolve_order"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("%q does not say %q", said, want)
+		}
+	}
+	e.advance(25 * time.Hour)
+	check(StatusUnknown, noodles)
 }
 
 func TestAnExpiredSignInIsNotToldAsALeftoverBasket(t *testing.T) {

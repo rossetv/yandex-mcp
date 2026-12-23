@@ -14,6 +14,9 @@ func init() {
 
 const historyPage = 5
 
+// storeZone is the stores' own time, in which the list dates an order.
+var storeZone = time.FixedZone("Asia/Almaty", 5*60*60)
+
 // pastOrders is what each person ordered before the Server started: seven for UserA, one for UserB.
 func pastOrders(places []*place) []*order {
 	var out []*order
@@ -82,7 +85,7 @@ func (s *Server) orderList(c *call) (int, any) {
 		}
 		widgets := map[string]any{
 			"general": map[string]any{
-				"name": o.place.name, "date": o.created.Format("2 January 15:04"), "cost_value": money(o.total), "currency": "KZT",
+				"name": o.place.name, "date": o.created.In(storeZone).Format("2 January 15:04"), "cost_value": money(o.total), "currency": "KZT",
 				"status": map[string]any{"text": text}, "deeplink": "eda.yandex://order_nr_" + o.nr,
 			},
 			"goods": map[string]any{"items": items, "total_items_number": len(o.items)},

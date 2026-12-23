@@ -84,6 +84,14 @@ func PersonChecked(ctx context.Context) bool {
 	return v
 }
 
+type otherOrderKey struct{}
+
+// WithOtherOrder marks a Resolve call with the number of an order in Yandex Eats that the person, who
+// looked, says is not the unclear one. It counts only beside WithPersonChecked.
+func WithOtherOrder(ctx context.Context, orderNr string) context.Context {
+	return context.WithValue(ctx, otherOrderKey{}, orderNr)
+}
+
 // AttemptStore keeps the attempts durably; *accounts.Store does.
 type AttemptStore interface {
 	Get(id string) (accounts.Record, error)
@@ -612,41 +620,51 @@ func (p *Placer) await(ctx context.Context, account, key string, wait time.Durat
 }
 
 // CheckPayment tells of the order that waits for its payment, waiting up to CheckWait for it to stop;
-// else of one whose outcome is unknown, however old; else of the last one settled in the past day. It
-// changes nothing.
+// else of the last one settled in the past day, naming beside it each whose outcome is unknown; else
+// of those, however old. It changes nothing.
 func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
 		return Result{}, err
 	}
-	var last, unclear accounts.Attempt
+	var last accounts.Attempt
 	var lastAt time.Time
+	var unclear []accounts.Attempt
 	for _, a := range rec.Attempts {
-		if a.State == accounts.AttemptSending || a.State == accounts.AttemptWaiting {
+		switch a.State {
+		case accounts.AttemptSending, accounts.AttemptWaiting:
 			a, err := p.await(ctx, account, a.Key, orDefault(p.CheckWait, DefaultCheckWait))
 			if err != nil {
 				return Result{}, err
 			}
 			return p.fromAttempt(account, a), nil
-		}
-		if a.State == accounts.AttemptUnknown && !a.StartedAt.Before(unclear.StartedAt) {
-			unclear = a
-		}
-		at := a.FinishedAt
-		if at.IsZero() {
-			at = a.StartedAt
-		}
-		if at.After(lastAt) {
-			last, lastAt = a, at
+		case accounts.AttemptUnknown:
+			unclear = append(unclear, a)
+		default:
+			at := a.FinishedAt
+			if at.IsZero() {
+				at = a.StartedAt
+			}
+			if at.After(lastAt) {
+				last, lastAt = a, at
+			}
 		}
 	}
-	if unclear.State == accounts.AttemptUnknown {
-		return p.fromAttempt(account, unclear), nil
-	}
+	// The newest first: it is told alone where nothing was settled lately.
+	slices.SortStableFunc(unclear, func(x, y accounts.Attempt) int { return y.StartedAt.Compare(x.StartedAt) })
 	if lastAt.IsZero() || p.now().Sub(lastAt) > checkable {
-		return Result{Status: StatusNone}, nil
+		if len(unclear) == 0 {
+			return Result{Status: StatusNone}, nil
+		}
+		last, unclear = unclear[0], unclear[1:]
 	}
-	return p.fromAttempt(account, last), nil
+	res := p.fromAttempt(account, last)
+	for _, a := range unclear {
+		res.Notes = append(res.Notes, fmt.Sprintf("Another order is still unclear, at %s, started %s for %s: it is not the one told "+
+			"of here. Find out whether it went through, then call resolve_order for that store.",
+			named("outlet", a.Store), a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total)))
+	}
+	return res, nil
 }
 
 const (
@@ -681,6 +699,9 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 		r.Status, r.Notes, r.VerifyURL = StatusWaiting, []string{waitingNote}, p.verifyURL(account, a.Key)
 	default:
 		r.Status, r.Notes = StatusUnknown, []string{unknownNote}
+		if a.Outcome != "" {
+			r.Notes = append(r.Notes, a.Outcome)
+		}
 	}
 	return r
 }

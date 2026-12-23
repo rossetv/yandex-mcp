@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/shop"
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
@@ -204,6 +205,8 @@ func choiceNotice(err error) string {
 		return "saved"
 	case errors.Is(err, accounts.ErrNeedBasket):
 		return "needs_basket"
+	case errors.Is(err, shop.ErrOrderAwaits):
+		return "order_awaits"
 	case errors.Is(err, accounts.ErrNoSuchChoice):
 		return "needs_choice"
 	}
@@ -256,7 +259,7 @@ func cause(err error) string {
 	for _, known := range []error{
 		accounts.ErrExpired, accounts.ErrNotLinked, accounts.ErrNotFound, accounts.ErrBadCookie,
 		accounts.ErrLinkRefused, accounts.ErrNoSuchChoice, accounts.ErrNeedBasket,
-		yandex.ErrUnauthorized, yandex.ErrCaptcha, context.Canceled, context.DeadlineExceeded,
+		shop.ErrOrderAwaits, yandex.ErrUnauthorized, yandex.ErrCaptcha, context.Canceled, context.DeadlineExceeded,
 	} {
 		if errors.Is(err, known) {
 			return known.Error()

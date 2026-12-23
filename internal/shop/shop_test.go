@@ -452,6 +452,35 @@ func TestCardsComeFromTheFirstBasketYandexPrices(t *testing.T) {
 	}
 }
 
+// Opening a checkout cancels an order that waits for its payment.
+func TestCardsAreNotReadWhileAnOrderAwaitsPayment(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.choose(t)
+	e.update(t, noodles, Line{ItemID: tea})
+	status, body := http.StatusOK, `{"order_nr":"1-1","cart":{"id":"c"}}`
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/orders/awaiting-payment" {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+		return true
+	})
+	_, err := e.s.Cards(ctx, person, Cards(e.s, person))
+	if !errors.Is(err, ErrOrderAwaits) || !strings.Contains(err.Error(), "1-1") {
+		t.Fatal(err)
+	}
+	status, body = http.StatusInternalServerError, ""
+	if _, err := e.s.Cards(ctx, person, Cards(e.s, person)); err == nil {
+		t.Fatal("cards read without knowing of a waiting order")
+	}
+	if c := e.dev.Count("POST", "/api/v2/cart/go-checkout"); c != 0 {
+		t.Fatal("a checkout was opened:", c)
+	}
+}
+
 // Yandex reprices a basket by itself, so a line at another price than the menu is made up here.
 func TestAPriceUnlikeTheMenusIsSaid(t *testing.T) {
 	kzt := func(v int64) yandex.Money { return yandex.Money{Amount: v, Currency: "KZT"} }

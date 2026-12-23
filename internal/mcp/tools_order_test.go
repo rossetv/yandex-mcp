@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -126,7 +127,7 @@ func TestADishWithChoicesIsPreparedPlacedOnceAndWaitsForTheBank(t *testing.T) {
 	if out.Status != order.StatusWaiting || out.OrderNumber == "" || out.Total == nil || *out.Total != q.Total {
 		t.Fatalf("%s %+v", placed.said, out)
 	}
-	wantAll(t, placed.said, "WAITING FOR THE BANK", "banking app", "check_payment", "Do not place the order again", "after about a minute")
+	wantAll(t, placed.said, "at store "+north, "WAITING FOR THE BANK", "banking app", "check_payment", "Do not place the order again", "after about a minute")
 
 	again := r.place(t, ann, q)
 	wantAll(t, again.said, "used already")
@@ -197,6 +198,26 @@ func TestALostAnswerStaysUnclearUntilItIsResolvedAndNothingIsSentAgain(t *testin
 		t.Errorf("%d orders sent; %s", r.sent(), done.said)
 	}
 	wantAll(t, done.said, "Nothing was ordered or paid by this call")
+}
+
+func TestAnOrderThePersonCallsAnotherIsPassedOnByItsNumber(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.fill(t, ann)
+	q := r.prepare(t, ann, grocer)
+	r.yandex.LoseOrderAnswer(http.StatusInternalServerError, devyandex.NeverListed)
+	r.place(t, ann, q)
+	r.settled()
+	const args = `{"store":"green_crate","outcome":"not_ordered","evidence":"a bank statement","person_checked_app":true`
+	refused := r.tool(t, ann, "resolve_order", args+`}`)
+	nr := regexp.MustCompile(`order ([0-9]+-[0-9]+)`).FindStringSubmatch(refused.said)
+	if !refused.isError || nr == nil {
+		t.Fatalf("not refused over the order in the history: %s", refused.said)
+	}
+	done := r.tool(t, ann, "resolve_order", args+`,"other_order_number":"`+nr[1]+`"}`)
+	if decode[orderOut](t, done).Status != order.StatusNotOrdered {
+		t.Fatal(done.said)
+	}
 }
 
 func TestARefusedOrderIsSaidNotOrderedWithYandexsWordsMarked(t *testing.T) {
@@ -371,7 +392,7 @@ func TestTheOrderToolsWarnAboutRealMoney(t *testing.T) {
 		"prepare_order":   {"REAL MONEY", "clear yes", "do what the answer says next"},
 		"place_order":     {"REAL MONEY", "said yes, in the chat", "NEVER retry", "banking app", "check_payment"},
 		"check_payment":   {"never orders"},
-		"resolve_order":   {"NEVER orders or pays", "evidence", "second real order", "NOT proof that nothing was ordered", "person_checked"},
+		"resolve_order":   {"NEVER orders or pays", "evidence", "second real order", "NOT proof that nothing was ordered", "person_checked", "other_order_number", "said so in words"},
 		"set_order_limit": {"how much Claude can spend", "the person said themselves"},
 	}
 	for _, tool := range list.Tools {

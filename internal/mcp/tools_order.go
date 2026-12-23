@@ -35,8 +35,8 @@ func registerOrder(r *registry) {
 			"with resolve_order. A code that was used already orders nothing more.",
 		true, placeOrder)
 	readTool(r, "check_payment",
-		"Tells what became of the order that waits for the bank, waiting a little for it to change, or else of one that is unclear or "+
-			"was settled in the past day. It only looks: it never orders, pays or cancels. Use it after place_order answers waiting_for_bank, and whenever you are "+
+		"Tells what became of the order that waits for the bank, waiting a little for it to change, or else of the last one settled "+
+			"in the past day, naming any that is unclear, or else of an unclear one. It only looks: it never orders, pays or cancels. Use it after place_order answers waiting_for_bank, and whenever you are "+
 			"not sure what became of place_order.",
 		checkPayment)
 	writeTool(r, "resolve_order",
@@ -48,7 +48,8 @@ func registerOrder(r *registry) {
 			"Yandex Eats can take a while to list one. Where Yandex Eats gave the order a number, what it says of it settles it (paid means "+
 			"ordered, cancelled means not ordered, unpaid settles nothing), and only where it says neither does \"ordered\" stand. "+
 			"not_ordered always needs evidence; without an order number it also needs person_checked_app true, and it is refused while Yandex Eats "+
-			"shows an order that may be this one. Nothing is recorded while the order waits for the bank (use check_payment) or may still be "+
+			"shows an order that may be this one: give its number as other_order_number only when the person has said so in words, that it is a "+
+			"different one. Nothing is recorded while the order waits for the bank (use check_payment) or may still be "+
 			"being sent: the answer says when to call again.",
 		true, resolveOrder)
 	writeTool(r, "set_order_limit",
@@ -251,6 +252,10 @@ func resultAnswer(res order.Result) (orderOut, string, error) {
 		}
 		out.Total, sum = &m, " for "+m.String()
 	}
+	// Which order is told of: the store's slug is what the other tools take.
+	if yandex.CheckSlug(res.Store) == nil {
+		sum += " at store " + res.Store
+	}
 	var said string
 	switch res.Status {
 	case order.StatusPlaced:
@@ -304,6 +309,8 @@ type resolveIn struct {
 	Evidence string `json:"evidence,omitempty" jsonschema:"a short note of what shows the outcome, such as a receipt from Yandex Eats or a card transaction; required for not_ordered"`
 	// PersonChecked is for a person who looked for themselves and found no such order.
 	PersonChecked bool `json:"person_checked_app,omitempty" jsonschema:"true only when the person themselves looked at their bank statement or Yandex Eats' message"`
+	// OtherOrder is an order the person tells apart from the unclear one.
+	OtherOrder string `json:"other_order_number,omitempty" jsonschema:"the number of an order in Yandex Eats that the person has said in words is a different one from the unclear one; only with person_checked_app"`
 }
 
 func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, error) {
@@ -313,6 +320,9 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 	}
 	if in.PersonChecked {
 		ctx = order.WithPersonChecked(ctx)
+	}
+	if in.OtherOrder != "" {
+		ctx = order.WithOtherOrder(ctx, in.OtherOrder)
 	}
 	res, err := c.d.Orders.Resolve(ctx, c.ID, in.Store, ordered, in.Evidence)
 	if err != nil {
