@@ -66,6 +66,14 @@ func (c *Client) held(loginKey string) error {
 // Held reports whether calls of the login are held back just now.
 func (c *Client) Held(loginKey string) bool { return c.held(loginKey) != nil }
 
+// PausedError is the error a call of the login would be refused with just now, unsent, or nil.
+func (c *Client) PausedError(loginKey string) error {
+	if err := c.held(loginKey); err != nil {
+		return notSent{err}
+	}
+	return nil
+}
+
 // retryAfter is how long a 429 asks to wait, in seconds or as a date.
 func (c *Client) retryAfter(h http.Header) time.Duration {
 	v := h.Get("Retry-After")
