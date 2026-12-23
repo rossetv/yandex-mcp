@@ -160,3 +160,16 @@ func TestFindStoresTellsAPersonWhoseSignInEndedToLinkAgain(t *testing.T) {
 		t.Errorf("said %q", got.said)
 	}
 }
+
+func TestFindStoresAsksWhereToDeliverWhenSeveralAddressesAreSavedAndNoneIsChosen(t *testing.T) {
+	t.Parallel()
+	r := newStoresRig(t, true)
+	// Linking again clears the choice.
+	if err := r.sessions.LinkWithCookie(t.Context(), r.id, devyandex.SessionA, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	got := r.find(t, `{}`)
+	if !got.isError || !strings.Contains(got.said, "choose where deliveries go on the account page at "+site) {
+		t.Errorf("said %q", got.said)
+	}
+}

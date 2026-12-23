@@ -341,7 +341,7 @@ func causeClass(err error) string {
 		return explained.Cause()
 	}
 	for _, known := range []error{errTimeout, context.Canceled, accounts.ErrNotLinked, accounts.ErrNotFound, accounts.ErrExpired,
-		accounts.ErrTooManyAccounts, accounts.ErrBadID, accounts.ErrNoSuchChoice, accounts.ErrNeedBasket, shop.ErrNoAddress,
+		accounts.ErrTooManyAccounts, accounts.ErrBadID, accounts.ErrNoSuchChoice, accounts.ErrNeedBasket, shop.ErrNoAddress, shop.ErrChooseAddress,
 		yandex.ErrSignedOut, yandex.ErrUnauthorized, yandex.ErrInvalidID, yandex.ErrCaptcha} {
 		if errors.Is(err, known) {
 			return known.Error()

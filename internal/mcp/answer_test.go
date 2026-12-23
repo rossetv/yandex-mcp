@@ -52,6 +52,7 @@ func TestAnswersSayWhatToDoOnTheSite(t *testing.T) {
 		accounts.ErrExpired:   "sign-in has expired",
 		yandex.ErrSignedOut:   "not linked, or its sign-in expired",
 		shop.ErrNoAddress:     "No delivery address is saved",
+		shop.ErrChooseAddress: "choose where deliveries go",
 	} {
 		if got := problemText(err, site); !strings.Contains(got, want) || !strings.Contains(got, site) {
 			t.Errorf("%v: %q", err, got)
@@ -66,6 +67,7 @@ func TestLocalModeAnswersPointToCommandsAndNotToASite(t *testing.T) {
 		accounts.ErrExpired:   "yandex-mcp link",
 		yandex.ErrSignedOut:   "yandex-mcp link",
 		shop.ErrNoAddress:     "yandex-mcp set address",
+		shop.ErrChooseAddress: "yandex-mcp set address",
 	} {
 		if got := problemText(err, ""); !strings.Contains(got, command) || strings.Contains(got, " at ") {
 			t.Errorf("%v: %q", err, got)
