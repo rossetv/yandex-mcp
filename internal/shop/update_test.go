@@ -536,3 +536,46 @@ func TestAChangeThatNeverLeftIsNotCalledSent(t *testing.T) {
 		t.Error(out.Sent, out.Outcomes[0])
 	}
 }
+
+func TestALineMovedToOtherChoicesLeavesRoomForANewOneWithTheOld(t *testing.T) {
+	for name, c := range map[string]struct {
+		req  func(id string) []Line
+		want []string
+		done []Result
+	}{
+		"the change named first": {func(id string) []Line {
+			return []Line{{Line: id, Options: pNut}, {ItemID: bowl, Options: pSoy}}
+		}, []string{"1x1312", "1x1311"}, []Result{Changed, Added}},
+		"the addition named first": {func(id string) []Line {
+			return []Line{{ItemID: bowl, Options: pSoy}, {Line: id, Options: pNut}}
+		}, []string{"1x1312", "1x1311"}, []Result{Added, Changed}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			id := e.three(t, 1)
+			out := e.update(t, noodles, c.req(id[0])...)
+			if got := results(out); !slices.Equal(got, c.done) {
+				t.Errorf("%v: %+v", got, out.Outcomes)
+			}
+			if got := e.held(t, id); !slices.Equal(got, c.want) {
+				t.Errorf("basket %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// An addition sent while the line still has these choices would be added to that line by Yandex.
+func TestANewLineIsNotSentWhileTheOldOneStillHasItsChoices(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	id := e.three(t, 1)
+	e.failWrite(1, http.StatusBadRequest, false)
+	out := e.update(t, noodles, Line{ItemID: bowl, Options: pSoy}, Line{Line: id[0], Options: pNut})
+	if got := results(out); !slices.Equal(got, []Result{Refused, Refused}) {
+		t.Errorf("%v: %+v", got, out.Outcomes)
+	}
+	if got := e.held(t, id); !slices.Equal(got, []string{"1x1311"}) {
+		t.Errorf("basket %q", got)
+	}
+}
