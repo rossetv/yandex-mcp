@@ -871,6 +871,10 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 		r.Status, r.Notes = StatusPlaced, []string{placedNote}
 		// The follower settles on a reading and says nothing.
 		r.Paid = a.Outcome == "" || a.Outcome == shownPaid || a.Outcome == shownDelivered
+		// What was said, by the person or for them, is not a reading of the payment.
+		if a.Outcome == settledOrdered {
+			r.Notes = append(r.Notes, notShownPaid)
+		}
 		if a.BasketPending {
 			r.BasketLeft, r.Notes = true, append(r.Notes, notYetEmptied)
 		}
@@ -929,6 +933,10 @@ const (
 	// findOutOff is the same on a server without the ordering tools.
 	findOutOff = "This warning stays until ordering is turned on for this server and the outcome is recorded; until then " +
 		"go by what the person finds. " + howToFindOut + "Tell the person what you found. " + unsettled
+
+	// notShownPaid goes with a placed order that only somebody's word says was made.
+	notShownPaid = "It is recorded as ordered, which does not show that it is paid: look at its status in order_history, and if it " +
+		"awaits payment, ask the person to pay or cancel it in the Yandex Eats app."
 
 	// lookingNote goes with an order that was given no number and may yet be found.
 	lookingNote = "This server is still looking for the order at Yandex Eats: before anything else, call check_payment in a few seconds."

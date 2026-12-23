@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -612,5 +613,19 @@ func TestAnOrderThatCannotBeAskedAboutIsNamedAndCanBePassedOver(t *testing.T) {
 	must(t, err)
 	if e.only().State != accounts.AttemptFailed {
 		t.Fatal("not settled")
+	}
+}
+
+func TestAnOrderRecordedAsOrderedOnAWordIsNotToldAsPaid(t *testing.T) {
+	e := newEnv(t)
+	e.unclear()
+	res, err := e.p.Resolve(ctx, person, noodles, true, "seen")
+	must(t, err)
+	later, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	for _, r := range []Result{res, later} {
+		if r.Status != StatusPlaced || r.Paid || !slices.Contains(r.Notes, notShownPaid) {
+			t.Fatalf("result %+v", r)
+		}
 	}
 }
