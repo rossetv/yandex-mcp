@@ -577,3 +577,15 @@ func TestAChoiceOfCardThatLacksAnAddressSaysToChooseOne(t *testing.T) {
 	g.cardErr = nil
 	has(t, g.visit(t, alex, w.Header().Get("Location")), true, notices["choose_address"])
 }
+
+// The address outlives the wait, so after it is paid the listed cards would still stand beside the notice.
+func TestTheNoticeOfAnAwaitedPaymentComesOnlyFromReadingTheCards(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	const said = "waits for its payment"
+	has(t, g.visit(t, alex, "/?notice=order_awaits"), false, said)
+	g.cardErr = shop.ErrOrderAwaits
+	if body := g.after(t, "/card", url.Values{"card_id": {"c1"}}); strings.Count(body, said) != 1 {
+		t.Errorf("said %d times\n%s", strings.Count(body, said), body)
+	}
+}
