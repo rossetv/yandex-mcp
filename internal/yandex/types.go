@@ -182,13 +182,15 @@ type Offer struct {
 	CardLabel string `json:"card"`
 	Total     Money  `json:"total"`
 	// Hold is what the bank is asked to hold, which can be more than Total.
-	Hold               Money       `json:"hold"`
-	ServiceFee         Money       `json:"service_fee"`
-	Delivery           Money       `json:"delivery"`
-	EtaMin             int         `json:"eta_min"` // minutes
-	EtaMax             int         `json:"eta_max"`
-	LeaveAtDoorVisible bool        `json:"-"`
-	Agreements         []Agreement `json:"agreements,omitempty"`
+	Hold               Money `json:"hold"`
+	ServiceFee         Money `json:"service_fee"`
+	Delivery           Money `json:"delivery"`
+	EtaMin             int   `json:"eta_min"` // minutes
+	EtaMax             int   `json:"eta_max"`
+	LeaveAtDoorVisible bool  `json:"-"`
+	// Promo says a promo code is applied to the offer's price.
+	Promo      bool        `json:"-"`
+	Agreements []Agreement `json:"agreements,omitempty"`
 	// Phone is the number the checkout answer names, which the order must carry.
 	Phone string `json:"-"`
 }
@@ -217,8 +219,8 @@ type Order struct {
 	StoreName string   `json:"store_name"`
 	Date      string   `json:"date"` // as Yandex words it
 	Status    string   `json:"status"`
-	Total     Money    `json:"total"`
-	Items     []string `json:"items"` // titles only
+	Total     *Money   `json:"total,omitempty"` // nil when Yandex's list gives no readable amount
+	Items     []string `json:"items"`           // titles only
 	ItemCount int      `json:"item_count"`
 	OnItsWay  bool     `json:"on_its_way"`
 }
