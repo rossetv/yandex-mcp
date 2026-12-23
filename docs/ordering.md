@@ -17,18 +17,22 @@ claude mcp remove yandex --scope user
 claude mcp add yandex --scope user --env YANDEX_MCP_ORDERING=on -- "$PWD/bin/yandex-mcp" stdio
 ```
 
-With several cards, choose one on your site or with `bin/yandex-mcp set card`. Yandex Eats lists cards only while you have a basket.
+With several cards, choose one on your site or with `bin/yandex-mcp set card`. Yandex Eats lists cards only while you have a basket, and they are not listed while an order waits for its payment.
 
 ## When your bank asks
 
-Claude tells you, and waits while you approve the payment in your banking app. If no prompt comes, ask Claude for the link to the bank's page.
+Claude tells you, and waits while you approve the payment in your banking app. If no prompt comes, ask Claude for the link to the bank's page, if Yandex Eats gave one.
 
-- Until it is settled, Claude can order nothing else for you, at any store.
+- While the order waits, Claude can order nothing else for you, at any store.
 - Don't open Yandex Eats' own checkout meanwhile: it cancels the waiting order.
-- After 15 minutes unpaid, the server gives the order up in Yandex Eats and Claude tells you. The basket is not put back; Claude can fill it again.
+- If your bank refuses the payment, or it is still unpaid after 15 minutes, the server cancels the order in Yandex Eats. Claude tells you when it next checks; you can ask. The basket is not put back; Claude can fill it again.
+- If the payment cannot be read or the cancel cannot be confirmed, the order is unclear: look in the Yandex Eats app.
+- On your own computer the server runs only while Claude has it open, so an overdue order waits until it next starts.
 
 ## Good to know
 
+- **Goods the courier must check a document for**, such as an ID, cannot be ordered through Claude.
+- **An unclear order** stops ordering at its store until it is recorded. Where Yandex Eats gave no order number, Claude records "not ordered" only after you have checked your bank statement or Yandex's message. If Yandex Eats shows an order that might be it, say "that is a different order" only if you know it is.
 - **Plus points** are never spent.
 - **Delivery** is the standard speed unless you ask for the faster one.
 - **Sold by weight:** your bank may hold more than the total in case the item weighs more, and the final price follows the real weight. The limit applies to the larger amount.
