@@ -149,9 +149,14 @@ func linkRemedy(err error) error {
 // errSaid ends the program as failed with nothing more to log: the person has been told.
 var errSaid = errors.New("stopped")
 
-// setStopped tells a person who stopped a set command what became of their change.
+// setStopped tells a person what became of a set command that was stopped, or met an order awaiting payment.
 func setStopped(ctx context.Context, err error, args []string, out io.Writer) error {
 	switch {
+	// Said here and not returned: main logs what is returned, and this holds the order's number.
+	case errors.Is(err, shop.ErrOrderAwaits):
+		_, _ = fmt.Fprintln(out, "Your cards are not listed while an order waits for its payment, as listing them could cancel it. "+
+			"Pay or cancel it in the Yandex Eats app, then run this again.")
+		return errSaid
 	case ctx.Err() == nil:
 	case errors.Is(err, context.Canceled):
 		// Only asking Yandex Eats can be cancelled, and that comes before anything is saved.

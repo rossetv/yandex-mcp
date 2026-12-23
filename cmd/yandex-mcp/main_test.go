@@ -968,6 +968,13 @@ func TestStdioSettlesAnOrderThatWasWaitingWhenItWasStopped(t *testing.T) {
 	if got := state(); got != accounts.AttemptWaiting {
 		t.Fatalf("settled before the restart: %q", got)
 	}
+	// An error returned is logged, and this one holds the order's number.
+	for _, args := range [][]string{{"set", "card"}, {"set", "card", "made-up-card"}} {
+		var out bytes.Buffer
+		if err := run(t.Context(), args, nil, &out, quiet); !errors.Is(err, errSaid) || !strings.Contains(out.String(), "waits for its payment") {
+			t.Errorf("%v: %v, said %q", args, err, out.String())
+		}
+	}
 	again, over := context.WithCancel(t.Context())
 	second := startStdio(again, t, quiet)
 	until(accounts.AttemptFailed)
