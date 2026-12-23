@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -107,4 +108,27 @@ func TestTrackOrderByNumberGivesAPastOrdersLinesWithHowMany(t *testing.T) {
 	}
 	wantAll(t, got.said, "choices", "ask")
 	wantUnmarked(t, got, lines[0].Name)
+}
+
+// failTracking has Yandex answer every reading of an order's live state badly.
+func (r *shopRig) failTracking() {
+	r.on(func(w http.ResponseWriter, req *http.Request) bool {
+		if !strings.Contains(req.URL.Path, "tracking") {
+			return false
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	})
+}
+
+func TestAListedOrderWhoseTrackingCannotBeReadIsStillTold(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	all, _ := ask[historyOut](t, r, "order_history", `{}`)
+	r.failTracking()
+	out, got := ask[trackOut](t, r, "track_order", `{"order_number":"`+all.Orders[0].Number+`"}`)
+	o := out.Orders[0]
+	if o.Total == nil || o.OnItsWay || !strings.Contains(o.Problem, "live status could not be read") || len(o.Untrusted.Lines) == 0 {
+		t.Errorf("%s %+v", got.said, o)
+	}
 }

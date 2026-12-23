@@ -345,10 +345,14 @@ func oneOrder(ctx context.Context, c *Call, token, number string, newest []yande
 	switch {
 	case err == nil:
 		v.live(c.d.Host, t)
-	case !untracked(err):
+	case signInRefused(err) || ctx.Err() != nil || i < 0 && !untracked(err):
 		return v, err
 	case i >= 0:
+		// The list's facts stand without the live state.
 		v.OnItsWay = false
+		if !untracked(err) {
+			v.note(noLiveStatus)
+		}
 	}
 	// An order the list or the tracking has told of stands without its details.
 	known := err == nil || i >= 0
