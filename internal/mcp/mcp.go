@@ -68,7 +68,7 @@ type requestGoneKey struct{}
 
 // groups lists the register functions of the tools that exist: those of order only when ordering is on.
 func groups(ordering bool, order ...func(*registry)) []func(*registry) {
-	g := []func(*registry){registerStores, registerCatalog, registerOptions, registerBasket, registerUpdate}
+	g := []func(*registry){registerStores, registerCatalog, registerOptions, registerBasket, registerUpdate, registerHistory}
 	if ordering {
 		g = append(g, order...)
 	}
