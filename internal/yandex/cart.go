@@ -165,7 +165,7 @@ func cartCall(method, path, token string, at Point, slug string, body any) reque
 	if slug != "" {
 		q.Set("placeSlug", slug)
 	}
-	return request{Method: method, Path: path, Query: q, Token: token, At: &at, Body: body}
+	return request{Method: method, Path: path, Query: q, Token: token, At: &at, Store: slug, Body: body}
 }
 
 type cartEntry struct {
@@ -445,7 +445,9 @@ func (c *Client) AddLine(ctx context.Context, token string, at Point, slug strin
 		ID   cartText        `json:"id"`
 		Cart json.RawMessage `json:"cart"`
 	}
-	if err := c.operation(ctx)(cartCall(http.MethodPost, pathCartLines, token, at, "", body), &out); err != nil {
+	r := cartCall(http.MethodPost, pathCartLines, token, at, "", body)
+	r.Store = slug // the query names no store when a line is added
+	if err := c.operation(ctx)(r, &out); err != nil {
 		return "", nil, err
 	}
 	if CheckLineID(string(out.ID)) != nil {

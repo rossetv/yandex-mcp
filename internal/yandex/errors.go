@@ -46,9 +46,11 @@ type TransientError struct {
 
 func (e *TransientError) Error() string { return "yandex: temporary failure: " + e.Reason }
 
-// Is matches ErrForbidden. Only the login check's 403 is a TransientError; elsewhere it is a StatusError.
+// Is matches ErrForbidden and ErrSlowDown. Only the login check's 403 is a TransientError; elsewhere it
+// is a StatusError.
 func (e *TransientError) Is(target error) bool {
-	return target == ErrForbidden && e.cause == answered(http.StatusForbidden)
+	return target == ErrForbidden && e.cause == answered(http.StatusForbidden) ||
+		target == ErrSlowDown && e.cause == answered(http.StatusTooManyRequests)
 }
 
 // Cause is what a log may hold: fixed words, with at most a status code.

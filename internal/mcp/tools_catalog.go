@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,6 +36,9 @@ const (
 	notInTime   = "Not finished: the time limit was reached. Ask for it again."
 	partialSaid = " This answer is partial: the time limit was reached, and what has a problem saying so was not finished."
 )
+
+// What a search left out of a list carries, once Yandex Eats has asked for a robot check or for fewer calls.
+const notMade = "Not made: Yandex Eats is asking for a robot check or for fewer calls. Try again later."
 
 const (
 	noPicture    = "The picture could not be fetched; its link may still open it."
@@ -189,6 +193,7 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		var (
+			held  atomic.Bool // Yandex Eats asked for a robot check or for fewer calls
 			wg    sync.WaitGroup
 			mu    sync.Mutex
 			stop  error
@@ -203,7 +208,7 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 		search := c.d.Accounts.Client().StoreSearch(ctx, tok, in.Store, at)
 		for i, q := range in.Searches {
 			slots <- struct{}{}
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || held.Load() {
 				<-slots
 				break
 			}
@@ -233,6 +238,9 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 				case err == nil:
 				case outOfTime(ctx) && !signInRefused(err):
 					res.Problem = notInTime
+				case yandex.HeldBack(err):
+					held.Store(true)
+					res.Problem = notMade
 				case mustSee(ctx, err):
 					halt(err)
 					return
@@ -263,19 +271,26 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 				return ctx.Err()
 			}
 		}
+		for i, r := range results {
+			if r.Items == nil { // never started, after a robot check or a 429
+				results[i] = searchOut{Search: shortened(in.Searches[i]), Items: []itemOut{}, Problem: notMade}
+			}
+		}
 		out.Results, out.Kind = results, cmp.Or(kinds...)
 		return nil
 	})
 	if err != nil {
 		return nil, "", err
 	}
-	n, failed, unfinished, cut := 0, 0, 0, 0
+	n, failed, unfinished, unmade, cut := 0, 0, 0, 0, 0
 	for _, r := range out.Results {
 		n += len(r.Items)
 		if r.Cut {
 			cut++
 		}
-		if r.Problem == notInTime {
+		if r.Problem == notMade {
+			unmade++
+		} else if r.Problem == notInTime {
 			unfinished++
 		} else if r.Problem != "" {
 			failed++
@@ -287,6 +302,10 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 	}
 	if failed > 0 {
 		said += fmt.Sprintf(" %d searches failed; each says why under problem.", failed)
+	}
+	if unmade > 0 {
+		c.d.Log.Warn("mcp search held back", "cause", "robot check or too many calls")
+		said += fmt.Sprintf(" %d searches were not made, as Yandex Eats is asking for a robot check or for fewer calls; each says so under problem. Try them again later.", unmade)
 	}
 	if unfinished > 0 {
 		c.d.Log.Warn("mcp search cut off", "cause", cutOffReason)

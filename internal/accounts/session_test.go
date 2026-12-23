@@ -56,6 +56,8 @@ type env struct {
 	// agesOut, when set, is a cookie that ages out as the addresses are asked for, which are then
 	// answered as to an anonymous visitor who has none: an empty list, with a success.
 	agesOut atomic.Pointer[string]
+	// captcha, when set, is a path answered with a robot check.
+	captcha atomic.Pointer[string]
 	// refusesLaunch makes the login check answer with a refusal that says why.
 	refusesLaunch atomic.Bool
 }
@@ -71,6 +73,11 @@ func newEnv(t *testing.T) *env {
 			e.dev.AgeOut(*c)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		if p := e.captcha.Load(); p != nil && r.URL.Path == *p {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"type":"captcha"}`))
 			return
 		}
 		if e.refusesLaunch.Load() && r.URL.Path == launchPath {
@@ -455,6 +462,59 @@ func TestEachLoginHasOneDeviceID(t *testing.T) {
 		if got := c.Header.Get("X-Device-Id"); got != mine {
 			t.Errorf("%s went out with device id %q", c.Path, got)
 		}
+	}
+}
+
+func TestLinkingAgainShowsYandexNoNewDevice(t *testing.T) {
+	e := newEnv(t).linked(t)
+	first := e.state(t)
+	mine := first.Devices[first.LoginKey]
+	sentAs := func(cookie string) (devices []string) {
+		calls := len(e.dev.Calls())
+		e.link(t, e.id, cookie)
+		for _, c := range e.dev.Calls()[calls:] {
+			devices = append(devices, c.Header.Get("X-Device-Id"))
+		}
+		return devices
+	}
+	for _, got := range sentAs(devyandex.SessionA) {
+		if got != mine {
+			t.Errorf("linking again went out as %q, want %q", got, mine)
+		}
+	}
+	other := sentAs(devyandex.SessionB)
+	second := e.state(t)
+	theirs := second.Devices[second.LoginKey]
+	if other[0] != mine || other[len(other)-1] != theirs || theirs == mine {
+		t.Errorf("another login went out as %v: its own id %q", other, theirs)
+	}
+	if back := sentAs(devyandex.SessionA); back[0] != theirs || back[len(back)-1] != mine {
+		t.Errorf("back to the first login went out as %v", back)
+	}
+}
+
+func TestARobotCheckStillLetsAnOrderBeSettled(t *testing.T) {
+	const awaiting = "/api/v1/orders/awaiting-payment"
+	e := newEnv(t).linked(t)
+	e.captcha.Store(new(addressesPath))
+	if err := e.use(e.read); !errors.Is(err, yandex.ErrCaptcha) {
+		t.Fatal(err)
+	}
+	e.captcha.Store(nil)
+	calls := len(e.dev.Calls())
+	err := e.sess.WithFreshSession(context.Background(), e.id, func(ctx context.Context, token string) error {
+		if _, err := e.sess.Client().AwaitingPayment(ctx, token, "KZT"); err != nil {
+			t.Errorf("awaiting payment: %v", err)
+		}
+		// The login was not checked, so nothing else may go even once the pause is over.
+		e.clk.Advance(time.Hour)
+		return e.read(ctx, token)
+	})
+	if !errors.Is(err, yandex.ErrCaptcha) || !errors.Is(err, yandex.ErrNotSent) {
+		t.Errorf("err = %v", err)
+	}
+	if sent := e.dev.Calls()[calls:]; len(sent) != 1 || sent[0].Path != awaiting {
+		t.Errorf("sent %v", sent)
 	}
 }
 

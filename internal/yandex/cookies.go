@@ -47,6 +47,7 @@ type login struct {
 	limiter     *limiter
 	session     string // X-Client-Session
 	since, last time.Time
+	at          *Point    // the delivery point last asked about
 	checked     time.Time // when the last good check began; zero when there is none to rely on
 	doubts      int       // how many times a check has stopped counting
 }
@@ -89,8 +90,9 @@ func (l *login) use(now time.Time) {
 	l.last = now
 }
 
-// begin renews the person's client session if it is over, and gives it with the Cookie header of a call.
-func (c *Client) begin(l *login, token string) (session, cookie string) {
+// begin renews the person's client session if it is over, and gives it with the Cookie header of a call
+// and the delivery point to name: the call's own, else the last one known.
+func (c *Client) begin(l *login, token string, at *Point) (session, cookie string, point *Point) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	l.use(c.now())
@@ -100,7 +102,11 @@ func (c *Client) begin(l *login, token string) (session, cookie string) {
 			cookie += "; " + name + "=" + v
 		}
 	}
-	return l.session, cookie
+	if at != nil {
+		known := *at
+		l.at = &known
+	}
+	return l.session, cookie, l.at
 }
 
 // keep takes from an answer the cookies that are sent back.

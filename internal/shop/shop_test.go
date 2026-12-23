@@ -503,3 +503,28 @@ func TestAPriceUnlikeTheMenusIsSaid(t *testing.T) {
 		}
 	}
 }
+
+func TestAQuoteDoesNotGoOnToTheShopPageWhenHeldBack(t *testing.T) {
+	const search, shopPage = "/api/v1/menu/search", "/eats/v1/retail-catalog/v1/shop"
+	e := newEnv(t)
+	cart := yandex.Cart{Slug: grocer, Kind: yandex.KindShop, Lines: []yandex.CartLine{{ID: "1", ItemID: milk}}}
+	// No time to wait is named, so only the quote itself can hold the next call back.
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != search {
+			return false
+		}
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusTooManyRequests)
+		return true
+	})
+	err := e.s.WithSession(context.Background(), person, func(ctx context.Context, token string) error {
+		bill, err := Quote(ctx, e.s.Client(), token, at, cart)
+		if bill.Unchecked == "" {
+			t.Error("the lines pass for checked")
+		}
+		return err
+	})
+	if err != nil || e.dev.Count("POST", shopPage) != 0 {
+		t.Errorf("err = %v, shop page read %d times", err, e.dev.Count("POST", shopPage))
+	}
+}

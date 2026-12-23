@@ -87,7 +87,7 @@ func (c *Client) setBrowser(h http.Header, id Identity, dest, mode, site string)
 }
 
 // setHeaders sets what the web app sends on a call of its own.
-func (c *Client) setHeaders(h http.Header, id Identity, method, session string, at *Point) {
+func (c *Client) setHeaders(h http.Header, id Identity, method, session, page string, at *Point) {
 	c.setBrowser(h, id, "empty", "cors", "same-origin")
 	// A browser names the origin on a same-origin call only when it is not a read.
 	if method != http.MethodGet {
@@ -100,7 +100,7 @@ func (c *Client) setHeaders(h http.Header, id Identity, method, session string, 
 	h.Set("X-Device-Id", id.DeviceID)
 	h.Set("X-Client-Session", session)
 	h.Set("X-Taxi", id.UserAgent+" platform=eats_desktop_web")
-	h.Set("X-Retpath-Y", c.site+"/")
+	h.Set("X-Retpath-Y", c.site+page)
 	h.Set("X-Ya-Client-Time", c.now().UTC().Format("2006-01-02T15:04:05.000Z"))
 	if at != nil {
 		number := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }

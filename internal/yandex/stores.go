@@ -1,6 +1,7 @@
 package yandex
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,6 +57,8 @@ type storeMemory struct {
 	mu    sync.Mutex
 	kinds map[string]Kind
 	seen  map[seenKey]seenItem
+	// pages is each listed store's page, and orders the store of each order made or found waiting.
+	pages, orders map[string]string
 }
 
 type seenKey struct{ slug, id string }
@@ -79,6 +82,41 @@ func (c *Client) knownKind(slug string) Kind {
 	c.stores.mu.Lock()
 	defer c.stores.mu.Unlock()
 	return c.stores.kinds[slug]
+}
+
+func (c *Client) rememberPage(slug, page string) {
+	c.stores.mu.Lock()
+	defer c.stores.mu.Unlock()
+	if c.stores.pages == nil {
+		c.stores.pages = map[string]string{}
+	}
+	c.stores.pages[slug] = page
+}
+
+func (c *Client) rememberOrder(orderNr, slug string) {
+	if CheckSlug(slug) != nil {
+		return
+	}
+	c.stores.mu.Lock()
+	defer c.stores.mu.Unlock()
+	if c.stores.orders == nil || len(c.stores.orders) >= seenMax {
+		c.stores.orders = map[string]string{}
+	}
+	c.stores.orders[orderNr] = slug
+}
+
+// page is the path of the page the site would make the call from. It is built of checked ids only.
+func (c *Client) page(r request) string {
+	c.stores.mu.Lock()
+	defer c.stores.mu.Unlock()
+	slug := r.Checkout
+	if r.Order != "" {
+		slug = c.stores.orders[r.Order]
+	}
+	if slug != "" && CheckSlug(slug) == nil {
+		return "/checkout?placeSlug=" + slug
+	}
+	return cmp.Or(c.stores.pages[r.Store], "/")
 }
 
 // rememberItems keeps what a search showed. A store's own search says more of an item than the one
@@ -199,7 +237,9 @@ func (c *Client) newStore(slug, name, brand, business string) (Store, bool) {
 		if k == KindRestaurant {
 			section = "/r/"
 		}
-		s.Link = c.site + section + brand + "?placeSlug=" + slug
+		page := section + brand + "?placeSlug=" + slug
+		s.Link = c.site + page
+		c.rememberPage(slug, page)
 	}
 	c.rememberKind(slug, k)
 	return s, true
@@ -423,7 +463,7 @@ func (c *Client) ShopPage(ctx context.Context, token, slug string, at Point) (Sh
 			} `json:"shop"`
 		} `json:"found_shop"`
 	}
-	r := request{Method: http.MethodPost, Path: pathShopPage, Token: token, At: &at, Body: map[string]any{
+	r := request{Method: http.MethodPost, Path: pathShopPage, Token: token, At: &at, Store: slug, Body: map[string]any{
 		"slug": slug, "location": map[string]float64{"lat": at.Lat, "lon": at.Lon},
 		"shipping_types": []string{"delivery"}, "ecombo_subscribed": false,
 	}}

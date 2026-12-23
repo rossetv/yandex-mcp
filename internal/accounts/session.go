@@ -92,7 +92,10 @@ func (s *Sessions) run(ctx context.Context, id string, fresh bool, fn func(conte
 	ctx = yandex.WithIdentity(ctx, who)
 	_ = s.store.TouchUsed(id, s.cfg.Now())
 	if fresh || s.yandex.CheckDue(rec.LoginKey) {
-		if err := s.check(ctx, id, rec.LoginKey, token); err != nil {
+		if err := s.check(ctx, id, rec.LoginKey, token); errors.Is(err, yandex.ErrPaused) {
+			// The check is held back. fn may still settle an order already sent, and nothing else.
+			ctx = yandex.SettlingOnly(ctx, err)
+		} else if err != nil {
 			return err
 		}
 	}
@@ -225,15 +228,21 @@ func (s *Sessions) LinkWithCookie(ctx context.Context, id, sessionID, sessionID2
 			recorded = &clean
 		}
 	}
-	// Whose login this is is not known yet, so it is asked under a new device id, which stays the
-	// login's own when the login has none.
+	// Whose login this is is not known yet, and linking again must not look like a new device: it is
+	// asked under the last login's device id, and only a first link makes one.
 	who := identity(cmp.Or(recorded, rec.Browser))
-	who.DeviceID = yandex.NewDeviceID()
+	who.DeviceID = cmp.Or(rec.Devices[rec.LoginKey], yandex.NewDeviceID())
 	login, err := s.yandex.Launch(yandex.WithIdentity(ctx, who), token)
 	if err != nil {
 		return linkError(err)
 	}
-	who.DeviceID, who.LoginKey = cmp.Or(rec.Devices[login], who.DeviceID), login
+	switch {
+	case rec.Devices[login] != "":
+		who.DeviceID = rec.Devices[login]
+	case rec.LoginKey != "" && login != rec.LoginKey:
+		who.DeviceID = yandex.NewDeviceID()
+	}
+	who.LoginKey = login
 	s.yandex.Forget(login)
 	mine := yandex.WithIdentity(ctx, who)
 	addresses, err := s.yandex.Addresses(mine, token)

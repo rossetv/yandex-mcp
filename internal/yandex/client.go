@@ -50,7 +50,8 @@ type Client struct {
 
 	mu      sync.Mutex
 	logins  map[string]*login
-	unknown *limiter // the one pace of all the calls with no login key
+	unknown *limiter         // the one pace of all the calls with no login key
+	pauses  map[string]pause // by login key; "" is all the calls with none
 
 	stores storeMemory
 }
@@ -97,7 +98,7 @@ func WithOrdering() ClientOption {
 func New(host string, opts ...ClientOption) *Client {
 	c := &Client{site: "https://" + host, base: "https://" + host, rules: append([]rule(nil), baseRules...),
 		lang: "en", version: builtInVersion, now: time.Now,
-		rate: paceRate, burst: paceBurst, large: make(chan struct{}, largeAtOnce), logins: map[string]*login{}}
+		rate: paceRate, burst: paceBurst, large: make(chan struct{}, largeAtOnce), logins: map[string]*login{}, pauses: map[string]pause{}}
 	if !hostRE.MatchString(host) {
 		c.err = errBadHost
 	}
@@ -132,6 +133,11 @@ type request struct {
 	At     *Point // where the call is about, when known
 	// Large marks a call whose answer can be big: only a few such are read and decoded at once.
 	Large bool
+	// Store, Checkout and Order say which page the site makes the call from: the store's own, the
+	// checkout of a store, or the checkout an order was made on. With none it is the front page.
+	Store, Checkout, Order string
+	// Settles marks a call that settles an order already sent: it goes out even during a pause.
+	Settles bool
 	// EmptyOK accepts a success with nothing in it, leaving out as it was.
 	EmptyOK bool
 }
@@ -207,8 +213,16 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 	if err := person.limiter.Wait(ctx); err != nil {
 		return notSent{err}
 	}
-	session, cookie := c.begin(person, r.Token)
-	c.setHeaders(req.Header, id, r.Method, session, r.At)
+	// After the wait, during which another call may have been answered with a robot check.
+	why, _ := ctx.Value(settlingKey{}).(error)
+	if why == nil {
+		why = c.held(id.LoginKey)
+	}
+	if why != nil && !r.Settles {
+		return notSent{why}
+	}
+	session, cookie, at := c.begin(person, r.Token, r.At)
+	c.setHeaders(req.Header, id, r.Method, session, c.page(r), at)
 	if r.Body != nil {
 		req.Header.Set("Content-Type", "application/json;charset=UTF-8")
 	}
@@ -225,7 +239,7 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 	c.keep(person, resp.Cookies())
 	status := resp.StatusCode
 	if resp.Header.Get("X-Yandex-Captcha") != "" || status/100 == 3 && strings.Contains(resp.Header.Get("Location"), "captcha") {
-		return ErrCaptcha
+		return c.robotCheck(id.LoginKey)
 	}
 
 	if r.Large {
@@ -245,13 +259,17 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 	}
 	switch {
 	case isCaptcha(raw):
-		return ErrCaptcha
+		return c.robotCheck(id.LoginKey)
 	case status == http.StatusUnauthorized:
 		return ErrUnauthorized
 	case status >= 300 && status < 400:
 		return &TransientError{Reason: fmt.Sprintf("unexpected redirect (status %d)", status), cause: answered(status)}
+	case status == http.StatusTooManyRequests:
+		c.hold(id.LoginKey, c.retryAfter(resp.Header),
+			&TransientError{Reason: "Yandex Eats is asking for fewer calls; try again later", cause: answered(status)})
+		return &TransientError{Reason: fmt.Sprintf("status %d", status), cause: answered(status)}
 	case status == http.StatusRequestTimeout, status == http.StatusConflict, status == http.StatusLocked,
-		status == http.StatusTooManyRequests, status < 200, status >= 500,
+		status < 200, status >= 500,
 		status == http.StatusForbidden && r.Path == pathLaunch:
 		return &TransientError{Reason: fmt.Sprintf("status %d", status), cause: answered(status)}
 	case status >= 400:
@@ -291,6 +309,11 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 		return &shapeError{}
 	}
 	return nil
+}
+
+func (c *Client) robotCheck(loginKey string) error {
+	c.hold(loginKey, captchaPause, ErrCaptcha)
+	return ErrCaptcha
 }
 
 // cookieValues gives the values in a Cookie header.

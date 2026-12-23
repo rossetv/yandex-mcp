@@ -122,7 +122,7 @@ func (c *Client) Checkout(ctx context.Context, token, slug string, addr Address)
 		"latitude":  {strconv.FormatFloat(at.Lat, 'f', -1, 64)},
 		"longitude": {strconv.FormatFloat(at.Lon, 'f', -1, 64)},
 	}
-	err = c.operation(ctx)(request{Method: http.MethodPost, Path: "/api/v2/cart/go-checkout", Query: q, Token: token, At: &at, Body: body}, &out)
+	err = c.operation(ctx)(request{Method: http.MethodPost, Path: "/api/v2/cart/go-checkout", Query: q, Token: token, At: &at, Checkout: slug, Body: body}, &out)
 	if err != nil {
 		return Checkout{}, err
 	}

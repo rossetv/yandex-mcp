@@ -126,7 +126,7 @@ func (c *Client) menu(send sender, token, slug string, at Point) ([]described, e
 			Categories []json.RawMessage `json:"categories"`
 		} `json:"payload"`
 	}
-	r := request{Method: http.MethodGet, Path: menuPrefix + slug, Token: token, At: &at, Large: true, Query: url.Values{
+	r := request{Method: http.MethodGet, Path: menuPrefix + slug, Store: slug, Token: token, At: &at, Large: true, Query: url.Values{
 		"latitude":      {strconv.FormatFloat(at.Lat, 'f', -1, 64)},
 		"longitude":     {strconv.FormatFloat(at.Lon, 'f', -1, 64)},
 		"autoTranslate": {"false"},
@@ -161,7 +161,7 @@ func (c *Client) shopSearch(send sender, token, slug, words string, at Point) ([
 		Blocks   []json.RawMessage `json:"blocks"`
 		Currency json.RawMessage   `json:"currency"`
 	}
-	r := request{Method: http.MethodPost, Path: pathShopSearch, Token: token, At: &at, Large: true, Body: map[string]any{
+	r := request{Method: http.MethodPost, Path: pathShopSearch, Store: slug, Token: token, At: &at, Large: true, Body: map[string]any{
 		"place_slug": slug, "text": words, "location": map[string]float64{"lat": at.Lat, "lon": at.Lon},
 	}}
 	if err := send(r, &out); err != nil {

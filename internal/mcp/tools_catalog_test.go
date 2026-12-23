@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -322,5 +323,57 @@ func TestARestaurantsMenuIsReadOnceForAWholeListOfSearches(t *testing.T) {
 	}
 	if n := r.yandex.Count("GET", "/api/v2/menu/retrieve/paper_lantern_north"); n != 1 {
 		t.Errorf("the menu was read %d times", n)
+	}
+}
+
+func TestSearchItemsStopsAtARobotCheckOrA429(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]func(http.ResponseWriter){
+		"captcha": func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"type":"captcha"}`) },
+		"429":     func(w http.ResponseWriter) { w.WriteHeader(http.StatusTooManyRequests) },
+	} {
+		r := newShopRig(t)
+		refused := make(chan struct{})
+		var once sync.Once
+		front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			body, _ := io.ReadAll(req.Body)
+			req.Body = io.NopCloser(bytes.NewReader(body))
+			switch {
+			case bytes.Contains(body, []byte(`"robot`)):
+				answer(w)
+				once.Do(func() { close(refused) })
+				return
+			case bytes.Contains(body, []byte(`"slow`)):
+				<-refused
+				time.Sleep(20 * time.Millisecond)
+			}
+			r.yandex.ServeHTTP(w, req)
+		}))
+		t.Cleanup(front.Close)
+		d := *r.d
+		store := accounts.New(d.IDs.(*vault.Vault), t.TempDir(), 5)
+		client := yandex.New("yandex.example.com", yandex.WithBaseURL(front.URL), yandex.WithPace(1000, 1000))
+		sessions := accounts.NewSessions(store, client, accounts.Config{Log: d.Log})
+		d.Accounts = testAccounts{sessions, store}
+		if err := store.Create("acct", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := sessions.LinkWithCookie(t.Context(), "acct", devyandex.SessionB, "", nil); err != nil {
+			t.Fatal(err)
+		}
+		out, said, err := searchItems(t.Context(), &Call{ID: "acct", d: &d},
+			searchItemsIn{Store: "blue_door", Searches: []string{"milk", "robot", "slow1", "slow2", "bread", "eggs"}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		results := out.(searchItemsOut).Results
+		if results[0].Problem != "" || len(results[0].Items) == 0 || !strings.Contains(said, "not made") {
+			t.Errorf("%s: %q %+v", name, said, results[0])
+		}
+		for _, i := range []int{1, 4, 5} {
+			if results[i].Problem != notMade {
+				t.Errorf("%s: %+v", name, results[i])
+			}
+		}
 	}
 }

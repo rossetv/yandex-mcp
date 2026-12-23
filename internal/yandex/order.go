@@ -87,12 +87,14 @@ func (c *Client) PlaceOrder(ctx context.Context, token, slug string, addr Addres
 		Number string `json:"order_nr"`
 	}
 	at := Point{Lat: addr.Lat, Lon: addr.Lon}
-	if err := c.operation(ctx)(request{Method: http.MethodPost, Path: pathOrders, Token: token, At: &at, Body: body}, &out); err != nil {
+	r := request{Method: http.MethodPost, Path: pathOrders, Token: token, At: &at, Checkout: slug, Body: body}
+	if err := c.operation(ctx)(r, &out); err != nil {
 		return "", err
 	}
 	if CheckOrderNr(out.Number) != nil {
 		return "", &shapeError{}
 	}
+	c.rememberOrder(out.Number, slug)
 	return out.Number, nil
 }
 

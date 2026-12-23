@@ -64,6 +64,9 @@ func Quote(ctx context.Context, c *yandex.Client, token string, at yandex.Point,
 			return bill, err
 		}
 		bill.Unchecked = "the menu could not be read, so the lines were not checked against it"
+		if yandex.HeldBack(err) {
+			return bill, nil
+		}
 	} else {
 		for _, l := range cart.Lines {
 			bill.Checks = append(bill.Checks, m.check(l))
