@@ -11,8 +11,7 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
-// Sessions is the person's sign-in with Yandex, as *accounts.Sessions keeps it. A function given to
-// WithSession or WithFreshSession may be run twice.
+// Sessions is the person's sign-in with Yandex, as *accounts.Sessions keeps it.
 type Sessions interface {
 	Client() *yandex.Client
 	Addresses(ctx context.Context, id string) (accounts.AddressChoices, error)
@@ -20,20 +19,29 @@ type Sessions interface {
 	WithFreshSession(ctx context.Context, id string, fn func(ctx context.Context, token string) error) error
 }
 
-// ErrNoAddress means the person has no saved delivery address, without which no basket can be read.
-var ErrNoAddress = errors.New("shop: there is no saved delivery address")
+var (
+	// ErrNoAddress means the person has no saved delivery address, without which no basket can be read.
+	ErrNoAddress = errors.New("shop: there is no saved delivery address")
+	// ErrChooseAddress means the person has several saved addresses and none of them is chosen.
+	ErrChooseAddress = errors.New("shop: there are several saved delivery addresses and none is chosen")
+)
 
-// DeliveryAddress is the address the person chose, or their first saved one.
+// DeliveryAddress is the address the person chose, or else their only saved one.
 func DeliveryAddress(ctx context.Context, s Sessions, account string) (yandex.Address, error) {
 	ch, err := s.Addresses(ctx, account)
 	if err != nil {
 		return yandex.Address{}, err
 	}
-	if len(ch.Addresses) == 0 {
-		return yandex.Address{}, ErrNoAddress
+	if i := slices.IndexFunc(ch.Addresses, func(a yandex.Address) bool { return a.ID == ch.ChosenID }); i >= 0 {
+		return ch.Addresses[i], nil
 	}
-	i := slices.IndexFunc(ch.Addresses, func(a yandex.Address) bool { return a.ID == ch.ChosenID })
-	return ch.Addresses[max(i, 0)], nil
+	switch len(ch.Addresses) {
+	case 0:
+		return yandex.Address{}, ErrNoAddress
+	case 1:
+		return ch.Addresses[0], nil
+	}
+	return yandex.Address{}, ErrChooseAddress
 }
 
 // View gives the person's basket at the store slug, or every basket when slug is "", each with its
@@ -104,7 +112,6 @@ func Empty(ctx context.Context, s Sessions, account string, at yandex.Point, sto
 	if all {
 		err := s.WithFreshSession(ctx, account, func(ctx context.Context, token string) error {
 			carts, err := c.Carts(ctx, token, at)
-			out = nil
 			for _, k := range carts {
 				out = append(out, Emptied{Store: k.Slug, Name: k.Name, Reason: notTried})
 			}
@@ -131,8 +138,6 @@ func Empty(ctx context.Context, s Sessions, account string, at yandex.Point, sto
 func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, e *Emptied) error {
 	defer Lock(account, e.Store)()
 	c := s.Client()
-	// tried: a removal went out. pending: and was not refused for the cookie, so it is not sent again.
-	tried, pending := false, false
 	err := s.WithFreshSession(ctx, account, func(ctx context.Context, token string) error {
 		cart, err := c.Cart(ctx, token, at, e.Store)
 		if errors.Is(err, yandex.ErrInvalidID) {
@@ -150,26 +155,14 @@ func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, 
 		if cart.StoreName != "" {
 			e.Name = cart.StoreName
 		}
-		switch {
-		case len(cart.Lines) == 0 && tried:
-			e.Emptied, e.Reason = true, ""
-			return nil
-		case len(cart.Lines) == 0:
+		if len(cart.Lines) == 0 {
 			e.Reason = noBasket
 			return nil
-		case pending:
-			e.Reason = emptyUnsure
-			return nil
 		}
-		tried, pending = true, true
 		err = c.EmptyCart(ctx, token, at, e.Store)
 		switch {
 		case err == nil:
 			e.Emptied, e.Reason = true, ""
-		case refused(err):
-			pending = false
-			e.Reason = emptyUnsure
-			return err
 		case errors.Is(err, yandex.ErrNotEmptied):
 			e.Reason = stillHeld
 		case errors.Is(err, yandex.ErrNotSent):
@@ -183,9 +176,18 @@ func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, 
 			if !e.Emptied {
 				e.Reason = emptyUnsure
 			}
+			if refused(err) {
+				return err
+			}
 		}
 		return nil
 	})
+	// An ended sign-in reads as an empty basket, which is no proof that this one went.
+	if errors.Is(err, accounts.ErrExpired) || errors.Is(err, accounts.ErrNotLinked) {
+		if e.Emptied {
+			e.Emptied, e.Reason = false, emptyUnsure
+		}
+	}
 	return err
 }
 

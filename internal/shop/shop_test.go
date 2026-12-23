@@ -34,22 +34,9 @@ var (
 	nori  = yandex.Pick{GroupID: "1032", OptionID: "1322", Count: 1}
 )
 
-// twice runs a call again after a refused cookie, as a session may.
-type twice struct{ *accounts.Sessions }
-
-func (t twice) WithFreshSession(ctx context.Context, id string, fn func(context.Context, string) error) error {
-	return t.Sessions.WithFreshSession(ctx, id, func(ctx context.Context, token string) error {
-		err := fn(ctx, token)
-		if refused(err) {
-			err = fn(ctx, token)
-		}
-		return err
-	})
-}
-
 type env struct {
 	dev *devyandex.Server
-	s   twice
+	s   *accounts.Sessions
 
 	mu sync.Mutex
 	// intercept answers a request itself, or lets it through by returning false.
@@ -76,7 +63,7 @@ func newEnv(t *testing.T) *env {
 	}
 	store := accounts.New(v, t.TempDir(), 5)
 	client := yandex.New("eda.yandex.kz", yandex.WithBaseURL(ts.URL), yandex.WithPace(1000, 1000))
-	e.s = twice{accounts.NewSessions(store, client, accounts.Config{})}
+	e.s = accounts.NewSessions(store, client, accounts.Config{})
 	for id, session := range map[string]string{person: devyandex.SessionA, other: devyandex.SessionB} {
 		if err := store.Create(id, time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)); err != nil {
 			t.Fatal(err)
@@ -165,7 +152,7 @@ func TestOnlyNamedLinesChange(t *testing.T) {
 	if out.Outcomes[0].Result != Changed || out.Outcomes[1].Result != Unchanged || len(e.writes(before)) != 1 {
 		t.Fatal(out.Outcomes, e.writes(before))
 	}
-	if got := quantities(out.Bill.Lines); !slices.Equal(got, []int{5, 1}) || out.Outcomes[0].Quantity != 5 {
+	if got := quantities(out.Bill.Lines); !slices.Equal(got, []int{5, 1}) || *out.Outcomes[0].Quantity != 5 {
 		t.Fatal(got)
 	}
 	out = e.update(t, grocer, Line{ItemID: milk, Quantity: n(0)})
@@ -181,18 +168,22 @@ func TestAWriteIsNeverAppliedTwice(t *testing.T) {
 		want    Result
 		held    []int
 		posts   int
+		failed  bool
 	}{
-		"the answer is lost after the add":      {500, true, Added, []int{2}, 1},
-		"the answer is lost and nothing added":  {500, false, Unclear, nil, 0},
-		"the cookie is refused after the add":   {401, true, Added, []int{2}, 1},
-		"the cookie is refused before the add":  {401, false, Added, []int{2}, 1},
-		"a definite refusal is passed on as is": {400, false, Refused, nil, 0},
+		"the answer is lost after the add":      {500, true, Added, []int{2}, 1, false},
+		"the answer is lost and nothing added":  {500, false, Unclear, nil, 0, false},
+		"the cookie is refused after the add":   {401, true, Added, []int{2}, 1, true},
+		"the cookie is refused before the add":  {401, false, Unclear, nil, 0, true},
+		"a definite refusal is passed on as is": {400, false, Refused, nil, 0, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := newEnv(t)
 			e.once("POST", "/api/v1/cart", c.status, c.applied)
-			out := e.update(t, noodles, Line{ItemID: tea, Quantity: n(2)})
+			out, err := Update(context.Background(), e.s, person, noodles, at, []Line{{ItemID: tea, Quantity: n(2)}})
+			if (err != nil) != c.failed {
+				t.Fatal(err)
+			}
 			if got := out.Outcomes[0].Result; got != c.want {
 				t.Errorf("result %s, want %s", got, c.want)
 			}
@@ -210,13 +201,15 @@ func TestAWriteIsNeverAppliedTwice(t *testing.T) {
 func TestALineChangedIntoAnotherKeepsBothQuantities(t *testing.T) {
 	for name, c := range map[string]struct {
 		fail   string
+		status int
 		want   Result
 		writes []string
 		held   []int
 	}{
-		"all goes well":          {"", Changed, []string{"PUT", "DELETE"}, []int{3}},
-		"the removal is refused": {"DELETE", Refused, []string{"PUT"}, []int{2, 3}},
-		"the change is refused":  {"PUT", Refused, nil, []int{2, 1}},
+		"all goes well":          {"", 0, Changed, []string{"PUT", "DELETE"}, []int{2}},
+		"the removal is refused": {"DELETE", 400, Refused, []string{"PUT"}, []int{2, 2}},
+		"the change is refused":  {"PUT", 400, Refused, nil, []int{2, 1}},
+		"the change is lost":     {"PUT", 500, Unclear, nil, []int{2, 1}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -225,15 +218,9 @@ func TestALineChangedIntoAnotherKeepsBothQuantities(t *testing.T) {
 				Line{ItemID: bowl, Quantity: n(1), Options: yandex.Picks{penut}})
 			before := len(e.writes(0))
 			if c.fail != "" {
-				e.once(c.fail, "/api/v1/cart/", 400, false)
+				e.once(c.fail, "/api/v1/cart/", c.status, false)
 			}
 			out := e.update(t, noodles, Line{Line: first.Outcomes[0].Line, Options: yandex.Picks{penut}, Quantity: n(1)})
-			if name == "all goes well" {
-				c.held = []int{2}
-			}
-			if name == "the removal is refused" {
-				c.held = []int{2, 2}
-			}
 			var methods []string
 			for _, w := range e.writes(before) {
 				method, _, _ := strings.Cut(w, " ")
@@ -308,9 +295,10 @@ func TestAnEmptyListOfOptionsIsNotAMissingOne(t *testing.T) {
 		options yandex.Picks
 		sent    bool
 	}{{given.Options, true}, {absent.Options, false}} {
-		var l lineState
-		if p := u.plan(Line{ItemID: "7", Options: c.options}, yandex.Cart{}, &l); (p != nil) != c.sent {
-			t.Errorf("options %#v: plan %v, outcome %v", c.options, p, l.out)
+		u.req, u.lines = []Line{{ItemID: "7", Options: c.options}}, make([]lineState, 1)
+		u.plan(yandex.Cart{})
+		if l := u.lines[0]; (l.open() != nil) != c.sent {
+			t.Errorf("options %#v: outcome %v", c.options, l.out)
 		}
 	}
 }
@@ -412,6 +400,7 @@ func TestAnAgedCookieIsNotBelievedToHaveNoBaskets(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := newEnv(t)
+			e.choose(t)
 			e.update(t, noodles, Line{ItemID: tea})
 			// Only the launch knows the cookie aged: the baskets answer as an anonymous visitor's.
 			e.on(func(w http.ResponseWriter, r *http.Request) bool {
@@ -435,6 +424,7 @@ func TestAnAgedCookieIsNotBelievedToHaveNoBaskets(t *testing.T) {
 func TestCardsComeFromTheFirstBasketYandexPrices(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
+	e.choose(t)
 	cards := func() (accounts.CardChoices, error) { return e.s.Cards(ctx, person, Cards(e.s, person)) }
 	if got, err := cards(); err != nil || !got.NeedsBasket {
 		t.Fatal(got, err)
