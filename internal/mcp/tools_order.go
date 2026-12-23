@@ -113,11 +113,26 @@ func orderRefusal(err error, site string) error {
 		errors.Is(err, order.ErrUnknown) || errors.Is(err, order.ErrMismatch) || errors.Is(err, order.ErrChanged) {
 		said := strings.TrimPrefix(err.Error(), "order: ")
 		if ok && ref.Quoted != "" {
-			return refusal{msg: said + " What Yandex Eats or the store wrote of it is in the untrusted part.", quoted: shortened(ref.Quoted)}
+			return refusal{msg: said + " What Yandex Eats or the store wrote of it is in the untrusted part.", quoted: eachShortened(ref.Quoted)}
 		}
 		return refuse("%s", said)
 	}
 	return err
+}
+
+// maxQuotes bounds the things quoted in one refusal.
+const maxQuotes = 20
+
+// eachShortened cuts each of the things quoted in a list by itself, so that a long list keeps its last ones.
+func eachShortened(quoted string) string {
+	all := strings.Split(quoted, "; ")
+	if len(all) > maxQuotes {
+		all = append(all[:maxQuotes], "…")
+	}
+	for i := range all {
+		all[i] = shortened(all[i])
+	}
+	return strings.Join(all, "; ")
 }
 
 // callRefusal is orderRefusal for a caller. While ordering is held it cannot be turned on, and an order may have

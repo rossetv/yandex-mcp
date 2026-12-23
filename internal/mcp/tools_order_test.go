@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -673,4 +674,17 @@ func TestAChargeOnlyTheCheckoutHoldsGetsALineOfTheBill(t *testing.T) {
 			t.Errorf("total %d: %q, want %q", total, got, lines)
 		}
 	}
+}
+
+func TestEveryStoreQuotedInARefusalIsNamed(t *testing.T) {
+	t.Parallel()
+	names := make([]string, 12)
+	for i := range names {
+		names[i] = fmt.Sprintf("Made-up corner shop number %d of the long street", i)
+	}
+	var ref refusal
+	if !errors.As(orderRefusal(&order.Refusal{Reason: "no", Quoted: strings.Join(names, "; ")}, ""), &ref) {
+		t.Fatal("no refusal")
+	}
+	wantAll(t, ref.quoted, names...)
 }
