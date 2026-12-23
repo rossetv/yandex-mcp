@@ -591,3 +591,18 @@ func TestAskingForWhatTheBasketHoldsAlreadySaysHowToGetMore(t *testing.T) {
 		}
 	}
 }
+
+func TestADishSentWithNoChoicesIsToldWhichOnesItNeeds(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	o := e.update(t, noodles, Line{ItemID: bowl}).Outcomes[0]
+	var required []string
+	for _, g := range o.Groups {
+		if g.Required {
+			required = append(required, g.Name)
+		}
+	}
+	if len(required) == 0 || !strings.Contains(o.Reason, required[0]) || strings.Contains(o.Reason, "empty list") {
+		t.Error(required, o.Reason)
+	}
+}

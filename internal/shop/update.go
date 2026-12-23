@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rossetv/yandex-mcp/internal/yandex"
@@ -413,6 +414,15 @@ func (u *update) target(r Line, cart yandex.Cart, l *lineState) *plan {
 		}
 		if !remove && r.Options == nil && item != nil && len(item.Groups) > 0 {
 			l.out.Groups = item.Groups
+			var required []string
+			for _, g := range item.Groups {
+				if g.Required {
+					required = append(required, strconv.Quote(g.Name))
+				}
+			}
+			if len(required) > 0 {
+				return refuse("%q has choices: say them in options, with one from each of %s", item.Name, strings.Join(required, ", "))
+			}
 			return refuse("%q has choices: say them in options, or give an empty list to take none", item.Name)
 		}
 		switch {
