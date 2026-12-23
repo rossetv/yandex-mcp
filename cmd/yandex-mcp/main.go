@@ -394,8 +394,8 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	if err := canOpen(cfg, checked.Store); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "Link the Yandex account you already order with. Sign in to https://%s in a browser and copy the values "+
-		"of its two cookies, Session_id and sessionid2. They open that account: paste them nowhere else.\n"+
+	if _, err := fmt.Fprintf(out, "Sign in to https://%s in a browser and copy the values of its two cookies, Session_id and sessionid2. "+
+		"They open your account: paste them nowhere else.\n"+
 		"Paste the value of Session_id, press Enter, paste the value of sessionid2, press Enter and then Ctrl-D.\n", cfg.Host); err != nil {
 		return err
 	}
