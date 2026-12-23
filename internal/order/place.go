@@ -86,10 +86,10 @@ func PersonChecked(ctx context.Context) bool {
 
 type otherOrderKey struct{}
 
-// WithOtherOrder marks a Resolve call with the number of an order in Yandex Eats that the person, who
-// looked, says is not the unclear one. It counts only beside WithPersonChecked.
-func WithOtherOrder(ctx context.Context, orderNr string) context.Context {
-	return context.WithValue(ctx, otherOrderKey{}, orderNr)
+// WithOtherOrder marks a Resolve call with the numbers of orders in Yandex Eats that the person, who
+// looked, says are not the unclear one. It counts only beside WithPersonChecked.
+func WithOtherOrder(ctx context.Context, orderNrs ...string) context.Context {
+	return context.WithValue(ctx, otherOrderKey{}, orderNrs)
 }
 
 // AttemptStore keeps the attempts durably; *accounts.Store does.
@@ -620,8 +620,8 @@ func (p *Placer) await(ctx context.Context, account, key string, wait time.Durat
 }
 
 // CheckPayment tells of the order that waits for its payment, waiting up to CheckWait for it to stop;
-// else of the last one settled in the past day, naming beside it each whose outcome is unknown; else
-// of those, however old. It changes nothing.
+// else of the last one settled in the past day, or of an unclear one started after it, naming the others
+// beside it; else of the unclear ones, however old. It changes nothing.
 func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
@@ -657,12 +657,26 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 			return Result{Status: StatusNone}, nil
 		}
 		last, unclear = unclear[0], unclear[1:]
+	} else if len(unclear) > 0 && unclear[0].StartedAt.After(last.StartedAt) {
+		last, unclear[0] = unclear[0], last
 	}
 	res := p.fromAttempt(account, last)
 	for _, a := range unclear {
-		res.Notes = append(res.Notes, fmt.Sprintf("Another order is still unclear, at %s, started %s for %s: it is not the one told "+
-			"of here. Find out whether it went through, then call resolve_order for that store.",
-			named("outlet", a.Store), a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total)))
+		at, started := named("outlet", a.Store), a.StartedAt.UTC().Format("2006-01-02 15:04 UTC")
+		if a.State == accounts.AttemptUnknown {
+			res.Notes = append(res.Notes, fmt.Sprintf("Another order is still unclear, at %s, started %s for %s: it is not the one told "+
+				"of here. Find out whether it went through, then call resolve_order for that store.", at, started, moneyText(a.Total)))
+			continue
+		}
+		came := "was not ordered"
+		if a.State == accounts.AttemptPlaced {
+			came = "was placed"
+		}
+		res.Notes = append(res.Notes, fmt.Sprintf("An earlier order, at %s, started %s for %s, %s: it is not the one told of here.",
+			at, started, moneyText(a.Total), came))
+		if a.BasketPending {
+			res.Notes = append(res.Notes, "The basket of that earlier order is not known to be emptied yet: do not pay for that one.")
+		}
 	}
 	return res, nil
 }

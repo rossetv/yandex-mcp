@@ -70,6 +70,12 @@ func (e *env) advance(d time.Duration) {
 // newEnv is a person who may order up to 100000 KZT to their first address, with one saved card.
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvAt(t, "yandex.example.com")
+}
+
+// newEnvAt is newEnv on a client of the host, whose requests go to the fake all the same.
+func newEnvAt(t *testing.T, host string) *env {
+	t.Helper()
 	t.Parallel()
 	e := &env{t: t, dev: devyandex.New(), now: noon}
 	e.dev.SetClock(e.clock)
@@ -86,7 +92,7 @@ func newEnv(t *testing.T) *env {
 	v, err := vault.New([]byte("0123456789abcdef0123456789abcdef"))
 	must(t, err)
 	e.store = accounts.New(v, t.TempDir(), 5)
-	client := yandex.New("yandex.example.com", yandex.WithBaseURL(ts.URL), yandex.WithPace(10000, 10000),
+	client := yandex.New(host, yandex.WithBaseURL(ts.URL), yandex.WithPace(10000, 10000),
 		yandex.WithClock(e.clock), yandex.WithOrdering())
 	e.sessions = accounts.NewSessions(e.store, client, accounts.Config{Now: e.clock})
 	must(t, e.store.Create(person, noon))

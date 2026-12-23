@@ -267,8 +267,32 @@ func TestAnUnclearOrderWithNoNumberIsNotSettledWhileItMayStillBeSent(t *testing.
 	}
 }
 
-// The list's dates are the store's local time, five hours ahead of UTC, and name no year.
-func TestOnlyAnOrderMadeWhileTheUnclearOneWasSentMayBeIt(t *testing.T) {
+// kazakhstan is a host whose list dates are read, five hours ahead of UTC.
+const kazakhstan = "eda.yandex.kz"
+
+// sentAt puts an unclear attempt started then, and moves the clock to after it.
+func (e *env) sentAt(started time.Time, after time.Duration) {
+	e.t.Helper()
+	e.advance(started.Add(after).Sub(e.clock()))
+	e.put(accounts.Attempt{Key: "k", Store: noodles, StoreName: "Lantern", Total: kzt(1000), State: accounts.AttemptUnknown, StartedAt: started})
+}
+
+// settles asks to record that nothing was ordered, which an order that may be the one refuses.
+func (e *env) settles(maybe bool) {
+	e.t.Helper()
+	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
+	if !maybe {
+		must(e.t, err)
+		return
+	}
+	refused(e.t, err, "may be that order")
+	if e.only().State != accounts.AttemptUnknown {
+		e.t.Fatal("settled")
+	}
+}
+
+// An order from another store for another total is ruled out unless made while the unclear one was sent.
+func TestAnOrderOfAnotherStoreAndTotalMayBeItOnlyIfMadeWhileItWasSent(t *testing.T) {
 	sent := time.Date(2030, 12, 31, 18, 59, 30, 0, time.UTC) // 23:59:30 on 31 December there
 	for name, c := range map[string]struct {
 		date, created string
@@ -285,40 +309,147 @@ func TestOnlyAnOrderMadeWhileTheUnclearOneWasSentMayBeIt(t *testing.T) {
 		"details, long before":          {"", "2030-12-01T12:00:00+0000", false},
 		"details, long after":           {"", "2030-12-31T19:12:00Z", false},
 		"details, as the list words it": {"", "1 December 12:00", false},
-		"no time that can be read":      {"lately", "lately", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t)
-			e.advance(sent.Add(16 * time.Minute).Sub(noon))
-			e.put(accounts.Attempt{Key: "k", Store: noodles, StoreName: "Lantern", Total: kzt(1000), State: accounts.AttemptUnknown, StartedAt: sent})
-			e.lists("1-1", "Lantern", "1000.00", c.date, c.created, noodles)
-			_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
-			if c.maybe {
-				refused(t, err, "1-1", "may be that order")
-			} else {
-				must(t, err)
-			}
+			e := newEnvAt(t, kazakhstan)
+			e.sentAt(sent, 16*time.Minute)
+			e.lists("1-1", "Other", "5.00", c.date, c.created, "")
+			e.settles(c.maybe)
 		})
 	}
 }
 
-func TestAnOrderThePersonCallsAnotherIsRuledOutByItsNumberAlone(t *testing.T) {
-	e := newEnv(t)
-	e.lost()
-	e.lists("1-1", "Lantern", "1000.00", "2 January 17:00", "", noodles)
+// The date alone, which may be read wrongly or be that of the delivery, rules out an order of the same
+// store or total only a day away.
+func TestAnOrderOfTheStoreOrTotalIsRuledOutByTimeOnlyADayAway(t *testing.T) {
+	for name, c := range map[string]struct {
+		date, store, cost, slug string
+		maybe                   bool
+	}{
+		"delivered hours later":         {"2 January 21:00", "Lantern", "5.00", noodles, true},
+		"a clock eight minutes slow":    {"2 January 16:52", "Other", "1000.00", grocer, true},
+		"a clock eight minutes fast":    {"2 January 17:08", "Lantern", "5.00", "", true},
+		"nearly a day before":           {"1 January 18:00", "Lantern", "5.00", "", true},
+		"nearly a day after":            {"3 January 16:00", "Lantern", "5.00", "", true},
+		"more than a day before":        {"1 January 16:00", "Lantern", "1000.00", noodles, false},
+		"more than a day after":         {"3 January 18:00", "Lantern", "1000.00", noodles, false},
+		"hours later, neither of those": {"2 January 21:00", "Other", "5.00", grocer, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnvAt(t, kazakhstan)
+			e.sentAt(noon, 24*time.Hour)
+			e.lists("1-1", c.store, c.cost, c.date, "", c.slug)
+			e.settles(c.maybe)
+		})
+	}
+}
+
+// noon is 12:00 UTC: each host's list words it in its own country's time.
+func TestTheListDateIsReadInTheHostsCountry(t *testing.T) {
+	const then, before = "2030-01-02T12:00:00Z", "2029-12-01T12:00:00Z"
+	for name, c := range map[string]struct {
+		host, date, created string
+		maybe               bool
+	}{
+		"Kazakhstan":                        {kazakhstan, "2 January 17:00", before, true},
+		"Russia":                            {"eda.yandex.ru", "2 January 15:00", before, true},
+		"Belarus":                           {"eda.yandex.by", "2 January 15:00", before, true},
+		"Kyrgyzstan":                        {"eda.yandex.kg", "2 January 18:00", before, true},
+		"another country, made then":        {"yandex.example.com", "2 January 03:00", then, true},
+		"another country, made long before": {"yandex.example.com", "2 January 17:00", before, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnvAt(t, c.host)
+			e.sentAt(noon, time.Minute)
+			e.lists("1-1", "Other", "5.00", c.date, c.created, "")
+			e.settles(c.maybe)
+		})
+	}
+}
+
+func TestTheListDateIsOfTheYearNearestTheAttempt(t *testing.T) {
+	newYearsEve := time.Date(2030, 12, 31, 18, 59, 30, 0, time.UTC)
+	for name, c := range map[string]struct {
+		sent time.Time
+		date string
+	}{
+		"settled thirteen months later": {noon, "2 January 17:00"},
+		"sent before the new year":      {newYearsEve, "1 January 00:00"},
+		"dated before the new year":     {newYearsEve.Add(2 * time.Minute), "31 December 23:59"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnvAt(t, kazakhstan)
+			e.sentAt(c.sent, 396*24*time.Hour)
+			e.lists("1-1", "Other", "5.00", c.date, "", "")
+			e.settles(true)
+		})
+	}
+}
+
+// history makes Yandex Eats list orders of the given number, store, total and date, newest first, and
+// tell nothing more of any. It counts the details asked.
+func (e *env) history(asked *int, orders ...[4]string) {
+	var list []string
+	for _, o := range orders {
+		list = append(list, `{"order_nr":"`+o[0]+`","widgets":{"general":{"name":"`+o[1]+`","cost_value":"`+o[2]+
+			`","currency":"KZT","date":"`+o[3]+`"}}}`)
+	}
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		body, status := `{"code":404,"err":"no"}`, 404
+		switch {
+		case r.URL.Path == historyPath:
+			body, status = `{"orders":[`+strings.Join(list, ",")+`]}`, 200
+		case strings.HasSuffix(r.URL.Path, "order-details"):
+			*asked++
+		case strings.HasSuffix(r.URL.Path, "tracking-for-desktop"):
+		default:
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+		return true
+	})
+}
+
+func TestAnOddlyDatedEntryHidesNoneListedAfterIt(t *testing.T) {
+	e := newEnvAt(t, kazakhstan)
+	e.sentAt(noon, time.Minute)
+	asked := 0
+	e.history(&asked,
+		[4]string{"1-3", "Lantern", "1000.00", "9 February 12:00"},
+		[4]string{"1-2", "Lantern", "1000.00", "1 December 12:00"},
+		[4]string{"1-1", "Lantern", "1000.00", "2 January 17:00"})
 	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
-	refused(t, err, "1-1", "Lantern", "KZT 1000.00", "2030-01-02 12:00 UTC", "other_order_number")
-	_, err = e.p.Resolve(WithOtherOrder(WithPersonChecked(ctx), "9-9"), person, noodles, false, "seen")
-	refused(t, err, "may be that order")
-	_, err = e.p.Resolve(WithOtherOrder(ctx, "1-1"), person, noodles, false, "seen")
+	refused(t, err, "1-1", "may be that order")
+	if strings.Contains(err.Error(), "1-2") || strings.Contains(err.Error(), "1-3") || asked != 0 {
+		t.Fatalf("%d details asked, refused with %v", asked, err)
+	}
+}
+
+func TestEveryOrderThatMayBeItIsNamedAndRuledOutByNumberAlone(t *testing.T) {
+	e := newEnvAt(t, kazakhstan)
+	e.sentAt(noon, time.Minute)
+	asked := 0
+	e.history(&asked,
+		[4]string{"1-2", "Lantern", "5.00", "2 January 17:05"},
+		[4]string{"1-1", "Lantern", "1000.00", "2 January 17:00"})
+	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
+	refused(t, err, "1-2", "KZT 5.00", "1-1", "Lantern", "KZT 1000.00", "2030-01-02 12:00 UTC", "other_order_numbers 1-2, 1-1")
+	_, err = e.p.Resolve(WithOtherOrder(WithPersonChecked(ctx), "1-2", "9-9"), person, noodles, false, "seen")
+	refused(t, err, "order 1-1", "may be that order")
+	_, err = e.p.Resolve(WithOtherOrder(ctx, "1-2", "1-1"), person, noodles, false, "seen")
 	refused(t, err, "bank statement")
 	if e.only().State != accounts.AttemptUnknown {
 		t.Fatal("settled")
 	}
-	res, err := e.p.Resolve(WithOtherOrder(WithPersonChecked(ctx), "1-1"), person, noodles, false, "seen")
+	res, err := e.p.Resolve(WithOtherOrder(WithPersonChecked(ctx), "1-1", "9-9", "1-2"), person, noodles, false, strings.Repeat("seen ", 60))
 	must(t, err)
 	if res.Status != StatusNotOrdered {
 		t.Fatalf("result %+v", res)
+	}
+	if ev := e.only().Evidence; !strings.HasPrefix(ev, "other orders, as the person says: 1-2, 1-1; seen") || len(ev) > maxEvidence {
+		t.Fatalf("evidence %q", ev)
 	}
 }
 
@@ -360,32 +491,6 @@ func TestNotOrderedIsNotRecordedWhileYandexCannotBeAsked(t *testing.T) {
 				t.Fatal("settled")
 			}
 		})
-	}
-}
-
-func TestNoOrderOlderThanTheAttemptIsAskedAbout(t *testing.T) {
-	e := newEnv(t)
-	e.lost()
-	asked := 0
-	e.on(func(w http.ResponseWriter, r *http.Request) bool {
-		body := ""
-		switch {
-		case r.URL.Path == historyPath:
-			body = `{"orders":[{"order_nr":"1-2","widgets":{}},{"order_nr":"1-1","widgets":{}}]}`
-		case strings.HasSuffix(r.URL.Path, "order-details"):
-			asked++
-			body = `{"order":{"order_nr":"1-2","header":{"created_at":"2029-12-01T12:00:00Z"}}}`
-		default:
-			return false
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(body))
-		return true
-	})
-	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
-	must(t, err)
-	if asked != 1 {
-		t.Fatalf("%d details asked", asked)
 	}
 }
 

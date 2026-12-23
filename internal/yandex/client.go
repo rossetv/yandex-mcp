@@ -58,6 +58,9 @@ type Client struct {
 // Format keeps what is remembered of people out of anything that prints a client.
 func (c *Client) Format(f fmt.State, _ rune) { _, _ = fmt.Fprintf(f, "yandex client of %s", c.site) }
 
+// Host is the Yandex Eats host the client is of.
+func (c *Client) Host() string { return strings.TrimPrefix(c.site, "https://") }
+
 // ClientOption changes how a client is made.
 type ClientOption func(*Client)
 

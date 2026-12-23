@@ -705,6 +705,24 @@ func TestCheckPaymentTellsTheLastSettledOrderAndNamesTheUnclearOne(t *testing.T)
 	check(StatusUnknown, noodles)
 }
 
+func TestCheckPaymentLeadsWithTheUnclearOrderStartedLast(t *testing.T) {
+	e := newEnv(t)
+	e.put(accounts.Attempt{Key: "l", Store: grocer, State: accounts.AttemptPlaced, StartedAt: noon, FinishedAt: noon, Total: kzt(500), BasketPending: true})
+	e.advance(6 * time.Hour)
+	e.put(accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptUnknown, StartedAt: e.clock(), Total: kzt(1000)})
+	res, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	if res.Status != StatusUnknown || res.Store != noodles {
+		t.Fatalf("got %+v", res)
+	}
+	said := strings.Join(res.Notes, " ")
+	for _, want := range []string{grocer, "2030-01-02 12:00 UTC", "KZT 500.00", "was placed", "not known to be emptied"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("%q does not say %q", said, want)
+		}
+	}
+}
+
 func TestAnExpiredSignInIsNotToldAsALeftoverBasket(t *testing.T) {
 	e := newEnv(t)
 	e.dev.SetCheckout(devyandex.Checkout{KeepBasket: true})
