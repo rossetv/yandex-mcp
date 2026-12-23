@@ -511,7 +511,9 @@ func (e *env) editCart(keep bool, edit func(cart map[string]any)) {
 	})
 }
 
-func onlyCombos(cart map[string]any) { cart["items"], cart["combos"] = []any{}, []any{map[string]any{}} }
+func onlyCombos(cart map[string]any) {
+	cart["items"], cart["combos"] = []any{}, []any{map[string]any{}}
+}
 
 func TestABasketOfCombosAloneIsShownAndEmptied(t *testing.T) {
 	t.Parallel()

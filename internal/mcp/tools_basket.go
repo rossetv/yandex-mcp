@@ -89,13 +89,13 @@ type basketView struct {
 	MinOrder    *Money       `json:"minimum_order,omitempty"`
 	CheaperWith *savingView  `json:"cheaper_delivery,omitempty"`
 	// BelowMinimum says, in our own words, how much more goods the store asks for.
-	BelowMinimum string     `json:"below_minimum,omitempty"`
-	Unchecked    string     `json:"not_checked,omitempty"`
+	BelowMinimum string `json:"below_minimum,omitempty"`
+	Unchecked    string `json:"not_checked,omitempty"`
 	// NotListed says what the basket holds beside its lines.
-	NotListed string `json:"not_listed,omitempty"`
-	Untrusted    basketText `json:"untrusted"`
-	Warning      string     `json:"warning,omitempty"` // an earlier order stands in the way of paying
-	cartID       string
+	NotListed string     `json:"not_listed,omitempty"`
+	Untrusted basketText `json:"untrusted"`
+	Warning   string     `json:"warning,omitempty"` // an earlier order stands in the way of paying
+	cartID    string
 }
 
 // checkoutLink opens a store's checkout on the Yandex Eats site.
