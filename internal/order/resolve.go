@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
@@ -18,10 +19,11 @@ const maxEvidence = 200
 // Resolve records whether the order of unclear outcome at the store went through, and never sends
 // anything. Where Yandex Eats named the order, what Yandex says of it settles it: paid makes it
 // placed, cancelled makes it not ordered, unpaid settles nothing; only when Yandex says neither does
-// the caller's "ordered" stand. Without a number, "ordered" stands, and "not ordered" needs evidence,
-// ctx marked with WithPersonChecked, and no order in Yandex Eats that may be it: the list of orders
-// only ever speaks against it. A placed one's basket is emptied unless it was changed since. The
-// store's unused codes are dropped.
+// the caller's "ordered" stand. Without a number, nothing is settled while the order may still be on
+// its way; after that "ordered" stands, and "not ordered" needs evidence, ctx marked with
+// WithPersonChecked, and no order in Yandex Eats that may be it: the list of orders only ever speaks
+// against it. A placed one's basket is emptied unless it was changed since. The store's unused codes
+// are dropped.
 func (p *Placer) Resolve(ctx context.Context, account, store string, ordered bool, evidence string) (Result, error) {
 	defer shop.Lock(account, store)()
 	rec, err := p.Attempts.Get(account)
@@ -43,12 +45,15 @@ func (p *Placer) Resolve(ctx context.Context, account, store string, ordered boo
 		return Result{}, &Refusal{Verb: VerbResolve, Reason: "this server has no order of unclear outcome on record at this store, so there is nothing to record",
 			Advice: "If an order may have gone through, check order_history and the Yandex Eats app before ordering here again: Yandex Eats can take a while to list a new order."}
 	}
-	if a.State == accounts.AttemptSending {
+	// A process that started during another's send has already taken the attempt for an unknown one.
+	if a.State == accounts.AttemptSending || a.OrderNr == "" {
 		over := a.StartedAt.Add(orDefault(p.SendTimeout, DefaultSendTimeout) + sendGrace)
 		if p.now().Before(over) {
 			return Result{}, &Refusal{Verb: VerbResolve, Reason: "that order may still be on its way to Yandex Eats",
 				Advice: "Call resolve_order again no earlier than " + over.UTC().Format("15:04:05 UTC") + "."}
 		}
+	}
+	if a.State == accounts.AttemptSending {
 		// Nobody is sending it any more.
 		if _, err := p.Attempts.ChangeAttempt(account, a.Key, a.State, "", func(x *accounts.Attempt) {
 			x.State, x.FinishedAt = accounts.AttemptUnknown, p.now()
@@ -83,8 +88,14 @@ func (p *Placer) Resolve(ctx context.Context, account, store string, ordered boo
 		return Result{}, err
 	}
 	kept, applied, err := p.Settle(account, a, to, outcome, ev)
-	if err != nil {
+	switch {
+	case err != nil && !applied:
 		return Result{}, unrecorded(VerbResolve)
+	case err != nil:
+		// Written, and only not read back.
+		kept = a
+		kept.State, kept.BasketPending = to, to == accounts.AttemptPlaced && a.BasketID != ""
+		kept.Outcome = outcome
 	}
 	if !applied {
 		return p.fromAttempt(account, kept), nil
@@ -157,16 +168,24 @@ func otherLogin(a accounts.Attempt) error {
 }
 
 // nothingShows refuses while Yandex Eats shows an order that may be the attempt's: one that awaits
-// payment, or one on its way from its store. An answer that shows none proves nothing by itself.
+// payment, or one in the history. An answer that shows none proves nothing by itself.
 func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.Attempt) error {
 	c := p.Preparer.Accounts.Client()
 	var waiting *yandex.AwaitingOrder
-	var history []yandex.Order
+	var found *yandex.Order
 	err := p.ofLogin(ctx, account, a, func(ctx context.Context, token string) (err error) {
 		if waiting, err = c.AwaitingPayment(ctx, token, a.Total.Currency); err != nil {
 			return err
 		}
-		history, _, err = c.History(ctx, token, "")
+		history, _, err := c.History(ctx, token, "")
+		if err != nil {
+			return err
+		}
+		rec, err := p.Attempts.Get(account)
+		if err != nil {
+			return err
+		}
+		found, err = mayBeIt(ctx, c, token, a, rec.Attempts, history)
 		return err
 	})
 	switch {
@@ -178,24 +197,66 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 		return &Refusal{Verb: VerbResolve, Reason: "Yandex Eats could not be asked about that order",
 			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
 	}
-	rec, err := p.Attempts.Get(account)
-	if err != nil {
-		return unreadable(VerbResolve, err)
-	}
-	if waiting != nil && (waiting.CartID == "" || waiting.CartID == a.BasketID || waiting.StoreSlug == a.Store) {
+	if waiting != nil && (waiting.CartID == "" || waiting.CartID == a.BasketID || waiting.StoreSlug == "" || waiting.StoreSlug == a.Store) {
 		return &Refusal{Verb: VerbResolve, Reason: named("order", waiting.Number) + " awaits payment at Yandex Eats and may be that order",
 			Advice: "Ask the person to pay or cancel it in the Yandex Eats app, then call resolve_order again."}
 	}
-	for _, o := range history {
-		same := o.StoreName == "" || a.StoreName == "" || strings.EqualFold(o.StoreName, a.StoreName)
-		held := slices.ContainsFunc(rec.Attempts, func(x accounts.Attempt) bool { return x.OrderNr == o.Number })
-		if o.OnItsWay && same && !held {
-			return &Refusal{Verb: VerbResolve, Reason: named("order", o.Number) + " from this store is on its way and may be that order",
-				Advice: "Check it with track_order. If it is that order, or you cannot tell, call resolve_order with ordered. " +
-					"If it is certainly another one, call resolve_order again once it has been delivered."}
+	if found != nil {
+		what := named("order", found.Number)
+		if found.StoreName != "" {
+			what += " from " + found.StoreName
 		}
+		if found.Total != nil {
+			what += " for " + moneyText(*found.Total)
+		}
+		return &Refusal{Verb: VerbResolve, Reason: what + " is in Yandex Eats and may be that order",
+			Advice: "Ask the person to look at it, with order_history or track_order. If it is that order, or you cannot tell, " +
+				"call resolve_order with ordered, which never sends anything."}
 	}
 	return nil
+}
+
+// clockSlack is how far Yandex's clock may be behind this server's.
+const clockSlack = 5 * time.Minute
+
+// mayBeIt gives the first order of a history, newest first, that no attempt holds and that may be a's:
+// one from its store or for its total, or of which too little is told to rule it out.
+func mayBeIt(ctx context.Context, c *yandex.Client, token string, a accounts.Attempt, held []accounts.Attempt,
+	history []yandex.Order) (*yandex.Order, error) {
+	signedOut := func(err error) bool {
+		return errors.Is(err, yandex.ErrUnauthorized) || errors.Is(err, yandex.ErrSignedOut)
+	}
+	for _, o := range history {
+		if o.Number != "" && slices.ContainsFunc(held, func(x accounts.Attempt) bool { return x.OrderNr == o.Number }) {
+			continue
+		}
+		// The list words its dates with no year or zone: only the details give a time.
+		details, err := c.OrderDetails(ctx, token, o.Number)
+		if signedOut(err) {
+			return nil, err
+		}
+		made, terr := time.Parse(time.RFC3339, details.Date)
+		timed := err == nil && terr == nil
+		if timed && made.Before(a.StartedAt.Add(-clockSlack)) {
+			continue
+		}
+		t, err := c.Track(ctx, token, o.Number)
+		if signedOut(err) {
+			return nil, err
+		}
+		sameTotal := o.Total != nil && *o.Total == a.Total
+		switch {
+		case t.StoreSlug != "":
+			if t.StoreSlug != a.Store && !sameTotal {
+				continue
+			}
+		case o.StoreName == "" || a.StoreName == "" || strings.EqualFold(o.StoreName, a.StoreName):
+		case !sameTotal && o.Total != nil && !timed:
+			continue
+		}
+		return &o, nil
+	}
+	return nil, nil
 }
 
 // cleanEvidence is evidence on one line, without control characters, at most maxEvidence characters.

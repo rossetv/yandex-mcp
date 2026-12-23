@@ -172,7 +172,7 @@ func TestWhatCameOfTheOrder(t *testing.T) {
 			if res.Status != c.status || a.State != c.state || !strings.Contains(res.Reason, c.says) || sends != 1 {
 				t.Fatalf("result %+v, attempt %+v, %d sends", res, a, sends)
 			}
-			if followed := len(e.followed) == 1; followed != (c.state == accounts.AttemptUnknown) {
+			if len(e.followed) != 1 {
 				t.Fatalf("followed: %v", e.followed)
 			}
 			again := e.placed(q)
@@ -351,18 +351,43 @@ func TestAnExpiredCodeSendsNothing(t *testing.T) {
 	}
 }
 
-func TestNothingIsSentWhileAnOrderAwaitsPayment(t *testing.T) {
+func TestNoCheckoutIsOpenedWhileAnOrderAwaitsPayment(t *testing.T) {
 	e := newEnv(t)
 	e.dev.SetCheckout(devyandex.Checkout{KeepBasket: true})
-	first := e.placed(e.quoted())
+	e.add(noodles, tea, 5)
+	one, err := e.p.Prepare(ctx, person, noodles, false)
+	must(t, err)
+	two, err := e.p.Prepare(ctx, person, noodles, false)
+	must(t, err)
+	first := e.placed(one)
 	// As where the order was made by another program, or its record was lost.
 	must(t, e.store.Update(person, func(r *accounts.Record) error { r.Attempts = nil; return nil }))
-	q, err := e.p.Prepare(ctx, person, noodles, false)
-	must(t, err)
-	_, err = e.place(q)
-	refused(t, err, first.OrderNr, "awaits payment")
-	if e.posts() != 1 {
-		t.Fatalf("%d sent", e.posts())
+	checkouts := e.checkouts()
+	_, err = e.place(two)
+	refused(t, err, "not placed", first.OrderNr, "awaits payment")
+	_, err = e.p.Prepare(ctx, person, noodles, false)
+	refused(t, err, "not prepared", first.OrderNr, "awaits payment")
+	if e.posts() != 1 || e.checkouts() != checkouts {
+		t.Fatalf("%d sent, %d more checkouts", e.posts(), e.checkouts()-checkouts)
+	}
+}
+
+func TestNoCheckoutIsOpenedWhenTheAwaitedOrderCannotBeRead(t *testing.T) {
+	e := newEnv(t)
+	q := e.quoted()
+	checkouts := e.checkouts()
+	e.answer(awaitingPath, 500, ``)
+	for name, call := range map[string]func() error{
+		"prepare": func() error { _, err := e.p.Prepare(ctx, person, noodles, false); return err },
+		"place":   func() error { _, err := e.place(q); return err },
+	} {
+		var step *StepError
+		if err := call(); !errors.As(err, &step) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if e.posts() != 0 || e.checkouts() != checkouts {
+		t.Fatalf("%d sent, %d more checkouts", e.posts(), e.checkouts()-checkouts)
 	}
 }
 
@@ -436,9 +461,12 @@ func TestTheOrderedBasketIsEmptiedOnlyWhileItHoldsWhatWasOrdered(t *testing.T) {
 				t.Fatal("a basket was removed that is not the one ordered")
 			}
 			// What is still pending blocks the store, except where another login made it.
-			_, err = e.p.Prepare(ctx, person, noodles, false)
+			q, err := e.p.Prepare(ctx, person, noodles, false)
 			if blocked := err != nil && strings.Contains(err.Error(), "is placed and its basket"); blocked != (!c.emptied && name != "by another login") {
 				t.Fatalf("prepare: %v", err)
+			}
+			if name == "by another login" {
+				e.placed(q)
 			}
 		})
 	}
@@ -522,11 +550,148 @@ func (s twice) WithFreshSession(ctx context.Context, id string, fn func(context.
 
 func TestASessionThatRunsTheOrderTwiceSendsItOnce(t *testing.T) {
 	e := newEnv(t)
+	// Paid at once and the basket kept, so that nothing but the first send stands in the way of a second.
+	e.dev.SetCheckout(devyandex.Checkout{KeepBasket: true})
+	e.dev.SetPayment(devyandex.Payment{Script: devyandex.PaidAtOnce})
 	q := e.quoted()
 	e.p.Preparer.Accounts = twice{e.sessions}
+	checkouts := e.checkouts()
 	res, err := e.place(q)
 	must(t, err)
-	if res.Status != StatusWaiting || e.posts() != 1 {
-		t.Fatalf("%d sent, %+v", e.posts(), res)
+	if res.Status != StatusWaiting || e.posts() != 1 || e.checkouts() != checkouts+1 {
+		t.Fatalf("%d sent, %d checkouts, %+v", e.posts(), e.checkouts()-checkouts, res)
+	}
+}
+
+// flaky is a record that cannot be written, or cannot be read once it was written.
+type flaky struct {
+	AttemptStore
+	changes, updates int // how many of the next writes fail
+	lostAfterChange  bool
+	lost             bool
+}
+
+var errDisk = errors.New("the disk is full")
+
+func (f *flaky) Get(id string) (accounts.Record, error) {
+	if f.lost {
+		return accounts.Record{}, errDisk
+	}
+	return f.AttemptStore.Get(id)
+}
+
+func (f *flaky) Update(id string, fn func(*accounts.Record) error) error {
+	if f.updates > 0 {
+		f.updates--
+		return errDisk
+	}
+	return f.AttemptStore.Update(id, fn)
+}
+
+func (f *flaky) ChangeAttempt(id, key string, from accounts.AttemptState, nr string, change func(*accounts.Attempt)) (bool, error) {
+	if f.changes > 0 {
+		f.changes--
+		return false, errDisk
+	}
+	applied, err := f.AttemptStore.ChangeAttempt(id, key, from, nr, change)
+	f.lost = f.lostAfterChange
+	return applied, err
+}
+
+func TestAnOrderThatCannotBeRecordedIsStillToldWithItsNumber(t *testing.T) {
+	for name, c := range map[string]struct {
+		failing  int
+		recorded bool
+	}{"for a moment": {2, true}, "for good": {1000, false}} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			q := e.quoted()
+			e.p.recordPause = time.Millisecond
+			e.p.Attempts = &flaky{AttemptStore: e.store, changes: c.failing}
+			res := e.placed(q)
+			a := e.only()
+			said := strings.Join(res.Notes, " ")
+			if res.Status != StatusWaiting || res.OrderNr == "" || e.posts() != 1 || len(e.followed) != 1 {
+				t.Fatalf("result %+v, followed %v", res, e.followed)
+			}
+			if (a.OrderNr == res.OrderNr) != c.recorded || strings.Contains(said, "could not be recorded here") == c.recorded {
+				t.Fatalf("result %+v, attempt %+v", res, a)
+			}
+		})
+	}
+}
+
+func TestARefusedOrderThatCannotBeRecordedIsNotToldAsNotOrdered(t *testing.T) {
+	e := newEnv(t)
+	q := e.quoted()
+	e.p.recordPause = time.Millisecond
+	e.p.Attempts = &flaky{AttemptStore: e.store, changes: 1000}
+	e.dev.RefuseOrder(400, "No couriers")
+	res := e.placed(q)
+	if res.Status != StatusUnknown || !strings.Contains(strings.Join(res.Notes, " "), "could not be recorded here") {
+		t.Fatalf("result %+v", res)
+	}
+}
+
+func TestACodeSpentOnAnUnrecordedAttemptAsksForANewOne(t *testing.T) {
+	e := newEnv(t)
+	q := e.quoted()
+	e.p.Attempts = &flaky{AttemptStore: e.store, updates: 1}
+	_, err := e.place(q)
+	refused(t, err, "could not be recorded", prepareAgain)
+	if strings.Contains(err.Error(), "Try again") || e.posts() != 0 {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestAnOrderThatNeverLeftIsNotToldAsRefusedByYandex(t *testing.T) {
+	e := newEnv(t)
+	q := e.quoted()
+	// A client that may not order stops the request before it leaves.
+	client := yandex.New("yandex.example.com", yandex.WithBaseURL(e.url), yandex.WithPace(10000, 10000), yandex.WithClock(e.clock))
+	e.p.Preparer.Accounts = accounts.NewSessions(e.store, client, accounts.Config{Now: e.clock})
+	res := e.placed(q)
+	if res.Status != StatusNotOrdered || strings.Contains(res.Reason, "Yandex Eats refused") || !strings.Contains(res.Reason, "never left") {
+		t.Fatalf("result %+v", res)
+	}
+}
+
+func TestAWriteThatCannotBeReadBackIsNotToldAsUnrecorded(t *testing.T) {
+	e := newEnv(t)
+	e.unclear()
+	e.p.Attempts = &flaky{AttemptStore: e.store, lostAfterChange: true}
+	res, err := e.p.Resolve(ctx, person, noodles, true, "seen")
+	must(t, err)
+	if res.Status != StatusPlaced || e.only().State != accounts.AttemptPlaced {
+		t.Fatalf("result %+v", res)
+	}
+}
+
+func TestAnUnclearOrderIsToldBeforeAnySettledOneHoweverOld(t *testing.T) {
+	e := newEnv(t)
+	e.put(accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptUnknown, StartedAt: noon, FinishedAt: noon})
+	for _, after := range []time.Duration{time.Hour, 25 * time.Hour} {
+		e.advance(after)
+		res, err := e.p.CheckPayment(ctx, person)
+		must(t, err)
+		if res.Status != StatusUnknown || res.Store != noodles {
+			t.Fatalf("got %+v", res)
+		}
+		// A later order elsewhere does not hide it.
+		e.put(accounts.Attempt{Key: after.String(), Store: grocer, State: accounts.AttemptPlaced, StartedAt: e.clock(), FinishedAt: e.clock()})
+	}
+}
+
+func TestAnExpiredSignInIsNotToldAsALeftoverBasket(t *testing.T) {
+	e := newEnv(t)
+	e.dev.SetCheckout(devyandex.Checkout{KeepBasket: true})
+	e.dev.SetPayment(devyandex.Payment{Script: devyandex.PaidAtOnce})
+	e.placed(e.quoted())
+	_, _, err := e.p.Settle(person, e.only(), accounts.AttemptPlaced, "", "")
+	must(t, err)
+	e.dev.AgeOut(devyandex.SessionA)
+	_, err = e.p.Prepare(ctx, person, noodles, false)
+	if _, ok := IsRefusal(err); ok || !errors.Is(err, accounts.ErrExpired) {
+		t.Fatalf("err = %v", err)
 	}
 }

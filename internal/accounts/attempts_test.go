@@ -26,11 +26,13 @@ func TestBeginAttemptRefusesWhileAnOrderIsOpen(t *testing.T) {
 		"another basket elsewhere":   {Attempt{Key: "1", Store: "t", BasketID: "c", State: AttemptPlaced, BasketPending: true}, nil},
 		"ordered basket known gone":  {Attempt{Key: "1", Store: "s", BasketID: "b", State: AttemptPlaced}, nil},
 		"failed at the store":        {Attempt{Key: "1", Store: "s", BasketID: "b", State: AttemptFailed}, nil},
+		"to empty, by another login": {Attempt{Key: "1", Store: "s", Login: "x", State: AttemptPlaced, BasketPending: true}, nil},
+		"to empty, by this login":    {Attempt{Key: "1", Store: "s", Login: "y", State: AttemptPlaced, BasketPending: true}, ErrBasketOrdered},
 		"code already used":          {Attempt{Key: "k", Store: "t", State: AttemptFailed}, ErrCodeUsed},
 	}
 	for name, tc := range cases {
 		rec := &Record{Attempts: []Attempt{tc.earlier}}
-		err := BeginAttempt(rec, Attempt{Key: "k", Store: "s", BasketID: "b"})
+		err := BeginAttempt(rec, Attempt{Key: "k", Store: "s", BasketID: "b", Login: "y"})
 		want := 1
 		if tc.want == nil {
 			want = 2

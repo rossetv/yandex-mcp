@@ -165,3 +165,41 @@ func TestPrepareChecksEachLineAgainstTodaysMenu(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareRefusesACheckoutWithNoPhone(t *testing.T) {
+	e := newEnv(t)
+	e.add(noodles, tea, 5)
+	e.rewrite(checkoutPath, func(body string) string { return strings.ReplaceAll(body, `"phone":"`, `"phone":"","was":"`) })
+	_, err := e.p.Prepare(ctx, person, noodles, false)
+	refused(t, err, "phone", "Yandex Eats")
+}
+
+// Without an id, another dish at the same price would pass for the one agreed to.
+func TestPrepareRefusesALineWithNoItemID(t *testing.T) {
+	e := newEnv(t)
+	e.add(grocer, "00000000-0000-4000-8000-000000005001", 3)
+	e.rewrite("/eats/v1/cart/v2/full-carts", func(body string) string { return strings.ReplaceAll(body, `"public_id"`, `"was"`) })
+	_, err := e.p.Prepare(ctx, person, grocer, false)
+	refused(t, err, "no usable id", "basket line")
+}
+
+func TestEachTermThatChangesIsNamed(t *testing.T) {
+	for want, change := range map[string]func(*yandex.Cart, *yandex.Offer){
+		"the phone number":     func(_ *yandex.Cart, o *yandex.Offer) { o.Phone = "+70000000001" },
+		"the delivery options": func(_ *yandex.Cart, o *yandex.Offer) { o.LeaveAtDoorVisible = true },
+		"the delivery speed":   func(_ *yandex.Cart, o *yandex.Offer) { o.Speed = yandex.SpeedPriority },
+		// The sum stays, so that only the lines' own prices tell.
+		"a line's price": func(c *yandex.Cart, _ *yandex.Offer) { c.Lines[0].Total, c.Lines[1].Total = kzt(2), kzt(8) },
+	} {
+		cart := func() yandex.Cart {
+			return yandex.Cart{ID: "c", Lines: []yandex.CartLine{{Total: kzt(3)}, {Total: kzt(7)}}}
+		}
+		offer := yandex.Offer{Phone: "+70000000000", Speed: yandex.SpeedStandard}
+		before := termsOf(cart(), offer, yandex.Address{})
+		now := cart()
+		change(&now, &offer)
+		if got := before.changes(termsOf(now, offer, yandex.Address{})); len(got) != 1 || got[0] != want {
+			t.Errorf("%s: %q", want, got)
+		}
+	}
+}

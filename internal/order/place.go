@@ -33,6 +33,9 @@ const (
 	justPlaced = 24 * time.Hour
 	// checkable is how long after it was settled an order is still told by CheckPayment.
 	checkable = 24 * time.Hour
+	// recordPause is the first pause, doubled each time, before a write of what came of an order is tried again.
+	recordPause   = 200 * time.Millisecond
+	recordRetries = 3
 	// maxPoll is the longest between two looks at the record while an answer waits.
 	maxPoll = 200 * time.Millisecond
 )
@@ -63,6 +66,8 @@ type Result struct {
 	Reused bool
 	// BasketLeft is set on a placed order whose basket is not known to be gone.
 	BasketLeft bool
+	// unrecorded is set when the record does not have what the result says, so is not to be asked again.
+	unrecorded bool
 }
 
 type personCheckedKey struct{}
@@ -101,7 +106,9 @@ type Placer struct {
 	// Attempts and is all that is used there, names none of them.
 	OrderingOff bool
 
-	// follow is what Follow does.
+	recordPause time.Duration // shortens the pauses in tests
+
+	// follow is what Follow does. It is called under the store's lock, so it must return at once.
 	follow func(account, key string)
 	links  struct {
 		mu   sync.Mutex
@@ -250,6 +257,9 @@ func (p *Placer) gate(ctx context.Context, account, store, verb string) error {
 		if errors.Is(err, errOtherLogin) {
 			continue // it stays pending for its own login, and is not among the baskets this one can order
 		}
+		if errors.Is(err, accounts.ErrExpired) || errors.Is(err, accounts.ErrNotLinked) {
+			return err
+		}
 		if err != nil {
 			return basketLeft(verb, a, err)
 		}
@@ -352,7 +362,7 @@ func basketLeft(verb string, a accounts.Attempt, err error) error {
 // means that this call sent nothing. A waiting order is waited for up to PlaceWait.
 func (p *Placer) Place(ctx context.Context, account, code, store string, total yandex.Money) (Result, error) {
 	res, err := p.place(ctx, account, code, store, total)
-	if err != nil || res.Status != StatusWaiting || res.Reused {
+	if err != nil || res.Status != StatusWaiting || res.Reused || res.unrecorded {
 		return res, err
 	}
 	key := accounts.AttemptKey(code)
@@ -412,14 +422,6 @@ func (p *Placer) place(ctx context.Context, account, code, store string, total y
 		fresh, err := p.Preparer.build(ctx, token, account, store, q.Offer.Speed, rec.Settings, addr)
 		if err != nil {
 			return placing(err)
-		}
-		waiting, err := c.AwaitingPayment(ctx, token, fresh.Total.Currency)
-		if err != nil {
-			return &StepError{"the order that awaits payment", err}
-		}
-		if waiting != nil {
-			return &Refusal{Verb: VerbPlace, Reason: named("order", waiting.Number) + " already awaits payment at Yandex Eats",
-				Advice: "Tell the person to pay or cancel it in the Yandex Eats app, and do not order until then."}
 		}
 		taken, err := quotes.Take(account, code, store, total, fresh.terms)
 		if err != nil {
@@ -510,12 +512,14 @@ func (p *Placer) begin(account, key string, q Quote, started time.Time) error {
 			Advice: "Look at order_history and tell the person before preparing anything again: a new order could buy the same things twice."}
 	}
 	logUnrecorded(account, "an attempt, so nothing was sent", err)
-	return &Refusal{Verb: VerbPlace, Reason: "the order could not be recorded", Advice: "Try again shortly."}
+	return &Refusal{Verb: VerbPlace, Reason: "the order could not be recorded, so nothing was sent", Advice: prepareAgain}
 }
 
 // sent records what Yandex answered to the order, which err is PlaceOrder's own, and answers from
 // the record.
 func (p *Placer) sent(account, key string, q Quote, nr string, started time.Time, err error) Result {
+	// Whatever becomes of the record, an order that left is to be looked after.
+	defer p.Follow(account, key)
 	unclear := Result{Status: StatusUnknown, Store: q.Store, StoreName: q.StoreName, OrderNr: nr, Total: q.Total, Notes: []string{unknownNote}}
 	change := func(x *accounts.Attempt) { x.State, x.FinishedAt = accounts.AttemptUnknown, p.now() }
 	from := []accounts.AttemptState{accounts.AttemptSending}
@@ -528,40 +532,56 @@ func (p *Placer) sent(account, key string, q Quote, nr string, started time.Time
 		// A process that started meanwhile takes a sending attempt for an abandoned one.
 		from = append(from, accounts.AttemptUnknown)
 	case yandex.SortOrderError(err) != yandex.OrderUnknown:
-		why := "Yandex Eats refused the order"
+		why := "the order could not be sent, so it never left this server"
 		switch {
+		case errors.Is(err, yandex.ErrNotSent):
 		case yandex.SortOrderError(err) == yandex.OrderSignedOut:
 			why = "Yandex Eats did not accept the sign-in for the order"
-		case errors.As(err, &refusal) && refusal.Words() != "":
-			why += ", saying: " + refusal.Words()
+		case errors.As(err, &refusal):
+			why = "Yandex Eats refused the order"
+			if words := refusal.Words(); words != "" {
+				why += ", saying: " + words
+			}
 		}
 		change = func(x *accounts.Attempt) { x.State, x.FinishedAt, x.Outcome = accounts.AttemptFailed, p.now(), why }
 		from = append(from, accounts.AttemptUnknown)
 	default:
 		slog.Warn("order: an order was sent and its outcome is not known", "account", accounts.ShortID(account))
 	}
-	for _, state := range from {
-		applied, werr := p.Attempts.ChangeAttempt(account, key, state, "", change)
-		if werr != nil {
-			logUnrecorded(account, "what came of an order", werr)
+	werr := p.record(account, key, from, change)
+	for try, pause := 0, orDefault(p.recordPause, recordPause); werr != nil && try < recordRetries; try, pause = try+1, pause*2 {
+		time.Sleep(pause)
+		werr = p.record(account, key, from, change)
+	}
+	if werr != nil {
+		logUnrecorded(account, "what came of an order", werr)
+		if err != nil {
+			unclear.Notes = append(unclear.Notes, "What came of it could not be recorded here.")
 			return unclear
 		}
-		if applied {
-			break
-		}
+		unclear.Status, unclear.Notes, unclear.unrecorded = StatusWaiting, []string{unrecordedNote}, true
+		return unclear
 	}
 	a, rerr := p.attempt(account, key)
 	// A number means the order exists, whatever a record without it says.
 	if rerr != nil || err == nil && a.OrderNr != nr {
 		return unclear
 	}
-	if a.State == accounts.AttemptWaiting || a.State == accounts.AttemptUnknown {
-		p.Follow(account, key)
-	}
 	if a.State == accounts.AttemptPlaced {
 		p.Preparer.Quotes.DropStore(account, a.Store)
 	}
 	return p.fromAttempt(account, a)
+}
+
+// record makes the change from whichever of the states the attempt is in.
+func (p *Placer) record(account, key string, from []accounts.AttemptState, change func(*accounts.Attempt)) error {
+	for _, state := range from {
+		applied, err := p.Attempts.ChangeAttempt(account, key, state, "", change)
+		if err != nil || applied {
+			return err
+		}
+	}
+	return nil
 }
 
 // await reads the record until the attempt is neither being sent nor waiting, or wait is over.
@@ -591,14 +611,15 @@ func (p *Placer) await(ctx context.Context, account, key string, wait time.Durat
 	return a, nil
 }
 
-// CheckPayment tells of the order that waits for its payment, waiting up to CheckWait for it to stop,
-// or else of the last one settled in the past day. It changes nothing.
+// CheckPayment tells of the order that waits for its payment, waiting up to CheckWait for it to stop;
+// else of one whose outcome is unknown, however old; else of the last one settled in the past day. It
+// changes nothing.
 func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
 		return Result{}, err
 	}
-	var last accounts.Attempt
+	var last, unclear accounts.Attempt
 	var lastAt time.Time
 	for _, a := range rec.Attempts {
 		if a.State == accounts.AttemptSending || a.State == accounts.AttemptWaiting {
@@ -608,6 +629,9 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 			}
 			return p.fromAttempt(account, a), nil
 		}
+		if a.State == accounts.AttemptUnknown && !a.StartedAt.Before(unclear.StartedAt) {
+			unclear = a
+		}
 		at := a.FinishedAt
 		if at.IsZero() {
 			at = a.StartedAt
@@ -615,6 +639,9 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 		if at.After(lastAt) {
 			last, lastAt = a, at
 		}
+	}
+	if unclear.State == accounts.AttemptUnknown {
+		return p.fromAttempt(account, unclear), nil
 	}
 	if lastAt.IsZero() || p.now().Sub(lastAt) > checkable {
 		return Result{Status: StatusNone}, nil
@@ -629,7 +656,11 @@ const (
 		" If no prompt has come after about a minute, offer the verification link. Do not place the order again."
 	placedNote    = "The order is placed. Do not place it again. Cancelling and refunds are done in the Yandex Eats app."
 	notYetEmptied = "Its basket is not known to be emptied yet: do not pay for that one."
-	givenUpNote   = "Nothing is ordered under that order. The basket is not put back: say so, and offer to fill it again."
+	// unrecordedNote goes with an order that was made and is not on the record, which check_payment reads.
+	unrecordedNote = "The order is made and not yet paid, but that could not be recorded here, so check_payment cannot follow it. " +
+		"Tell the person its number, and to look for it in the Yandex Eats app and approve the payment if their banking app asks. " +
+		"Do not place the order again."
+	givenUpNote = "Nothing is ordered under that order. The basket is not put back: say so, and offer to fill it again."
 )
 
 // fromAttempt answers from an attempt as the record has it.

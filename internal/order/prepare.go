@@ -112,6 +112,15 @@ func (p *Preparer) build(ctx context.Context, token, account, store string, spee
 		return Quote{}, err
 	}
 	c := p.Accounts.Client()
+	// Opening the checkout cancels an order that waits for its payment, so this is asked first.
+	waiting, err := c.AwaitingPayment(ctx, token, set.Limit.Currency)
+	if err != nil {
+		return Quote{}, &StepError{"the order that awaits payment", err}
+	}
+	if waiting != nil {
+		return Quote{}, &Refusal{Reason: named("order", waiting.Number) + " already awaits payment at Yandex Eats",
+			Advice: "Tell the person to pay or cancel it in the Yandex Eats app, and do not order until then."}
+	}
 	at := yandex.Point{Lat: addr.Lat, Lon: addr.Lon}
 	cart, err := c.Cart(ctx, token, at, store)
 	if err != nil {
@@ -133,6 +142,10 @@ func (p *Preparer) build(ctx context.Context, token, account, store string, spee
 	}
 	q := Quote{Account: account, Store: store, StoreName: cart.StoreName, Bill: bill, Address: addr}
 	for i, l := range cart.Lines {
+		// What was agreed to is told apart by item id: without one, a swap at the same price would pass.
+		if l.ItemID == "" {
+			return Quote{}, refuse("Yandex Eats gave no usable id for the item on basket line %s", named("entry", l.ID))
+		}
 		line := named("item", l.ItemID) + " (basket line " + l.ID + ")"
 		var check shop.Check
 		if i < len(bill.Checks) {
@@ -169,6 +182,10 @@ func (p *Preparer) build(ctx context.Context, token, account, store string, spee
 	offer, err := co.Offer(set.CardID, speed)
 	if err != nil {
 		return Quote{}, offerRefusal(err)
+	}
+	if offer.Phone == "" {
+		return Quote{}, &Refusal{Reason: "the person's Yandex account gives no phone number for the courier",
+			Advice: "Ask them to add one in Yandex Eats, then prepare the order again."}
 	}
 	if offer.Promo {
 		return Quote{}, refuse("the offer carries a promo code, which this server does not order with")

@@ -27,6 +27,7 @@ const (
 
 	ordersPath   = "/api/v1/orders"
 	checkoutPath = "/api/v2/cart/go-checkout"
+	awaitingPath = "/api/v1/orders/awaiting-payment"
 )
 
 var (
@@ -186,6 +187,22 @@ func (e *env) placed(q Quote) Result {
 }
 
 func (e *env) posts() int { return e.dev.Count("POST", ordersPath) }
+
+func (e *env) checkouts() int { return e.dev.Count("POST", checkoutPath) }
+
+// rewrite passes the answers of path through change.
+func (e *env) rewrite(path string, change func(string) string) {
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != path {
+			return false
+		}
+		rec := httptest.NewRecorder()
+		e.dev.ServeHTTP(rec, r)
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write([]byte(change(rec.Body.String())))
+		return true
+	})
+}
 
 func (e *env) attempts() []accounts.Attempt {
 	e.t.Helper()

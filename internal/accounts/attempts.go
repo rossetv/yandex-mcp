@@ -75,7 +75,8 @@ var (
 // the same Update that is to keep it, so the check and the write cannot be split. It refuses when
 // the code was used; when any store has a Sending or Waiting attempt; when this store has an Unknown
 // one, or a placed one whose basket is not known to be gone; and when a placed attempt at another
-// store was made from the same basket and that is not known to be gone.
+// store was made from the same basket and that is not known to be gone. A basket ordered under another
+// login, where both are known, is not among those this one can order, and blocks nothing.
 func BeginAttempt(rec *Record, a Attempt) error {
 	if FindAttempt(rec, a.Key) != nil {
 		return ErrCodeUsed
@@ -86,7 +87,8 @@ func BeginAttempt(rec *Record, a Attempt) error {
 			return ErrOrderInFlight
 		case b.Store == a.Store && b.State == AttemptUnknown:
 			return ErrStoreUnsettled
-		case b.State == AttemptPlaced && b.BasketPending && (b.Store == a.Store || b.orderedFrom(a.BasketID)):
+		case b.State == AttemptPlaced && b.BasketPending && (b.Store == a.Store || b.orderedFrom(a.BasketID)) &&
+			(b.Login == "" || b.Login == a.Login):
 			return ErrBasketOrdered
 		}
 	}
@@ -166,17 +168,6 @@ func mayBecome(a, next Attempt) bool {
 // not known to be gone.
 func (a Attempt) orderedFrom(basketID string) bool {
 	return basketID != "" && a.State == AttemptPlaced && a.BasketPending && a.BasketID == basketID
-}
-
-// BasketOrdered reports whether an order was placed from the basket with this id and the basket is
-// not known to be gone, so ordering from it again could charge twice.
-func BasketOrdered(rec *Record, basketID string) bool {
-	for _, a := range rec.Attempts {
-		if a.orderedFrom(basketID) {
-			return true
-		}
-	}
-	return false
 }
 
 // AttemptKey is the hex SHA-256 of an order code; the code itself is never stored.
