@@ -207,6 +207,9 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	if err != nil {
 		return nil, "", noSuchStore(err)
 	}
+	if len(bills) == 0 && in.Store != "" && unknownStore(ctx, c, in.Store, at) {
+		return nil, "", refuse(noStoreNamed)
+	}
 	out := viewOut{Baskets: []basketView{}}
 	for _, b := range bills {
 		v, err := renderBill(c.d.Host, b)
@@ -223,6 +226,16 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	default:
 		return out, fmt.Sprintf("%d open basket(s), each with Yandex Eats' own bill.", n) + warned(out.Baskets...), nil
 	}
+}
+
+// unknownStore reports whether Yandex Eats knows no store by this name. A check that fails some other
+// way says nothing.
+func unknownStore(ctx context.Context, c *Call, slug string, at yandex.Point) bool {
+	err := c.Session(ctx, func(ctx context.Context, tok string) error {
+		_, err := c.d.Accounts.Client().StoreKind(ctx, tok, slug, at)
+		return err
+	})
+	return storeUnknown(err)
 }
 
 type clearIn struct {
@@ -261,6 +274,9 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 	var done, not []string
 	for _, e := range emptied {
 		slug := shortened(e.Store)
+		if !e.Emptied && !in.All && unknownStore(ctx, c, e.Store, at) {
+			e.Reason = noStoreNamed
+		}
 		out.Stores = append(out.Stores, clearedView{Store: slug, Emptied: e.Emptied, Reason: e.Reason, Untrusted: Untrusted{Name: shortened(e.Name)}})
 		if e.Emptied {
 			done = append(done, slug)

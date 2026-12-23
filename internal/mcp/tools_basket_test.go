@@ -95,3 +95,20 @@ func TestClearBasketsWantsStoresOrAllAndNotBoth(t *testing.T) {
 		t.Errorf("left %q", storesOf(left))
 	}
 }
+
+func TestAStoreThatDoesNotExistIsSaidToBeNoStore(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	for tool, args := range map[string]string{
+		"update_basket": `{"store":"no_such_store","lines":[{"item_id":"1001"}]}`,
+		"view_baskets":  `{"store":"no_such_store"}`,
+	} {
+		if got := r.tool(t, ann, tool, args); !got.isError || !strings.Contains(got.said, "No store with that name") {
+			t.Errorf("%s: %q", tool, got.said)
+		}
+	}
+	out, _ := ask[clearOut](t, r, "clear_baskets", `{"stores":["no_such_store"]}`)
+	if len(out.Stores) != 1 || out.Stores[0].Emptied || out.Stores[0].Reason != noStoreNamed {
+		t.Errorf("clear_baskets: %+v", out)
+	}
+}

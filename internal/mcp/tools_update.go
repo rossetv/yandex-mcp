@@ -80,6 +80,10 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	if err != nil && !got.Sent {
 		return nil, "", noSuchStore(err)
 	}
+	// A store that is not there reads as an empty basket, and its lines as refused over the menu.
+	if !got.Sent && unknownStore(ctx, c, in.Store, at) {
+		return nil, "", refuse(noStoreNamed)
+	}
 
 	out := updateOut{Store: shortened(in.Store), Results: make([]lineResult, len(got.Outcomes))}
 	if err != nil {
