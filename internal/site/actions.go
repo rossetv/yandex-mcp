@@ -215,9 +215,8 @@ func choiceNotice(err error) string {
 
 func failureNotice(err error) string {
 	var (
-		passing *yandex.TransientError
-		status  *yandex.StatusError
-		disk    syscall.Errno
+		status *yandex.StatusError
+		disk   syscall.Errno
 	)
 	switch {
 	case errors.Is(err, accounts.ErrExpired):
@@ -226,10 +225,10 @@ func failureNotice(err error) string {
 		return "not_linked"
 	case errors.Is(err, yandex.ErrCaptcha):
 		return "yandex_captcha"
-	case errors.As(err, &passing):
-		if strings.HasSuffix(passing.Cause(), " "+strconv.Itoa(http.StatusTooManyRequests)) {
-			return "yandex_busy"
-		}
+	case errors.Is(err, yandex.ErrSlowDown):
+		return "yandex_busy"
+	case errors.Is(err, yandex.ErrForbidden):
+		return "yandex_forbidden"
 	case errors.As(err, &status), errors.Is(err, yandex.ErrUnauthorized):
 		return "yandex_refused"
 	case errors.As(err, &disk):

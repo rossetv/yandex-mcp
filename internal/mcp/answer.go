@@ -112,6 +112,20 @@ func problemText(err error, site string) string {
 			chooseHow(site, "address") + "."
 	case errors.Is(err, yandex.ErrCaptcha):
 		return "Yandex Eats asks for a robot check, which this server does not pass. Try again later, or use the Yandex Eats app."
+	// Both are TransientErrors too, or may be, so they are asked about first.
+	case errors.Is(err, yandex.ErrSlowDown):
+		said := "Yandex Eats is asking for fewer calls. The Yandex account is still linked: try again in some minutes."
+		if stepped {
+			said += " " + nothingOrdered
+		}
+		return said
+	case errors.Is(err, yandex.ErrForbidden):
+		said := "Yandex Eats is refusing this server for now. The Yandex account is still linked: try again later, and if it goes on, " +
+			"link it again " + linkHow(site) + "."
+		if stepped {
+			said += " " + nothingOrdered
+		}
+		return said
 	case errors.As(err, &tr), errors.Is(err, yandex.ErrUnauthorized):
 		if stepped {
 			return "Yandex Eats did not answer properly when asked for " + at.Step + ". " + nothingOrdered + " Try again in a minute."

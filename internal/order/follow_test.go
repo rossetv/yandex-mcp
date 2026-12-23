@@ -1098,8 +1098,13 @@ func TestTheStoredOutcomesKeepTheirWords(t *testing.T) {
 			"by hand, so it is not cancelled here: look in the Yandex Eats app",
 		cancelledCharged: "it was cancelled and may have been charged all the same: look at the bank, and ask Yandex Eats' " +
 			"support for the money back",
-		notPaid:      "not paid",
-		notPaidGiven: "not paid, given up",
+		notPaid:         "not paid",
+		notPaidGiven:    "not paid, given up",
+		shownPaid:       "Yandex Eats shows it paid",
+		shownDelivered:  "Yandex Eats shows it delivered",
+		causeRefused:    "refused",
+		causeUnapproved: "unapproved",
+		causeCancelled:  "cancelled",
 	} {
 		if got != kept {
 			t.Errorf("%q is stored as %q", got, kept)

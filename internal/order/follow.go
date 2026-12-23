@@ -68,6 +68,13 @@ const (
 		"support for the money back"
 	notPaid      = "not paid"
 	notPaidGiven = "not paid, given up"
+	// shownPaid and shownDelivered are on an order that a reading of Yandex settled as placed.
+	shownPaid      = "Yandex Eats shows it paid"
+	shownDelivered = "Yandex Eats shows it delivered"
+	// Why an order went unpaid, in Attempt.Cause: empty on records that did not keep it.
+	causeRefused    = "refused"
+	causeUnapproved = "unapproved"
+	causeCancelled  = "cancelled"
 )
 
 // cancelStood is true of an attempt whose order a cancel may have reached and stopped: that it is paid
@@ -287,6 +294,17 @@ type watch struct {
 	cancelSince  time.Time // when this process began to read for what the cancel did
 	failedSince  time.Time // of the first try past the deadline that failed
 	pause        time.Duration
+	slow         time.Duration // the wait after the last reading, while they fail
+}
+
+// slower is the wait after a reading that would be usual: doubled each time readings fail, up to maxPause.
+func (w *watch) slower(usual time.Duration, err error) time.Duration {
+	if err == nil {
+		w.slow = 0
+		return usual
+	}
+	w.slow = min(2*max(w.slow, usual), maxPause)
+	return w.slow
 }
 
 // again gives the wait before another try at what failed past the deadline; false once it has been
@@ -340,7 +358,7 @@ func (f *Follower) step(account, key string, w *watch) (wait time.Duration, sett
 	case a.State == accounts.AttemptSending:
 		return f.sending(account, *a), false
 	case f.sought(*a):
-		return f.look(account, *a), false
+		return f.look(account, *a, w), false
 	case a.State == accounts.AttemptPlaced && a.BasketPending:
 		ctx, cancel := context.WithTimeout(f.ctx, emptyWithin)
 		defer cancel()
@@ -410,6 +428,9 @@ func (p *Placer) readPayment(ctx context.Context, account string, a accounts.Att
 		return yandex.Payment{}, 0, perr
 	}
 	p.SetVerifyURL(account, a.Key, pay.VerifyURL)
+	if pay.State == yandex.PaymentBank {
+		p.setBankAsked(account, a.Key)
+	}
 	return pay, pause, nil
 }
 
@@ -428,7 +449,7 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 	}
 	reading := ReadingOf(pay, err)
 	cancelled := err == nil && pay.State == yandex.PaymentCancelled
-	wait := min(max(pause, minPace), maxPace)
+	wait := w.slower(min(max(pause, minPace), maxPace), err)
 
 	if givingUp(a) {
 		if w.cancelSince.IsZero() {
@@ -454,18 +475,23 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 	case reading == ReadingPaid:
 		return f.settle(account, a, accounts.AttemptPlaced, "")
 	case cancelled:
+		// On the attempt first: once it is settled nothing says that this server cancelled nothing.
+		if _, err := p.Attempts.ChangeAttempt(account, a.Key, a.State, a.OrderNr, func(x *accounts.Attempt) { x.Cause = causeCancelled }); err != nil {
+			logUnrecorded(account, "why an order was not paid", err)
+			return maxPace
+		}
 		return f.settle(account, a, accounts.AttemptFailed, notPaid)
 	case !start.Before(a.Deadline):
 		switch {
 		case err != nil:
-			if wait, ok := w.again(start); ok {
-				return wait
+			if retry, ok := w.again(start); ok {
+				return max(retry, wait)
 			}
 		// Only an order known to be this server's and not yet cancelled is given up.
 		case reading == ReadingUnpaid && a.Outcome != "" && a.Outcome != foundSent:
 			return f.leave(account, a, a.Outcome)
 		case reading == ReadingUnpaid:
-			return f.giveUp(account, a, w)
+			return f.giveUp(account, a, w, pay)
 		}
 		return f.leave(account, a, "")
 	// An order found by its basket may be one the person is paying by hand: only its deadline ends it.
@@ -476,7 +502,11 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 		w.refusedSince = start
 		return errorApart
 	case start.Sub(w.refusedSince) >= errorApart:
-		return f.giveUp(account, a, w)
+		return f.giveUp(account, a, w, pay)
+	}
+	// A failing reading must not put off what is due at the deadline.
+	if err != nil {
+		wait = min(wait, max(a.Deadline.Sub(start), minPace))
 	}
 	return wait
 }
@@ -506,15 +536,21 @@ func (f *Follower) leave(account string, a accounts.Attempt, outcome string) tim
 	return 0
 }
 
-// giveUp sends the one cancel of a waiting attempt's order, under a sign-in checked just before. Where
-// it could not be sent for a passing reason it is tried again, past the deadline for pastFor, and the
-// order is then left unknown.
-func (f *Follower) giveUp(account string, a accounts.Attempt, w *watch) time.Duration {
+// giveUp sends the one cancel of a waiting attempt's order, which pay shows unpaid, under a sign-in
+// checked just before. Where it could not be sent for a passing reason it is tried again, past the
+// deadline for pastFor, and the order is then left unknown.
+func (f *Follower) giveUp(account string, a accounts.Attempt, w *watch, pay yandex.Payment) time.Duration {
+	cause, words := causeUnapproved, ""
+	if pay.State == yandex.PaymentRefused {
+		cause, words = causeRefused, pay.Words
+	}
 	// Stopping does not break off a cancel on its way: its answer is worth having.
 	ctx, done := context.WithTimeout(context.WithoutCancel(f.ctx), DefaultSendTimeout)
 	defer done()
 	note := func(to string) (bool, error) {
-		return f.p.Attempts.ChangeAttempt(account, a.Key, a.State, a.OrderNr, func(x *accounts.Attempt) { x.Outcome = to })
+		return f.p.Attempts.ChangeAttempt(account, a.Key, a.State, a.OrderNr, func(x *accounts.Attempt) {
+			x.Outcome, x.Cause, x.BankWords = to, cause, words
+		})
 	}
 	var sent, moved bool
 	var cerr error
@@ -563,7 +599,7 @@ func (f *Follower) giveUp(account string, a accounts.Attempt, w *watch) time.Dur
 
 // look asks Yandex for the order it gave no number for, and takes it to be the attempt's only if both
 // its basket and its total are. Finding none proves nothing.
-func (f *Follower) look(account string, a accounts.Attempt) time.Duration {
+func (f *Follower) look(account string, a accounts.Attempt, w *watch) time.Duration {
 	p, c := f.p, f.p.Preparer.Accounts.Client()
 	var found *yandex.AwaitingOrder
 	err := p.ofLogin(f.ctx, account, a, func(ctx context.Context, token string) (err error) {
@@ -574,8 +610,9 @@ func (f *Follower) look(account string, a accounts.Attempt) time.Duration {
 		// A later start looks again, if there is still time and the login is back.
 		return giveOver
 	}
+	wait := w.slower(maxPace, err)
 	if err != nil || found == nil || a.BasketID == "" || found.CartID != a.BasketID || found.Total == nil || *found.Total != a.Total {
-		return maxPace
+		return wait
 	}
 	rec, err := p.Attempts.Get(account)
 	if err != nil || slices.ContainsFunc(rec.Attempts, func(x accounts.Attempt) bool { return x.OrderNr == found.Number }) {
@@ -635,6 +672,21 @@ func (p *Placer) SetVerifyURL(account, key, url string) {
 	p.links.urls[account+" "+key] = strings.Clone(url)
 }
 
+func (p *Placer) setBankAsked(account, key string) {
+	p.links.mu.Lock()
+	defer p.links.mu.Unlock()
+	if p.links.asked == nil {
+		p.links.asked = map[string]bool{}
+	}
+	p.links.asked[account+" "+key] = true
+}
+
+func (p *Placer) bankAsked(account, key string) bool {
+	p.links.mu.Lock()
+	defer p.links.mu.Unlock()
+	return p.links.asked[account+" "+key]
+}
+
 func (p *Placer) verifyURL(account, key string) string {
 	p.links.mu.Lock()
 	defer p.links.mu.Unlock()
@@ -645,6 +697,7 @@ func (p *Placer) forgetURL(account, key string) {
 	p.links.mu.Lock()
 	defer p.links.mu.Unlock()
 	delete(p.links.urls, account+" "+key)
+	delete(p.links.asked, account+" "+key)
 }
 
 // Settle ends an open attempt as placed or failed, by compare-and-set from the state and order number

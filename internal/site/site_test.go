@@ -420,10 +420,11 @@ func TestAnOrderWaitingForTheBankIsToldAndOnlyItsOwnChoicesStay(t *testing.T) {
 	g.edit(t, func(r *accounts.Record) {
 		r.Settings = accounts.Settings{AddressID: "101", CardID: "c1", CardLabel: "Visa ·· 1234", Ordering: true}
 		r.Attempts = []accounts.Attempt{{Key: "k", Store: "s1", StoreName: "Example Market", State: accounts.AttemptWaiting, OrderNr: "n",
-			Total: yandex.Money{Amount: 239300, Currency: "KZT"}}}
+			Total: yandex.Money{Amount: 500000, Currency: "KZT"}}}
 	})
 	body := g.visit(t, alex, "/")
-	has(t, body, true, "An order at Example Market is waiting for your bank.</b> Approve 2,393 KZT", "Deliver to: <b>home · Paper Kite Street, 4</b>",
+	has(t, body, true, "An order at Example Market is not yet paid.</b> If your banking app shows a prompt, approve 5,000 KZT there",
+		"checkout meanwhile", "Deliver to: <b>home · Paper Kite Street, 4</b>",
 		"Pay with: <b>Visa ·· 1234</b>", "Turn ordering off", "Unlink Yandex account", `action="/link"`)
 	has(t, body, false, `action="/address"`, `action="/card"`, `action="/limit"`)
 
@@ -436,11 +437,11 @@ func TestAnOrderBeingGivenUpIsNotToBeApprovedOnThePage(t *testing.T) {
 	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
 	g.edit(t, func(r *accounts.Record) {
 		r.Attempts = []accounts.Attempt{{Key: "k", Store: "s1", StoreName: "Example Market", State: accounts.AttemptWaiting, OrderNr: "n",
-			Total: yandex.Money{Amount: 239300, Currency: "KZT"}, Outcome: "Yandex Eats refused to cancel the order"}}
+			Total: yandex.Money{Amount: 500000, Currency: "KZT"}, Outcome: "Yandex Eats refused to cancel the order"}}
 	})
 	body := g.visit(t, alex, "/")
-	has(t, body, true, "An order at Example Market is being given up.", "Do not approve 2,393 KZT")
-	has(t, body, false, "Approve 2,393 KZT", "waiting for your bank")
+	has(t, body, true, "An order at Example Market is being given up.", "Do not approve 5,000 KZT")
+	has(t, body, false, "shows a prompt, approve", "not yet paid")
 }
 
 func TestOnlyAnUnsettledOrderPutsItsStoreOnHold(t *testing.T) {
@@ -499,7 +500,7 @@ func TestASlowYandexStillGivesAPageWithANotice(t *testing.T) {
 
 func TestAmountsAndAgesAreWrittenForAPerson(t *testing.T) {
 	t.Parallel()
-	for minor, want := range map[int64]string{239300: "2,393", 123456750: "1,234,567.50", 5: "0.05", 10000: "100"} {
+	for minor, want := range map[int64]string{500000: "5,000", 123456750: "1,234,567.50", 5: "0.05", 10000: "100"} {
 		if got := grouped(money(yandex.Money{Amount: minor, Currency: "KZT"})); got != want {
 			t.Errorf("%d: %q, want %q", minor, got, want)
 		}

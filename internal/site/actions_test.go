@@ -34,8 +34,6 @@ func TestLinkingGivesYandexTheBrowserThePersonUses(t *testing.T) {
 
 func TestEachFailedLinkSaysWhyAndKeepsWhatWasLinked(t *testing.T) {
 	t.Parallel()
-	g := newRig(t, false).linked(t, alex, devyandex.SessionA)
-	before := g.record(t, alexID)
 	for name, c := range map[string]struct {
 		cookie string
 		status int
@@ -50,6 +48,9 @@ func TestEachFailedLinkSaysWhyAndKeepsWhatWasLinked(t *testing.T) {
 		"captcha":       {cookie: devyandex.SessionB, err: fmt.Errorf("x: %w", yandex.ErrCaptcha), want: "yandex_captcha"},
 		"disk":          {cookie: devyandex.SessionB, err: &fs.PathError{Op: "open", Path: "/data/x", Err: syscall.ENOSPC}, want: "not_saved"},
 	} {
+		// A robot check or a 429 holds back the calls that follow it, so each has its own server.
+		g := newRig(t, false).linked(t, alex, devyandex.SessionA)
+		before := g.record(t, alexID)
 		if c.status != 0 {
 			g.dev.FailNext(launchPath, c.status)
 		}
@@ -61,6 +62,16 @@ func TestEachFailedLinkSaysWhyAndKeepsWhatWasLinked(t *testing.T) {
 			t.Errorf("%s: the link changed", name)
 		}
 	}
+}
+
+// A 403 on the login check says nothing of the cookie, and must not read as a failure to link.
+func TestARefusedServerSaysSoAndThatTheAccountIsStillLinked(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false).linked(t, alex, devyandex.SessionA)
+	g.dev.FailNext(launchPath, http.StatusForbidden)
+	w := g.post(t, alex, "/address", url.Values{"address_id": {"101"}})
+	wantNotice(t, w, "yandex_forbidden")
+	has(t, g.visit(t, alex, w.Header().Get("Location")), true, notices["yandex_forbidden"])
 }
 
 func TestACookieValueNeverComesBackToThePageTheAddressOrTheLog(t *testing.T) {

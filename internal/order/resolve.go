@@ -168,7 +168,7 @@ func (p *Placer) byNumber(ctx context.Context, account string, a accounts.Attemp
 	}
 	switch {
 	case charged && status == "delivered":
-		return accounts.AttemptPlaced, "Yandex Eats shows it delivered", nil
+		return accounts.AttemptPlaced, shownDelivered, nil
 	case cancelSent && status == "cancelled", charged && !ordered && checked:
 		return accounts.AttemptFailed, cancelledCharged, nil
 	case charged && !checked:
@@ -176,7 +176,7 @@ func (p *Placer) byNumber(ctx context.Context, account string, a accounts.Attemp
 	case charged:
 		return accounts.AttemptPlaced, settledOrdered, nil
 	case reading == ReadingPaid || status == "delivered":
-		return accounts.AttemptPlaced, "Yandex Eats shows it paid", nil
+		return accounts.AttemptPlaced, shownPaid, nil
 	case pay.State == yandex.PaymentCancelled || status == "cancelled":
 		return accounts.AttemptFailed, "Yandex Eats shows the order cancelled", nil
 	case reading == ReadingUnpaid:

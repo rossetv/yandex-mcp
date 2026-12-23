@@ -141,7 +141,7 @@ func TestWhatCameOfTheOrder(t *testing.T) {
 	}{
 		"refused with words":        {func(e *env) { e.dev.RefuseOrder(400, "No couriers") }, StatusNotOrdered, accounts.AttemptFailed, "No couriers"},
 		"401":                       {func(e *env) { e.dev.FailNext(ordersPath, 401) }, StatusNotOrdered, accounts.AttemptFailed, "sign-in"},
-		"403":                       {func(e *env) { e.answer(ordersPath, 403, ``) }, StatusNotOrdered, accounts.AttemptFailed, "sign-in"},
+		"403":                       {func(e *env) { e.answer(ordersPath, 403, ``) }, StatusNotOrdered, accounts.AttemptFailed, "refused this server"},
 		"connection cut":            {func(e *env) { e.dev.LoseOrderAnswer(0, 0) }, StatusUnknown, accounts.AttemptUnknown, ""},
 		"500 after it was made":     {func(e *env) { e.dev.LoseOrderAnswer(500, 0) }, StatusUnknown, accounts.AttemptUnknown, ""},
 		"502":                       {func(e *env) { e.answer(ordersPath, 502, `{"code":502,"err":"x"}`) }, StatusUnknown, accounts.AttemptUnknown, ""},
@@ -506,7 +506,7 @@ func TestAnOrderThatWaitsIsWarnedOfAtItsStore(t *testing.T) {
 	e.placed(e.quoted())
 	got, err := e.p.Unclear(ctx, person, noodles, grocer)
 	must(t, err)
-	if !strings.Contains(got[noodles], "waits for the bank") || !strings.Contains(got[noodles], "checkout") || got[grocer] != "" {
+	if !strings.Contains(got[noodles], "is not yet paid") || !strings.Contains(got[noodles], "checkout") || got[grocer] != "" {
 		t.Fatalf("warnings: %v", got)
 	}
 }

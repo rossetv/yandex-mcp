@@ -128,7 +128,7 @@ func TestPrepareRefusesWhileAnEarlierOrderIsOpen(t *testing.T) {
 		says string
 	}{
 		"sending elsewhere":     {accounts.Attempt{Key: "k", Store: grocer, State: accounts.AttemptSending}, "still being sent"},
-		"waiting elsewhere":     {accounts.Attempt{Key: "k", Store: grocer, State: accounts.AttemptWaiting, OrderNr: "1-1"}, "waits for the bank"},
+		"waiting elsewhere":     {accounts.Attempt{Key: "k", Store: grocer, State: accounts.AttemptWaiting, OrderNr: "1-1"}, "is not yet paid"},
 		"unknown here":          {accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptUnknown}, "may have gone through"},
 		"unknown elsewhere":     {accounts.Attempt{Key: "k", Store: grocer, State: accounts.AttemptUnknown}, ""},
 		"not ordered, anywhere": {accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptFailed}, ""},

@@ -60,7 +60,7 @@ func TestClaudeIsToldHowToOrderOnlyWhereTheServerAllowsIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		told := cs.InitializeResult().Instructions
-		for _, want := range []string{"place_order", "turns ordering on", "Never open Yandex's checkout"} {
+		for _, want := range []string{"place_order", "turns ordering on", "not to open Yandex Eats' checkout meanwhile"} {
 			if strings.Contains(told, want) != ordering {
 				t.Errorf("ordering %v: %q told = %v", ordering, want, !ordering)
 			}

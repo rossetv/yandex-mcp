@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +24,8 @@ const (
 	// for its payment.
 	DefaultPlaceWait = 15 * time.Second
 	DefaultCheckWait = 20 * time.Second
+	// DefaultEmptyWait is how much longer an answer waits for a placed order's basket to be gone.
+	DefaultEmptyWait = 3 * time.Second
 	// payWithin is how long after it was sent an order is given up if it is still unpaid.
 	payWithin = 15 * time.Minute
 	// attemptsKeptFor is how long finished attempts stay on the record.
@@ -64,6 +67,12 @@ type Result struct {
 	Notes []string
 	// VerifyURL is the bank's page, on a waiting order, once it is known.
 	VerifyURL string
+	// Paid is set on a placed order that Yandex Eats was read to show paid.
+	Paid bool
+	// BankAsked is set on a waiting order once Yandex Eats has said that the bank wants an approval.
+	BankAsked bool
+	// JustSettled is set where CheckPayment itself saw the order stop waiting.
+	JustSettled bool
 	// GivingUp is set on a waiting order that is being cancelled: nobody may approve its payment now.
 	GivingUp bool
 	// Reused is set when the code was used before: nothing new was sent.
@@ -108,8 +117,8 @@ type AttemptStore interface {
 type Placer struct {
 	Preparer *Preparer
 	Attempts AttemptStore
-	// SendTimeout, PlaceWait and CheckWait default to their Default constants.
-	SendTimeout, PlaceWait, CheckWait time.Duration
+	// SendTimeout, PlaceWait, CheckWait and EmptyWait default to their Default constants.
+	SendTimeout, PlaceWait, CheckWait, EmptyWait time.Duration
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// Stop is closed when the server begins to stop: no order is begun after that, and no answer waits.
@@ -123,8 +132,9 @@ type Placer struct {
 	// follow is what Follow does. It is called under the store's lock, so it must return at once.
 	follow func(account, key string)
 	links  struct {
-		mu   sync.Mutex
-		urls map[string]string // by account and attempt key
+		mu    sync.Mutex
+		urls  map[string]string // by account and attempt key
+		asked map[string]bool   // by the same: the bank wants an approval
 	}
 }
 
@@ -400,7 +410,7 @@ func linked(rec accounts.Record) error {
 // means that this call sent nothing. A waiting order is waited for up to PlaceWait.
 func (p *Placer) Place(ctx context.Context, account, code, store string, total yandex.Money) (Result, error) {
 	res, err := p.place(ctx, account, code, store, total)
-	if err != nil || res.Status != StatusWaiting || res.Reused || res.unrecorded {
+	if err != nil || res.Status != StatusWaiting && res.Status != StatusPlaced || res.Reused || res.unrecorded {
 		return res, err
 	}
 	key := accounts.AttemptKey(code)
@@ -578,6 +588,9 @@ func (p *Placer) sent(account, key string, q Quote, nr string, started time.Time
 		why := "the order could not be sent, so it never left this server"
 		switch {
 		case errors.Is(err, yandex.ErrNotSent):
+		// A block on the server's address answers so too, so it says nothing of the sign-in.
+		case errors.As(err, &refusal) && refusal.Status == http.StatusForbidden:
+			why = "Yandex Eats refused this server for the order"
 		case yandex.SortOrderError(err) == yandex.OrderSignedOut:
 			why = "Yandex Eats did not accept the sign-in for the order"
 		case errors.As(err, &refusal):
@@ -628,31 +641,54 @@ func (p *Placer) record(account, key string, from []accounts.AttemptState, chang
 	return nil
 }
 
-// await reads the record until the attempt is neither being sent nor waiting, or wait is over.
+// await reads the record until the attempt is neither being sent nor waiting, or wait is over, and then
+// a moment longer for a placed order's basket to be gone, so that the answer does not doubt it.
 func (p *Placer) await(ctx context.Context, account, key string, wait time.Duration) (accounts.Attempt, error) {
 	a, err := p.attempt(account, key)
 	if err != nil {
 		return a, err
 	}
+	a = p.while(ctx, account, a, wait, func(a accounts.Attempt) bool {
+		return a.State == accounts.AttemptSending || a.State == accounts.AttemptWaiting
+	})
+	// Only the follower empties it meanwhile.
+	if p.follow != nil {
+		more := orDefault(p.EmptyWait, DefaultEmptyWait)
+		// The call still has to answer.
+		if end, ok := ctx.Deadline(); ok {
+			more = min(more, time.Until(end)-time.Second)
+		}
+		a = p.while(ctx, account, a, more, func(a accounts.Attempt) bool {
+			return a.State == accounts.AttemptPlaced && a.BasketPending
+		})
+	}
+	return a, nil
+}
+
+// while reads the record again for as long as open holds of the attempt, at most for wait.
+func (p *Placer) while(ctx context.Context, account string, a accounts.Attempt, wait time.Duration, open func(accounts.Attempt) bool) accounts.Attempt {
+	if wait <= 0 || !open(a) {
+		return a
+	}
 	over := time.NewTimer(wait)
 	defer over.Stop()
 	tick := time.NewTicker(min(wait/100+1, maxPoll))
 	defer tick.Stop()
-	for a.State == accounts.AttemptSending || a.State == accounts.AttemptWaiting {
+	for open(a) {
 		select {
 		case <-ctx.Done():
-			return a, nil
+			return a
 		case <-p.Stop:
-			return a, nil
+			return a
 		case <-over.C:
-			return a, nil
+			return a
 		case <-tick.C:
-			if next, err := p.attempt(account, key); err == nil {
+			if next, err := p.attempt(account, a.Key); err == nil {
 				a = next
 			}
 		}
 	}
-	return a, nil
+	return a
 }
 
 // CheckPayment tells of the order that waits for its payment, waiting up to CheckWait for it to stop;
@@ -682,7 +718,9 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 					return Result{}, err
 				}
 			}
-			return p.fromAttempt(account, a), nil
+			res := p.fromAttempt(account, a)
+			res.JustSettled = a.State == accounts.AttemptPlaced || a.State == accounts.AttemptFailed
+			return res, nil
 		case accounts.AttemptUnknown:
 			unclear = append(unclear, a)
 		default:
@@ -731,10 +769,8 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 }
 
 const (
-	waitAdvice = "Tell the person to approve the payment in their banking app, then call check_payment. Do not open Yandex Eats' " +
-		"checkout while the order waits, as that cancels it."
-	waitingNote = "The order is made and not yet paid: the bank is asking the person. " + waitAdvice +
-		" If no prompt has come after about a minute, offer the verification link. Do not place the order again."
+	waitAdvice = "Tell the person to approve the payment if their banking app shows a prompt, and not to open Yandex Eats' " +
+		"checkout meanwhile, as that could cancel the order. Then call check_payment."
 	// givingUpAdvice takes the place of waitAdvice once a cancel was sent.
 	givingUpAdvice = "It was not paid, so this server is giving it up and a cancel was sent: tell the person not to approve the " +
 		"payment now, in their banking app or on any link. Call check_payment in a minute or two to learn how it ends."
@@ -745,15 +781,46 @@ const (
 	unrecordedNote = "The order is made and not yet paid, but that could not be recorded here, so check_payment cannot follow it. " +
 		"Tell the person its number, and to look for it in the Yandex Eats app and approve the payment if their banking app asks. " +
 		"Do not place the order again."
-	givenUpNote = "Nothing is ordered under that order. The basket is not put back: say so, and offer to fill it again."
+	givenUpNote = "Nothing is ordered under that order. " + notPutBack
+	notPutBack  = "The basket is not put back: say so, and offer to fill it again."
 )
+
+// waitingNote says of a waiting order only what Yandex Eats has said: that the bank asks, and that it has a page for it.
+func waitingNote(asked bool, verifyURL string) string {
+	note := "The order is made and not yet paid: Yandex Eats is still taking the payment. "
+	if asked {
+		note = "The order is made and not yet paid: the bank is asking the person. "
+	}
+	note += waitAdvice
+	if verifyURL != "" {
+		note += " If no prompt has come after about a minute, offer the verification link."
+	}
+	return note + " Do not place the order again."
+}
+
+// unpaidNote says why an order that was not paid came to nothing, or "" where the record does not tell.
+func unpaidNote(a accounts.Attempt) string {
+	if a.Outcome != notPaid && a.Outcome != notPaidGiven {
+		return ""
+	}
+	switch a.Cause {
+	case causeRefused:
+		return "The bank or the card refused the payment, so the order was cancelled and nothing is ordered under it. " +
+			"Tell the person to check the card, or to choose another, before trying again."
+	case causeUnapproved:
+		return "The payment was not approved within 15 minutes, so the order was cancelled and nothing is ordered under it."
+	case causeCancelled:
+		return "The order was cancelled in Yandex Eats before it was paid: nothing is ordered under it."
+	}
+	return ""
+}
 
 // waits and adviceFor say what a waiting attempt waits for, and what to tell the person about it.
 func waits(a accounts.Attempt) string {
 	if givingUp(a) {
 		return " is being given up: "
 	}
-	return " waits for the bank: "
+	return " is not yet paid: "
 }
 
 func adviceFor(a accounts.Attempt) string {
@@ -776,6 +843,8 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 	switch a.State {
 	case accounts.AttemptPlaced:
 		r.Status, r.Notes = StatusPlaced, []string{placedNote}
+		// The follower settles on a reading and says nothing.
+		r.Paid = a.Outcome == "" || a.Outcome == shownPaid || a.Outcome == shownDelivered
 		if a.BasketPending {
 			r.BasketLeft, r.Notes = true, append(r.Notes, notYetEmptied)
 		}
@@ -784,12 +853,17 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 		if a.OrderNr != "" {
 			r.Notes = []string{givenUpNote}
 		}
+		if why := unpaidNote(a); why != "" {
+			r.Reason, r.Notes = a.BankWords, []string{why + " " + notPutBack}
+		}
 		// The reason may quote Yandex, so what the person has to do is said among the notes too.
 		if a.Outcome == cancelledCharged {
 			r.Notes = append(r.Notes, cancelledCharged)
 		}
 	case accounts.AttemptWaiting:
-		r.Status, r.Notes, r.VerifyURL = StatusWaiting, []string{waitingNote}, p.verifyURL(account, a.Key)
+		r.Status, r.VerifyURL = StatusWaiting, p.verifyURL(account, a.Key)
+		r.BankAsked = p.bankAsked(account, a.Key) || r.VerifyURL != ""
+		r.Notes = []string{waitingNote(r.BankAsked, r.VerifyURL)}
 		if givingUp(a) {
 			r.GivingUp, r.Notes, r.VerifyURL = true, []string{givingUpNote}, ""
 		}
@@ -846,7 +920,8 @@ func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[
 	for _, a := range rec.Attempts {
 		switch {
 		case a.State == accounts.AttemptWaiting && slices.Contains(ids, a.Store):
-			next := "Do not open Yandex Eats' checkout for it, which would cancel it. The person approves the payment in their banking app."
+			next := "Tell the person to approve the payment if their banking app shows a prompt, and not to open Yandex Eats' " +
+				"checkout meanwhile, as that could cancel the order."
 			if givingUp(a) {
 				next = givingUpAdvice
 			}

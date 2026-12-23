@@ -150,7 +150,7 @@ func TestADishWithChoicesIsPreparedPlacedOnceAndWaitsForTheBank(t *testing.T) {
 	if out.Status != order.StatusWaiting || out.OrderNumber == "" || out.Total == nil || *out.Total != q.Total {
 		t.Fatalf("%s %+v", placed.said, out)
 	}
-	wantAll(t, placed.said, "at store "+north, "WAITING FOR THE BANK", "banking app", "check_payment", "Do not place the order again", "after about a minute")
+	wantAll(t, placed.said, "at store "+north, "still taking the payment", "banking app", "check_payment", "Do not place the order again")
 
 	again := r.place(t, ann, q)
 	wantAll(t, again.said, "used already")
@@ -169,7 +169,7 @@ func TestADishWithChoicesIsPreparedPlacedOnceAndWaitsForTheBank(t *testing.T) {
 	if len(view.Baskets) != 1 || view.Baskets[0].Link != "" {
 		t.Fatalf("a checkout link while the bank is asked: %+v", view.Baskets)
 	}
-	wantAll(t, seen.said, "pay twice", "waits for the bank")
+	wantAll(t, seen.said, "pay twice", "is not yet paid")
 	upd, told := ask[updateOut](t, r, "update_basket", `{"store":"`+north+`","lines":[{"item_id":"1001","quantity":6}]}`)
 	if upd.Basket == nil || upd.Basket.Link != "" {
 		t.Fatalf("update gave a checkout link: %+v", upd.Basket)

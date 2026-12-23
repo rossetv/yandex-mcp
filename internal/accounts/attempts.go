@@ -51,6 +51,9 @@ type Attempt struct {
 	// Deadline is when a waiting order is given up if it is still unpaid.
 	Deadline time.Time `json:"deadline,omitzero"`
 	Outcome  string    `json:"outcome,omitempty"`
+	// Cause is why an order went unpaid, and BankWords what Yandex Eats wrote of a refused payment.
+	Cause     string `json:"cause,omitempty"`
+	BankWords string `json:"bank_words,omitempty"`
 	// Login is the LoginKey of the Yandex login that the order was made with: what Yandex Eats answers under another
 	// one says nothing of this attempt. Empty when it was not known.
 	Login string `json:"login,omitempty"`

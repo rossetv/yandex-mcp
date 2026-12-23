@@ -144,7 +144,7 @@ func TestResolveLeavesWhatIsNotUnclear(t *testing.T) {
 	refused(t, err, "nothing to record")
 	e.placed(e.quoted())
 	_, err = e.p.Resolve(ctx, person, noodles, true, "")
-	refused(t, err, "waits for the bank")
+	refused(t, err, "is not yet paid")
 	if e.only().State != accounts.AttemptWaiting {
 		t.Fatal("changed")
 	}

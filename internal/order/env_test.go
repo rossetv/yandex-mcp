@@ -25,9 +25,10 @@ const (
 
 	person, stranger = "aa11bb22cc33dd44", "ee55ff66aa77bb88"
 
-	ordersPath   = "/api/v1/orders"
-	checkoutPath = "/api/v2/cart/go-checkout"
-	awaitingPath = "/api/v1/orders/awaiting-payment"
+	ordersPath    = "/api/v1/orders"
+	addressesPath = "/api/v3/user/addresses"
+	checkoutPath  = "/api/v2/cart/go-checkout"
+	awaitingPath  = "/api/v1/orders/awaiting-payment"
 )
 
 var (
@@ -99,7 +100,7 @@ func newEnvAt(t *testing.T, host string) *env {
 	e.link(devyandex.SessionA)
 	e.p = &Placer{
 		Preparer: &Preparer{Accounts: e.sessions, Quotes: &Quotes{Now: e.clock}},
-		Attempts: e.store, Now: e.clock, PlaceWait: 20 * time.Millisecond, CheckWait: 20 * time.Millisecond,
+		Attempts: e.store, Now: e.clock, PlaceWait: 20 * time.Millisecond, CheckWait: 20 * time.Millisecond, EmptyWait: 20 * time.Millisecond,
 	}
 	e.p.follow = func(_, key string) {
 		e.mu.Lock()

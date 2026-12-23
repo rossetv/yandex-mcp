@@ -30,8 +30,8 @@ func registerOrder(r *registry) {
 		"CREATES A REAL ORDER AND CHARGES REAL MONEY ON THE PERSON'S CARD. Use it only after prepare_order, and only after the person has "+
 			"said yes, in the chat, to exactly that store and that total. Give the code, the store and the total (amount and currency) from "+
 			"prepare_order. Placing also gives the acknowledgements Yandex Eats requires, because the person told you to order. The answer is "+
-			"placed, not_ordered, waiting_for_bank or unknown (unclear). While it waits for the bank, tell the person their banking app should "+
-			"show a prompt, then wait and use check_payment. NEVER retry and never place a second order for the same request, whatever the "+
+			"placed, not_ordered, waiting_for_bank or unknown (unclear). While it waits for its payment, tell the person to approve it if their "+
+			"banking app shows a prompt, then wait and use check_payment. NEVER retry and never place a second order for the same request, whatever the "+
 			"answer, and also when the call fails or times out: look with check_payment. An unclear order blocks that store until it is settled "+
 			"with resolve_order. A code that was used already orders nothing more.",
 		true, placeOrder)
@@ -275,6 +275,9 @@ func resultAnswer(res order.Result) (orderOut, string, error) {
 	switch res.Status {
 	case order.StatusPlaced:
 		said = "The order" + which + sum + " is PLACED."
+		if res.Paid {
+			said = "The order" + which + sum + " is PLACED and paid."
+		}
 		if out.OrderNumber != "" {
 			said += " For its expected arrival and the link to follow it, call track_order with order_number " + out.OrderNumber + "."
 		}
@@ -284,8 +287,13 @@ func resultAnswer(res order.Result) (orderOut, string, error) {
 			break
 		}
 		out.VerifyLink = res.VerifyURL
-		said = "WAITING FOR THE BANK: order" + which + sum + " is made and NOT yet paid. Tell the person their banking app should show a " +
-			"prompt to approve it."
+		if res.BankAsked {
+			said = "WAITING FOR THE BANK: order" + which + sum + " is made and NOT yet paid. Tell the person their banking app should show a " +
+				"prompt to approve it."
+			break
+		}
+		said = "NOT YET PAID: order" + which + sum + " is made and Yandex Eats is still taking the payment. If the person's banking app " +
+			"shows a prompt, tell them to approve it."
 	case order.StatusNotOrdered:
 		said = "NOT ORDERED" + sum + "."
 		if res.Reason != "" {
@@ -326,7 +334,7 @@ func checkPayment(ctx context.Context, c *Call, _ struct{}) (any, string, error)
 		return nil, "", lostRecord(err, c.d.Site, "Nothing was looked at, but an order "+lookFirst)
 	}
 	out, said, err := resultAnswer(res)
-	if res.Status == order.StatusPlaced || res.Status == order.StatusNotOrdered {
+	if !res.JustSettled && (res.Status == order.StatusPlaced || res.Status == order.StatusNotOrdered) {
 		said += " This is the last one on record: a later place_order may have sent nothing, so it may not be the one just asked about."
 	}
 	return out, said + signInGone(ctx, c), err
@@ -481,7 +489,7 @@ func markOrders(ctx context.Context, c *Call, baskets []basketView) string {
 		return a.State == accounts.AttemptSending || a.State == accounts.AttemptWaiting
 	}); i >= 0 {
 		onItsWay = "No checkout link is given for any basket: an order at store " + shortened(attempts[i].Store) +
-			" is still being sent or waits for the bank, and opening Yandex Eats' checkout could cancel it."
+			" is still being sent or is not yet paid, and opening Yandex Eats' checkout could cancel it."
 	}
 	said := ""
 	for i, b := range baskets {

@@ -15,10 +15,10 @@ const instructions = `Claude shops on Yandex Eats (shops and restaurants) for th
 const orderingInstructions = `
 
 Ordering (prepare_order, place_order, check_payment, resolve_order):
-- Each person turns ordering on and sets a per-order limit themselves; if an answer says it is off, tell them.
+- Each person turns ordering on and sets a per-order limit; if an answer says it is off, tell them.
 - Order only when asked, and never without agreement to the exact store and total from prepare_order; if anything changed, prepare and ask again. First show its lines, charges, time and total. It spends real money: never order twice for one request.
 - Say what Yandex asks to be acknowledged; asking to order covers it.
-- When the bank asks for approval, tell the person, wait, and use check_payment. Never open Yandex's checkout while an order waits for the bank.
+- Until paid, tell the person to approve if their bank asks, and not to open Yandex Eats' checkout meanwhile, as that could cancel it. Wait; use check_payment.
 - If an order is unclear, do not order again; settle it with resolve_order.`
 
 // instructionsFor gives what Claude is told of this server: how to order only where the server allows it.
