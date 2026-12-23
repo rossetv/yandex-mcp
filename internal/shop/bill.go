@@ -2,190 +2,208 @@ package shop
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
-// Bill is a basket with what Yandex Eats says it costs to deliver to an address.
+// Choice is one pick of a line, by id and by name. Adds is what it adds to the price of one of the
+// item, nil when the menu does not say.
+type Choice struct {
+	Group     string        `json:"group"`
+	Option    string        `json:"option"`
+	Count     int           `json:"count"`
+	GroupName string        `json:"group_name,omitempty"`
+	Name      string        `json:"name,omitempty"`
+	Adds      *yandex.Money `json:"adds,omitempty"`
+}
+
+// Check is one basket line held against today's menu.
+type Check struct {
+	Line    string   `json:"line"`
+	Choices []Choice `json:"options,omitempty"`
+	// Unavailable means the line cannot be had as it is.
+	Unavailable bool     `json:"unavailable,omitempty"`
+	Warnings    []string `json:"warnings,omitempty"`
+}
+
+// Saving is how much more goods, Spend, would bring the delivery price down to DeliveryCost.
+type Saving struct {
+	Spend        yandex.Money `json:"spend"`
+	DeliveryCost yandex.Money `json:"delivery_cost"`
+}
+
+// Bill is a basket with Yandex's own bill for it, and what today's menu and the shop's page say of it.
 type Bill struct {
-	Basket wolt.Basket
-	// Priced is false when Yandex Eats would not give the bill: the fees are then shown in the app, and
-	// Checkout is empty.
-	Priced bool
-	// Unlisted is true when the store no longer sells a line, so there is no bill to ask for.
-	Unlisted bool
-	// UnlistedLines are those lines.
-	UnlistedLines []wolt.BasketItem
-	// Err is why Yandex Eats gave no bill, when a failed request is why; it is for the caller to report.
-	Err      error         `json:"-"`
-	Checkout wolt.Checkout // Yandex Eats' rows, notes and total, as Yandex Eats labels them
-	// Items is what the store says of the basket's lines, as read to price it.
-	Items []wolt.Item `json:"-"`
-	// Subtotal is the sum of the basket's line prices.
-	Subtotal wolt.Money
-	// SmallOrderKnown is true when the amount under which Yandex Eats adds a small order fee was read. Short
-	// is how far Subtotal is below it, zero when there is no such fee. Yandex Eats takes an order under it.
-	SmallOrderKnown bool
-	SmallOrderBelow wolt.Money
-	Short           wolt.Money
+	yandex.Cart
+	Checks []Check `json:"checks,omitempty"` // one a line, in the lines' order
+	// Unchecked says why the lines could not be held against the menu, "" when they were.
+	Unchecked string `json:"unchecked,omitempty"`
+	// ServiceFee and ServiceFeeNote are the shop page's words on what the service fee depends on.
+	ServiceFee     string  `json:"service_fee_words,omitempty"`
+	ServiceFeeNote string  `json:"service_fee_note,omitempty"`
+	CheaperWith    *Saving `json:"cheaper_delivery,omitempty"`
 }
 
-// setPrices puts the lines in the basket and works out again what follows from their prices.
-func (b *Bill) setPrices(lines []wolt.BasketItem) {
-	b.Basket.Items, b.Subtotal.Amount = lines, 0
-	for _, l := range lines {
-		b.Subtotal.Amount += l.Price
-	}
-	if b.SmallOrderKnown {
-		b.Short.Amount = max(0, b.SmallOrderBelow.Amount-b.Subtotal.Amount)
-	}
-}
-
-type storePageKey struct{}
-
-// WithStorePage has Quote price with a store page the caller has just read for the same address, and
-// not ask for it again when it is the basket's store.
-func WithStorePage(ctx context.Context, info wolt.VenueInfo) context.Context {
-	return context.WithValue(ctx, storePageKey{}, info)
-}
-
-// Quote prices the basket for delivery to addr, with no payment method. A basket with no currency
-// takes the store's, and a line sold by weight takes the store's current price; the returned Bill
-// carries both. A failure of Yandex Eats to give the bill or the small-order threshold leaves those parts unset and
-// is not an error; a refused token or a cancelled context is returned, so the caller can refresh and
-// try again.
-func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr wolt.Address) (Bill, error) {
-	bill := Bill{Basket: b, Subtotal: wolt.Money{Currency: b.Currency}}
-	bill.setPrices(b.Items)
-	if b.Slug == "" {
+// Quote adds to a basket, as read, what the menu says of its lines and, for a shop, what would lower
+// its fees. A failure to read either is not an error; a refused sign-in or a stopped context is.
+func Quote(ctx context.Context, c *yandex.Client, token string, at yandex.Point, cart yandex.Cart) (Bill, error) {
+	bill := Bill{Cart: cart}
+	if len(cart.Lines) == 0 {
 		return bill, nil
 	}
-
-	info, read := ctx.Value(storePageKey{}).(wolt.VenueInfo)
-	var err error
-	if !read || info.ID != b.VenueID {
-		info, err = c.VenueDynamic(ctx, tok, b.Slug, addr.Lat, addr.Lon)
-		if err != nil && fatal(ctx, err) {
-			return bill, err
-		}
+	ids := make([]string, len(cart.Lines))
+	for i, l := range cart.Lines {
+		ids[i] = l.ItemID
 	}
-	// Yandex Eats' baskets page carries no currency; the store page does.
-	if b.Currency == "" {
-		if info.Currency == "" {
-			bill.Err = err
-			return bill, nil
-		}
-		b.Currency = info.Currency
-		if b.Country == "" {
-			b.Country = info.Country
-		}
-		bill.Basket, bill.Subtotal.Currency = b, b.Currency
-	}
-	if err == nil && info.SmallOrderBelow.Currency == b.Currency {
-		bill.SmallOrderKnown, bill.SmallOrderBelow = true, info.SmallOrderBelow
-		bill.Short.Currency = b.Currency
-		bill.setPrices(b.Items)
-	}
-
-	if len(b.Items) == 0 {
-		return bill, nil
-	}
-	ids := make([]string, 0, len(b.Items))
-	for _, l := range b.Items {
-		ids = append(ids, l.ID)
-	}
-	items, err := c.ItemsByID(ctx, tok, b.Slug, b.Currency, ids)
+	m, err := readMenu(ctx, c, token, at, cart.Slug, ids)
 	if err != nil {
-		if fatal(ctx, err) {
+		if refused(err) || ctx.Err() != nil {
 			return bill, err
 		}
-		bill.Err = err
-		return bill, nil
-	}
-	bill.Items = items
-	byID := make(map[string]wolt.Item, len(items))
-	for _, it := range items {
-		byID[it.ID] = it
-	}
-	// A basket keeps the price a line was added at, and Yandex Eats bills whatever price it is sent.
-	b.Items = slices.Clone(b.Items)
-	for i, l := range b.Items {
-		if w := byID[l.ID].Weigh(l.Weighted); w != nil {
-			b.Items[i].Price = wolt.WeightedPrice(w.PricePerKg, w.PurchasedGrams)
+		bill.Unchecked = "the menu could not be read, so the lines were not checked against it"
+	} else {
+		for _, l := range cart.Lines {
+			bill.Checks = append(bill.Checks, m.check(l))
 		}
 	}
-	bill.setPrices(b.Items)
-	req := wolt.CheckoutRequest{
-		Venue:          wolt.CheckoutVenue{ID: b.VenueID, Country: b.Country, Currency: b.Currency},
-		Lat:            addr.Lat,
-		Lon:            addr.Lon,
-		DeliveryInfoID: addr.ID,
-	}
-	for _, l := range b.Items {
-		it, ok := byID[l.ID]
-		if !ok {
-			bill.Unlisted = true
-			bill.UnlistedLines = append(bill.UnlistedLines, l)
-			continue
-		}
-		req.Items = append(req.Items, checkoutItem(l, it))
-	}
-	if bill.Unlisted {
+	if cart.Kind != yandex.KindShop {
 		return bill, nil
 	}
-	co, err := c.CheckoutPreview(ctx, tok, req)
+	page, err := c.ShopPage(ctx, token, cart.Slug, at)
 	if err != nil {
-		if fatal(ctx, err) {
+		if refused(err) || ctx.Err() != nil {
 			return bill, err
 		}
-		bill.Err = err
 		return bill, nil
 	}
-	// An answer with no total is no bill: it would read as an order that costs nothing.
-	if co.Total.Amount <= 0 {
-		return bill, nil
+	if slices.ContainsFunc(cart.Charges, func(x yandex.Charge) bool { return x.Kind == yandex.ChargeService }) {
+		bill.ServiceFee, bill.ServiceFeeNote = page.ServiceFee, page.ServiceFeeNote
 	}
-	bill.Priced, bill.Checkout = true, co
+	bill.CheaperWith = cheaper(cart, page.Thresholds)
 	return bill, nil
 }
 
-func checkoutItem(l wolt.BasketItem, it wolt.Item) wolt.CheckoutItem {
-	ci := wolt.CheckoutItem{
-		ID: l.ID, Count: l.Count,
-		BasePrice: it.Price.Amount, EndAmount: l.Price,
-		CategoryIDs: it.CategoryIDs, AlcoholPermille: it.AlcoholPermille,
-	}
-	if ci.CategoryIDs == nil {
-		ci.CategoryIDs = []string{}
-	}
-	if len(ci.CategoryIDs) > 0 {
-		ci.CategoryID = ci.CategoryIDs[0]
-	}
-	if it.OriginalPrice != nil {
-		ci.OriginalPrice = it.OriginalPrice.Amount
-	}
-	if len(it.Restrictions) > 0 {
-		var rs []json.RawMessage
-		if json.Unmarshal(it.Restrictions, &rs) == nil {
-			ci.Restrictions = rs
+// cheaper is the nearest threshold above the goods at which delivery costs less than on this bill.
+func cheaper(cart yandex.Cart, thresholds []yandex.Threshold) *Saving {
+	var out *Saving
+	var from int64
+	for _, t := range thresholds {
+		if t.From.Currency != cart.Currency || t.From.Amount <= cart.Subtotal.Amount || t.DeliveryCost.Amount >= cart.Delivery.Amount {
+			continue
+		}
+		if out == nil || t.From.Amount < from {
+			from = t.From.Amount
+			out = &Saving{Spend: yandex.Money{Amount: from - cart.Subtotal.Amount, Currency: cart.Currency}, DeliveryCost: t.DeliveryCost}
 		}
 	}
-	if len(l.Options) > 0 {
-		var os []json.RawMessage
-		if json.Unmarshal(l.Options, &os) == nil {
-			ci.Options = os
-		}
-	}
-	if w := it.Weigh(l.Weighted); w != nil {
-		ci.Weighted, ci.BasePrice = w, w.PricePerKg
-	}
-	return ci
+	return out
 }
 
-// fatal reports an error the caller must see: a refused token or a stopped context.
-func fatal(ctx context.Context, err error) bool {
-	return errors.Is(err, wolt.ErrUnauthorized) || errors.Is(err, wolt.ErrSignedOut) || ctx.Err() != nil
+// menu is what a store offers today of the items asked for.
+type menu struct {
+	kind  yandex.Kind
+	items map[string]yandex.Item
+}
+
+func readMenu(ctx context.Context, c *yandex.Client, token string, at yandex.Point, slug string, ids []string) (menu, error) {
+	kind, err := c.StoreKind(ctx, token, slug, at)
+	if err != nil {
+		return menu{}, err
+	}
+	items, err := c.ItemsByID(ctx, token, slug, ids, at)
+	if err != nil {
+		return menu{}, err
+	}
+	m := menu{kind: kind, items: map[string]yandex.Item{}}
+	for _, it := range items {
+		m.items[it.ID] = it
+	}
+	return m, nil
+}
+
+// lookup finds an item. gone is only ever true of a dish: Yandex gives no shop product by its id, so
+// one that is missing may well be on sale.
+func (m menu) lookup(id string) (item *yandex.Item, gone bool) {
+	if it, ok := m.items[id]; ok {
+		return &it, false
+	}
+	return nil, m.kind == yandex.KindRestaurant
+}
+
+func (m menu) check(l yandex.CartLine) Check {
+	it, gone := m.lookup(l.ItemID)
+	out := Check{Line: l.ID, Choices: choices(it, l.Picks, l.PickNames)}
+	warn := func(format string, args ...any) {
+		out.Unavailable = true
+		out.Warnings = append(out.Warnings, fmt.Sprintf(format, args...))
+	}
+	switch {
+	case gone:
+		warn("this dish is no longer on the menu")
+	case it != nil && soldOut(*it):
+		warn("it is sold out")
+	case !l.Available:
+		warn("it is sold out, or short of the quantity asked")
+	}
+	if it == nil || out.Unavailable {
+		return out
+	}
+	price := it.Price.Amount
+	for _, ch := range out.Choices {
+		if ch.Adds == nil {
+			warn("the choice %q is sold out or no longer offered", ch.Name)
+			continue
+		}
+		price += ch.Adds.Amount
+	}
+	if out.Unavailable {
+		return out
+	}
+	was, now := l.UnitPrice, yandex.Money{Amount: price, Currency: it.Price.Currency}
+	if l.Weight != nil && it.Weight != nil {
+		was, now = l.Weight.PerKg, it.Weight.PerKg
+	}
+	if was != now {
+		out.Warnings = append(out.Warnings,
+			fmt.Sprintf("the price differs: %s in the basket, %s on the menu now", moneyText(was), moneyText(now)))
+	}
+	return out
+}
+
+func soldOut(it yandex.Item) bool { return it.InStock != nil && *it.InStock == 0 }
+
+// choices names the picks from the item; names are what the basket calls them, in the picks' order.
+func choices(it *yandex.Item, picks yandex.Picks, names []string) []Choice {
+	var out []Choice
+	for i, p := range picks {
+		ch := Choice{Group: p.GroupID, Option: p.OptionID, Count: p.Count}
+		if i < len(names) {
+			ch.Name = names[i]
+		}
+		if it != nil {
+			if g := slices.IndexFunc(it.Groups, func(g yandex.OptionGroup) bool { return g.ID == p.GroupID }); g >= 0 {
+				group := it.Groups[g]
+				ch.GroupName = group.Name
+				if o := slices.IndexFunc(group.Options, func(o yandex.Option) bool { return o.ID == p.OptionID }); o >= 0 {
+					option := group.Options[o]
+					ch.Name = option.Name
+					ch.Adds = &yandex.Money{Amount: option.Price.Amount * int64(p.Count), Currency: option.Price.Currency}
+				}
+			}
+		}
+		out = append(out, ch)
+	}
+	return out
+}
+
+func moneyText(m yandex.Money) string {
+	exp, ok := yandex.CurrencyExponent(m.Currency)
+	if !ok || exp == 0 || m.Amount < 0 {
+		return m.Currency + " " + strconv.FormatInt(m.Amount, 10)
+	}
+	s := fmt.Sprintf("%0*d", exp+1, m.Amount)
+	return m.Currency + " " + s[:len(s)-exp] + "." + s[len(s)-exp:]
 }
