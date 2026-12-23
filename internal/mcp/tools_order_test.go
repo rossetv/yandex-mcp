@@ -389,10 +389,11 @@ func TestTheOrderToolsWarnAboutRealMoney(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
-		"prepare_order":   {"REAL MONEY", "clear yes", "do what the answer says next"},
-		"place_order":     {"REAL MONEY", "said yes, in the chat", "NEVER retry", "banking app", "check_payment"},
-		"check_payment":   {"never orders"},
-		"resolve_order":   {"NEVER orders or pays", "evidence", "second real order", "NOT proof that nothing was ordered", "person_checked", "other_order_numbers", "said so in words", "may have been charged"},
+		"prepare_order": {"REAL MONEY", "clear yes", "do what the answer says next"},
+		"place_order":   {"REAL MONEY", "said yes, in the chat", "NEVER retry", "banking app", "check_payment"},
+		"check_payment": {"never orders"},
+		"resolve_order": {"NEVER orders or pays", "evidence", "second real order", "NOT proof that nothing was ordered", "person_checked", "other_order_numbers", "said so in words",
+			"paid means ordered, unless this server tried to cancel it", "cancelled and charged all the same", "check Yandex Eats and their bank first"},
 		"set_order_limit": {"how much Claude can spend", "the person said themselves"},
 	}
 	for _, tool := range list.Tools {
