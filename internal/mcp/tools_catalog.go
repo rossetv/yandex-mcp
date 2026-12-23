@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	maxStores        = 8  // stores a search answers with
 	maxSearches      = 25 // searches in one search_items call
 	defaultPerSearch = 8
 	maxPerSearch     = 20
@@ -37,33 +36,11 @@ const (
 	partialSaid = " This answer is partial: the time limit was reached, and what has a problem saying so was not finished."
 )
 
-type findStoresIn struct {
-	Query string `json:"query" jsonschema:"what to look for: a kind of store such as supermarket or pharmacy, or a store's name; may be empty to list stores near the address"`
-}
-
-type storeOut struct {
-	Slug            string    `json:"store"` // what other tools take as store
-	Link            string    `json:"app_link"`
-	Open            *bool     `json:"open_now,omitempty"`
-	ClosesAt        string    `json:"closes_at,omitempty"`
-	EstimateMinutes int       `json:"delivery_minutes,omitempty"`
-	DeliveryFee     *Money    `json:"delivery_fee,omitempty"`
-	Rating          float64   `json:"rating,omitempty"`
-	Untrusted       Untrusted `json:"untrusted"`
-	Problem         string    `json:"problem,omitempty"` // why the details are missing
-}
-
 const (
-	noDetails    = "The details of this store could not be read. Ask again later."
 	noPicture    = "The picture could not be fetched; its link may still open it."
 	noRoom       = "Not attached: this answer is full. Ask for this item on its own, or open the link."
 	cutOffReason = "time limit"
 )
-
-type findStoresOut struct {
-	DeliveredTo Untrusted  `json:"delivered_to"` // the name of the address the results are for
-	Stores      []storeOut `json:"stores"`
-}
 
 type searchItemsIn struct {
 	Store    string   `json:"store" jsonschema:"the store field from find_stores"`
@@ -119,89 +96,10 @@ type itemImagesOut struct {
 }
 
 func registerCatalog(r *registry) {
-	readTool(r, "find_stores", "Find Yandex Eats stores that deliver to the person's chosen address, by kind or name. "+
-		"The query may be empty. Gives each store's id (the store field other tools take), whether it is open, delivery time and fee, rating and a link that opens it in the Yandex Eats app.",
-		findStores)
 	readTool(r, "search_items", "Search one store for several items at once (a whole shopping list, up to 25 searches). "+
 		"Takes the store field from find_stores. Gives each item's id, price, previous price, price per kg or litre, stock, most you can buy, whether it is sold by weight (in steps of grams_per_step; with sold_by_piece, that is the weight of one piece) and whether it needs options chosen.",
 		searchItems)
 	registerItemImages(r)
-}
-
-// address is where deliveries go: the chosen saved address, else the first saved one.
-func address(ctx context.Context, c *Call) (wolt.Address, error) {
-	ch, err := c.d.Accounts.Addresses(ctx, c.ID)
-	if err != nil {
-		return wolt.Address{}, err
-	}
-	for _, a := range ch.Addresses {
-		if a.ID == ch.ChosenID {
-			return a, nil
-		}
-	}
-	if len(ch.Addresses) > 0 {
-		return ch.Addresses[0], nil
-	}
-	return wolt.Address{}, refuse("No delivery address is saved on the Yandex account. Ask the person to add one in Yandex Eats and choose it %s.", chooseHow(c.d.Site, "address"))
-}
-
-func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, error) {
-	ctx, cancel := collecting(ctx)
-	defer cancel()
-	addr, err := address(ctx, c)
-	if err != nil {
-		return nil, "", err
-	}
-	out := findStoresOut{DeliveredTo: Untrusted{Name: shortened(addr.Name)}}
-	partial := false
-	var failed error // the first store whose details could not be read
-	err = c.Session(ctx, func(ctx context.Context, tok string) error {
-		out.Stores, partial, failed = []storeOut{}, false, nil
-		found, err := c.d.Wolt.SearchStores(ctx, tok, shortened(in.Query), addr.Lat, addr.Lon)
-		if err != nil {
-			return err
-		}
-		for _, s := range found {
-			if !s.Delivers || len(out.Stores) == maxStores {
-				continue
-			}
-			o := storeOut{Slug: s.Slug, Link: storeLink(c.d.Language, s), EstimateMinutes: s.EstimateMinutes,
-				Rating: s.Rating, Untrusted: Untrusted{Name: shortened(s.Name)}}
-			// A store whose details cannot be read is still listed, without them.
-			if v, err := c.d.Wolt.VenueDynamic(ctx, tok, s.Slug, addr.Lat, addr.Lon); err == nil {
-				o.Open = &v.Open
-				o.ClosesAt = closingTime(v.ClosesAt)
-				if v.EstimateMinutes > 0 {
-					o.EstimateMinutes = v.EstimateMinutes
-				}
-				if fee, err := money(v.DeliveryFee); err == nil {
-					o.DeliveryFee = &fee
-				}
-			} else if outOfTime(ctx) && !signInRefused(err) {
-				o.Problem, partial, failed = notInTime, true, cmp.Or(failed, err)
-			} else if mustSee(ctx, err) {
-				return err
-			} else {
-				o.Problem, failed = noDetails, cmp.Or(failed, err)
-			}
-			out.Stores = append(out.Stores, o)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, "", err
-	}
-	if failed != nil {
-		c.d.Log.Warn("mcp store details failed", "cause", causeClass(failed))
-	}
-	if len(out.Stores) == 0 {
-		return out, "No store that delivers to the address in delivered_to matched.", nil
-	}
-	said := fmt.Sprintf("%d stores deliver to the address in delivered_to; these results are for that address.", len(out.Stores))
-	if partial {
-		said += partialSaid
-	}
-	return out, said, nil
 }
 
 // mustSee reports an error that stops a call: a refused token (so the session refreshes) or a stopped context.
@@ -222,15 +120,6 @@ func collecting(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 func outOfTime(ctx context.Context) bool { return errors.Is(ctx.Err(), context.DeadlineExceeded) }
-
-// closingTime is Yandex Eats' closing time in RFC 3339, or "" when it is not a time.
-func closingTime(s string) string {
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		return ""
-	}
-	return t.Format(time.RFC3339)
-}
 
 const noStoreNamed = "No store with that name; use one from find_stores."
 

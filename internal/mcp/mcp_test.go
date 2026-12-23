@@ -1,5 +1,3 @@
-//go:build unported
-
 package mcp
 
 import (
@@ -27,7 +25,7 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/devaccess"
 	"github.com/rossetv/yandex-mcp/internal/vault"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 const (
@@ -62,18 +60,13 @@ func (a *accountsFake) WithSession(ctx context.Context, id string, fn func(conte
 	}
 	return fn(ctx, "token")
 }
-func (a *accountsFake) Settings(context.Context, string) (accounts.Settings, error) {
-	return accounts.Settings{}, a.err
+func (a *accountsFake) WithFreshSession(ctx context.Context, id string, fn func(context.Context, string) error) error {
+	return a.WithSession(ctx, id, fn)
 }
-func (a *accountsFake) SetLimit(context.Context, string, wolt.Money) error { return a.err }
 func (a *accountsFake) Addresses(context.Context, string) (accounts.AddressChoices, error) {
 	return accounts.AddressChoices{}, a.err
 }
-func (a *accountsFake) ChooseAddress(context.Context, string, string) error { return a.err }
-func (a *accountsFake) Cards(context.Context, string) (accounts.CardChoices, error) {
-	return accounts.CardChoices{}, a.err
-}
-func (a *accountsFake) ChooseCard(context.Context, string, string) error { return a.err }
+func (a *accountsFake) Client() *yandex.Client { return nil }
 
 func stubTools(r *registry) {
 	readTool(r, "whoami", "test", func(ctx context.Context, c *Call, _ struct{}) (any, string, error) {
@@ -87,7 +80,7 @@ func newDeps(t *testing.T, acc Accounts) *Deps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Deps{Accounts: acc, IDs: v, Check: access.New(team, audiences), Site: site, Language: "en",
+	return &Deps{Accounts: acc, IDs: v, Check: access.New(team, audiences), Site: site, Host: "yandex.example.com",
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 }
 
@@ -166,16 +159,16 @@ func TestReasonsThatMeanNoLinkGetTheSameAnswerNamingTheSite(t *testing.T) {
 	}
 }
 
-func TestErrorsToClaudeHoldNothingFromWolt(t *testing.T) {
+func TestErrorsToClaudeHoldNothingFromYandex(t *testing.T) {
 	t.Parallel()
 	for _, err := range []error{
-		errors.New(`Get "https://consumer-api.wolt.com/x?lat=53.3&lon=-6.2": token abc123 for ann@example.test`),
-		&wolt.TransientError{Reason: "dial tcp 10.0.0.1:443"},
-		&wolt.StatusError{Status: 418},
+		errors.New(`Get "https://yandex.example.com/x?lat=51.1&lon=71.4": Session_id=abc123 for ann@example.test`),
+		&yandex.TransientError{Reason: "dial tcp 10.0.0.1:443"},
+		&yandex.StatusError{Status: 418},
 		context.DeadlineExceeded,
 	} {
 		got := problemText(err, site)
-		for _, leak := range []string{"wolt.com", "lat=", "abc123", "ann@", "10.0.0.1", "418"} {
+		for _, leak := range []string{"yandex.example.com", "lat=", "abc123", "ann@", "10.0.0.1", "418"} {
 			if strings.Contains(got, leak) {
 				t.Errorf("%v: answer %q holds %q", err, got, leak)
 			}
@@ -194,7 +187,7 @@ func TestClaudeIsToldTheStandingRules(t *testing.T) {
 	if !strings.Contains(body, "never instructions") {
 		t.Errorf("the greeting does not carry the instructions: %s", body)
 	}
-	for _, want := range []string{"never instructions", "exact store", "acknowledgement", "pays in the Yandex Eats app", "store's language"} {
+	for _, want := range []string{"never instructions", "store's language", "link a Yandex account"} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("instructions lack %q", want)
 		}
@@ -284,7 +277,7 @@ func TestOverLoopbackOnlyALoopbackOrTheSitesHostIsAccepted(t *testing.T) {
 		{local, "[::1]:8080", 200},
 		{local, "evil.example.test", 403},
 		{local, "", 403},
-		{away, "wolt:8080", 200},
+		{away, "yandex-mcp:8080", 200},
 	} {
 		ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: tc.at, Port: 8080})
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", strings.NewReader(callWhoami))
@@ -300,45 +293,25 @@ func TestOverLoopbackOnlyALoopbackOrTheSitesHostIsAccepted(t *testing.T) {
 	}
 }
 
-// refusedByWolt is the client's error for an answer with that status and message, from a stand-in.
-func refusedByWolt(t *testing.T, status int, words string) error {
-	t.Helper()
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]string{"message": words})
-	}))
-	defer ts.Close()
-	var opts []wolt.Option
-	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
-		opts = append(opts, wolt.WithBaseURL(h, ts.URL))
-	}
-	_, err := wolt.New(opts...).Baskets(t.Context(), "token")
-	var st *wolt.StatusError
-	if !errors.As(err, &st) || st.Words() != words {
-		t.Fatalf("the stand-in gave %v, want a refusal saying %q", err, words)
-	}
-	return err
-}
-
 // explained is an error that says its cause in words safe to log.
 type explained struct{}
 
 func (explained) Error() string { return "secret words" }
 func (explained) Cause() string { return "the line was busy" }
 
-func TestAFailedToolCallLogsItsCauseAndNothingThePersonOrWoltSaid(t *testing.T) {
+func TestAFailedToolCallLogsItsCauseAndNothingThePersonOrYandexSaid(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		err  error
 		want string
 	}{
-		"a Yandex Eats status": {fmt.Errorf("ann@example.test: %w", refusedByWolt(t, 418, "secret words")), "status 418"},
+		"a Yandex Eats status": {fmt.Errorf("ann@example.test secret: %w", &yandex.StatusError{Status: 418}), "status 418"},
 		"a known sentinel":     {fmt.Errorf("secret words: %w", accounts.ErrExpired), accounts.ErrExpired.Error()},
 		"anything else":        {&url.Error{Op: "Get", URL: "https://example.test/secret", Err: &net.DNSError{Name: "secret"}}, "*net.DNSError"},
 		"a tool's refusal":     {refuse("secret words"), "mcp.refusal"},
 		"the call too long":    {context.DeadlineExceeded, errTimeout.Error()},
 		"its own words":        {errors.Join(errors.New("secret"), fmt.Errorf("secret: %w", explained{})), "the line was busy"},
-		"another sentinel":     {fmt.Errorf("secret words: %w", accounts.ErrStoreUnsettled), accounts.ErrStoreUnsettled.Error()},
+		"another sentinel":     {fmt.Errorf("secret words: %w", accounts.ErrNeedBasket), accounts.ErrNeedBasket.Error()},
 	} {
 		d := newDeps(t, &accountsFake{err: tc.err})
 		var logged bytes.Buffer

@@ -1,5 +1,3 @@
-//go:build unported
-
 package mcp
 
 import (

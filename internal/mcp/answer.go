@@ -1,5 +1,3 @@
-//go:build unported
-
 package mcp
 
 import (
@@ -9,8 +7,8 @@ import (
 	"unicode"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
-	"github.com/rossetv/yandex-mcp/internal/order"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 // Money is every amount Claude gets: never a bare number.
@@ -22,8 +20,8 @@ type Money struct {
 func (m Money) String() string { return m.Currency + " " + m.Amount }
 
 // money formats an amount in minor units. An unknown currency is refused, since its decimals are unknown.
-func money(m wolt.Money) (Money, error) {
-	exp, ok := wolt.CurrencyExponent(m.Currency)
+func money(m yandex.Money) (Money, error) {
+	exp, ok := yandex.CurrencyExponent(m.Currency)
 	if !ok {
 		return Money{}, refuse("This store uses a currency that cannot be shown safely here, so use the Yandex Eats app for it.")
 	}
@@ -64,12 +62,12 @@ type Untrusted struct {
 	Text string `json:"text,omitempty"`
 }
 
-// storeLink opens a store in the Yandex Eats app; a store whose parts do not fit gets Yandex Eats' front page.
-func storeLink(lang string, s wolt.Store) string {
-	if l := wolt.AppLink(lang, s.Country, s.City, s.Slug); l != "" {
-		return l
+// storeLink opens a store on the Yandex Eats site; a store that came with no link gets the site's front page.
+func storeLink(host string, s yandex.Store) string {
+	if s.Link != "" {
+		return shortened(s.Link)
 	}
-	return "https://wolt.com/" + lang + "/discovery"
+	return "https://" + host + "/"
 }
 
 // refusal is a plain sentence for Claude, written by a tool.
@@ -79,19 +77,11 @@ func (e refusal) Error() string { return e.msg }
 
 func refuse(format string, a ...any) error { return refusal{fmt.Sprintf(format, a...)} }
 
-// problemText turns an error into a sentence that holds no Yandex Eats body, token, URL, coordinate or address.
+// problemText turns an error into a sentence that holds no Yandex Eats body, cookie, URL, coordinate or address.
 func problemText(err error, site string) string {
-	var settled *order.SettledError
-	if errors.As(err, &settled) {
-		return settled.Note + " " + problemText(settled.Err, site)
-	}
 	var ref refusal
-	var tr *wolt.TransientError
-	var st *wolt.StatusError
-	var at *order.StepError
-	stepped := errors.As(err, &at)
-	var basket basketStep
-	inBasket := errors.As(err, &basket)
+	var tr *yandex.TransientError
+	var st *yandex.StatusError
 	switch {
 	case errors.As(err, &ref):
 		return ref.msg
@@ -105,49 +95,23 @@ func problemText(err error, site string) string {
 			"then link the Yandex account there again."
 	case errors.Is(err, accounts.ErrExpired):
 		return "The Yandex sign-in has expired. Link your Yandex account again " + linkHow(site) + ", then try again."
-	case errors.Is(err, accounts.ErrTooManyAccounts), errors.Is(err, wolt.ErrSignedOut):
+	case errors.Is(err, accounts.ErrTooManyAccounts), errors.Is(err, yandex.ErrSignedOut):
 		return "The Yandex account is not linked, or its sign-in expired. Link your Yandex account " + linkHow(site) + ", then try again."
-	case errors.As(err, &tr), errors.Is(err, wolt.ErrUnauthorized):
-		if stepped {
-			after := onlyThisCall
-			if inBasket {
-				after = "Try again"
-			}
-			return "Yandex Eats did not answer properly when asked for " + at.Step + ". " + after + " in a minute."
-		}
+	case errors.Is(err, shop.ErrNoAddress):
+		return "No delivery address is saved on the Yandex account. Ask the person to add one in Yandex Eats and choose it " +
+			chooseHow(site, "address") + "."
+	case errors.Is(err, yandex.ErrCaptcha):
+		return "Yandex Eats asks for a robot check, which this server does not pass. Try again later, or use the Yandex Eats app."
+	case errors.As(err, &tr), errors.Is(err, yandex.ErrUnauthorized):
 		return "Yandex Eats did not answer properly just now. Try again in a minute."
 	case errors.As(err, &st):
-		if !stepped {
-			return "Yandex Eats refused that request."
-		}
-		said := fmt.Sprintf("Yandex Eats refused the request for %s (status %d), so the order cannot be prepared here. "+onlyThisCall+".", at.Step, st.Status)
-		if woltReason(err) != "" {
-			said += " Yandex Eats' own reason is in the untrusted part."
-		}
-		return said
-	case errors.Is(err, wolt.ErrInvalidID):
+		return "Yandex Eats refused that request."
+	case errors.Is(err, yandex.ErrInvalidID):
 		return "That id or store name is not one Yandex Eats uses. Search again for it."
 	case errors.Is(err, errTimeout):
 		return "That took too long. Try again."
-	case inBasket:
-		return "Something went wrong on the server when asking for " + at.Step + ". Try again in a minute."
-	case stepped:
-		return "Something went wrong on the server when asking for " + at.Step + ". " + onlyThisCall + "."
 	}
 	return "Something went wrong on the server. Try again, or use the Yandex Eats app."
-}
-
-// onlyThisCall speaks for the failed call alone: an earlier order at the store may not have been looked at.
-const onlyThisCall = "This call ordered nothing. If an earlier order at this store was unclear, check order_history before trying again"
-
-// woltReason is what Yandex Eats wrote when it refused a request made to price an order, or "".
-func woltReason(err error) string {
-	var at *order.StepError
-	var st *wolt.StatusError
-	if !errors.As(err, &at) || !errors.As(err, &st) {
-		return ""
-	}
-	return shortened(st.Words())
 }
 
 func linkAnswer(site string) string {

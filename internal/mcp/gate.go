@@ -1,5 +1,3 @@
-//go:build unported
-
 package mcp
 
 import (
@@ -16,11 +14,12 @@ import (
 
 	"github.com/rossetv/yandex-mcp/internal/access"
 	"github.com/rossetv/yandex-mcp/internal/accounts"
-	"github.com/rossetv/yandex-mcp/internal/order"
 	pages "github.com/rossetv/yandex-mcp/internal/site"
 )
 
 const (
+	// sendTime is the longest an order may take to be sent after it was priced.
+	sendTime = 20 * time.Second
 	// callsAtOnce is how many requests or tool calls one person may have in progress; the rate to Yandex Eats is shared by everyone.
 	callsAtOnce = 4
 	// callsInLine is how many of one person's requests may be here at all, in progress or waiting with their bodies in memory.
@@ -32,7 +31,7 @@ const (
 	seatWait = 25 * time.Second
 	// answerWithin is how long a request that has started has to be answered. The longest call prices an order for
 	// callTimeout and then sends it; the rest is for one that waits behind another order at the same store.
-	answerWithin = callTimeout + order.DefaultSendTimeout + 30*time.Second
+	answerWithin = callTimeout + sendTime + 30*time.Second
 	// maxPeek is how much is read of a request past callsInLine, enough to find its id and too little to fill the memory.
 	maxPeek = 4 << 10
 	// maxID caps, in bytes, the text of a request id that is repeated in a refusal.

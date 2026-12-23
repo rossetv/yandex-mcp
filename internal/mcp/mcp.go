@@ -1,8 +1,5 @@
-//go:build unported
-
-// Package mcp lets each person's Claude search Yandex Eats stores and build baskets in that person's own Yandex
-// account, and, only where ordering is on, place an order they agreed to. Each call runs as the account of
-// whoever the Access proof (or, in local mode, the one local account) names.
+// Package mcp lets each person's Claude shop on Yandex Eats with that person's own Yandex account. Each call
+// runs as the account of whoever the Access proof (or, in local mode, the one local account) names.
 package mcp
 
 import (
@@ -26,8 +23,8 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/access"
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/images"
-	"github.com/rossetv/yandex-mcp/internal/order"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 const (
@@ -48,18 +45,13 @@ type Pictures interface {
 
 type Deps struct {
 	Accounts Accounts
-	Wolt     *wolt.Client // search, baskets and history
-	Shop     Shop
-	Orders   Orders // with Ordering off only its Unclear is used
 	IDs      AccountIDs
 	Pictures Pictures        // the one shared picture fetcher
 	Check    *access.Checker // web mode
 	Site     string          // the site's address, told to people who must link
-	Language string          // Yandex Eats' language for links
+	Host     string          // the Yandex Eats site that store links open
 	Ordering bool            // the ordering tools exist only when this is on
-	// OrderingHeld gives an *accounts.HeldError while ordering cannot be turned on for the account. It reads every record.
-	OrderingHeld func(accountID string) error
-	Log          *slog.Logger
+	Log      *slog.Logger
 }
 
 // registry is what a tools_*.go file registers into.
@@ -74,11 +66,11 @@ type callerKey struct{}
 
 type requestGoneKey struct{}
 
-// groups lists the register functions of the tools that exist: the ordering ones only when ordering is on.
-func groups(ordering bool, order func(*registry)) []func(*registry) {
-	g := []func(*registry){registerCatalog, registerBasket, registerUpdate, registerHistory}
+// groups lists the register functions of the tools that exist: those of order only when ordering is on.
+func groups(ordering bool, order ...func(*registry)) []func(*registry) {
+	g := []func(*registry){registerStores}
 	if ordering {
-		g = append(g, order)
+		g = append(g, order...)
 	}
 	return g
 }
@@ -99,7 +91,7 @@ func newServer(d *Deps, cache *sdk.SchemaCache, gs []func(*registry)) *sdk.Serve
 
 // Handler gives the handler for /mcp. Every request needs an Access proof for the mcp part with an email;
 // anything else gets a 403 with an empty body. It never creates an account record.
-func Handler(d *Deps) http.Handler { return handler(d, groups(d.Ordering, registerOrder)) }
+func Handler(d *Deps) http.Handler { return handler(d, groups(d.Ordering)) }
 
 func handler(d *Deps, gs []func(*registry)) http.Handler {
 	srv := newServer(d, sdk.NewSchemaCache(), gs)
@@ -220,7 +212,7 @@ func methodName(method string) string {
 
 // RunStdio serves the one local account over standard input and output until it ends, or until ctx does.
 func RunStdio(ctx context.Context, d *Deps) error {
-	s := newServer(d, sdk.NewSchemaCache(), groups(d.Ordering, registerOrder))
+	s := newServer(d, sdk.NewSchemaCache(), groups(d.Ordering))
 	return serve(context.WithValue(ctx, callerKey{}, accounts.LocalID), s, &sdk.StdioTransport{})
 }
 
@@ -233,11 +225,6 @@ type Call struct {
 // Session runs fn with the caller's Yandex access token.
 func (c *Call) Session(ctx context.Context, fn func(ctx context.Context, token string) error) error {
 	return c.d.Accounts.WithSession(ctx, c.ID, fn)
-}
-
-// Settings gives the caller's saved choices.
-func (c *Call) Settings(ctx context.Context) (accounts.Settings, error) {
-	return c.d.Accounts.Settings(ctx, c.ID)
 }
 
 // Deps gives the wired services.
@@ -278,20 +265,10 @@ func add[In any](r *registry, tool *sdk.Tool, run func(context.Context, *Call, I
 		}
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
-				// What the call recorded before it ran out of time is still said.
-				var settled *order.SettledError
-				if errors.As(err, &settled) {
-					settled.Err = errTimeout
-				} else {
-					err = errTimeout
-				}
+				err = errTimeout
 			}
 			text := problemText(err, d.Site)
-			body := map[string]any{"error": text}
-			if why := woltReason(err); why != "" {
-				body["untrusted"] = Untrusted{Text: why}
-			}
-			res := answer(text, body, true)
+			res := answer(text, map[string]any{"error": text}, true)
 			res.SetError(err) // for the log line; the content above stays
 			return res, nil, nil
 		}
@@ -359,24 +336,18 @@ type explainedError interface {
 
 // causeClass names what failed in the program's own words, or by type: an error's text may hold Yandex Eats' words or a person's data.
 func causeClass(err error) string {
-	var at *order.StepError
-	if errors.As(err, &at) {
-		return at.Step + ": " + causeClass(at.Err)
-	}
 	var explained explainedError
 	if errors.As(err, &explained) {
 		return explained.Cause()
 	}
 	for _, known := range []error{errTimeout, context.Canceled, accounts.ErrNotLinked, accounts.ErrNotFound, accounts.ErrExpired,
-		accounts.ErrTooManyAccounts, accounts.ErrBadID, accounts.ErrLinkRefused, accounts.ErrBadLink, accounts.ErrBadCookie,
-		accounts.ErrLinkUnchecked, accounts.ErrNoSuchChoice, accounts.ErrNeedBasket, accounts.ErrStoreUnsettled,
-		accounts.ErrBasketOrdered, accounts.ErrCodeUsed, order.ErrUnknown, order.ErrExpired, order.ErrMismatch, order.ErrChanged,
-		wolt.ErrSignedOut, wolt.ErrUnauthorized, wolt.ErrInvalidID} {
+		accounts.ErrTooManyAccounts, accounts.ErrBadID, accounts.ErrNoSuchChoice, accounts.ErrNeedBasket, shop.ErrNoAddress,
+		yandex.ErrSignedOut, yandex.ErrUnauthorized, yandex.ErrInvalidID, yandex.ErrCaptcha} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}
 	}
-	var status *wolt.StatusError
+	var status *yandex.StatusError
 	if errors.As(err, &status) {
 		return fmt.Sprintf("status %d", status.Status) // never the body
 	}
