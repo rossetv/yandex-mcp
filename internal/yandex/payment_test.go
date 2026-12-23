@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -136,5 +137,25 @@ func TestAnUnpaidOrderIsCancelledOnlyWithItsOwnPaymentContext(t *testing.T) {
 	refusing := testClient(t, answer(400, `{"err":"no"}`))
 	if refusing.CancelUnpaid(WithGiveUp(context.Background(), madeUpOrderNr), offerToken, madeUpOrderNr) == nil {
 		t.Error("a refused cancel was taken as accepted")
+	}
+}
+
+// Each country's bank page is on its own Yandex domain, and no other's is passed on.
+func TestTheBanksPageIsOfTheSitesOwnDomain(t *testing.T) {
+	t.Parallel()
+	domains := map[string]string{"eda.yandex.kz": "yandex.kz", "eda.yandex.ru": "yandex.ru", "eats.yandex.com": "yandex.com"}
+	for host, own := range domains {
+		for _, domain := range domains {
+			link := "https://trust-rs." + domain + "/x"
+			srv := httptest.NewServer(answer(200, paymentJSON(`"status":"3ds_required","payload":{"type":"3ds","url":"`+link+`"}`, ``)))
+			p, _, err := New(host, WithBaseURL(srv.URL), WithPace(1000, 1000)).PaymentStatus(context.Background(), offerToken, madeUpOrderNr)
+			srv.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kept := p.VerifyURL == link; kept != (domain == own) {
+				t.Errorf("%s: a link of %s gave %q", host, domain, p.VerifyURL)
+			}
+		}
 	}
 }

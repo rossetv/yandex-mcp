@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 )
@@ -13,8 +12,15 @@ import (
 // PaymentUnclear is a reading that says neither that the order is unpaid nor that it is paid.
 const PaymentUnclear PaymentState = "unclear"
 
-// The hosts of the bank's approval page. A link anywhere else is not passed on.
-var bankHosts = []string{"trust-rs.yandex.kz"}
+// bankHost is the one host a link to the bank's approval page is passed on from: it is on the Yandex domain
+// of the site, and Kazakhstan's for a host that is not on one.
+func (c *Client) bankHost() string {
+	_, domain, _ := strings.Cut(c.Host(), ".")
+	if !strings.HasPrefix(domain, "yandex.") {
+		domain = "yandex.kz"
+	}
+	return "trust-rs." + domain
+}
 
 // PaymentStatus reads where the payment of an order stands, and how long Yandex asks to wait before the
 // next reading. PaymentRefused is a failed attempt: the order is still there, unpaid.
@@ -66,7 +72,7 @@ func (c *Client) PaymentStatus(ctx context.Context, token, orderNr string) (Paym
 		p.State = PaymentRefused
 	case status == "3ds_required", status == "sbp_token_required":
 		p.State = PaymentBank
-		if u, err := url.Parse(out.Order.Payment.Payload.URL); err == nil && u.Scheme == "https" && u.User == nil && slices.Contains(bankHosts, u.Host) {
+		if u, err := url.Parse(out.Order.Payment.Payload.URL); err == nil && u.Scheme == "https" && u.User == nil && u.Host == c.bankHost() {
 			p.VerifyURL = u.String()
 		}
 	case status == "pending", status == "qr_pay_required", strings.HasPrefix(status, "sbp_"):
