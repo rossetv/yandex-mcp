@@ -1,0 +1,544 @@
+// Command wolt-mcp lets Claude search Wolt stores and build baskets in a person's Wolt account.
+//
+//	wolt-mcp                          serves the site and /mcp for several people behind Cloudflare Access
+//	wolt-mcp health                   asks the running server whether it is well, and exits 0 or 1
+//	wolt-mcp stdio                    serves one local account over standard input and output
+//	wolt-mcp link                     links the local account: reads a sign-in link or the refresh cookie from standard input
+//	wolt-mcp set address [id]         chooses the local account's delivery address, or lists the choices
+//	wolt-mcp set card [id]            chooses the local account's card, or lists the choices
+//	wolt-mcp set limit <amount> <cur> sets the local account's spending limit per order
+//
+// Every setting is in the environment, as WOLT_MCP_*.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/rossetv/wolt-mcp/internal/accounts"
+	"github.com/rossetv/wolt-mcp/internal/config"
+	"github.com/rossetv/wolt-mcp/internal/mcp"
+	"github.com/rossetv/wolt-mcp/internal/site"
+	"github.com/rossetv/wolt-mcp/internal/vault"
+	"github.com/rossetv/wolt-mcp/internal/wire"
+	"github.com/rossetv/wolt-mcp/internal/wolt"
+)
+
+// Both count from the stop, and docker stop kills after 10 seconds: requests under way get requestWait
+// to be answered and recorded, and sign-ins being renewed have until drainWait to be stored.
+// Variables so that a test need not wait that long.
+var (
+	requestWait = 8 * time.Second
+	drainWait   = 9500 * time.Millisecond
+)
+
+// maxInput bounds what link reads: a pasted link or cookie is far smaller.
+// softMemoryLimit makes the collector work harder before the heap grows past it.
+const softMemoryLimit = 64 << 20
+
+const maxInput = 16 << 10
+
+// woltOptions is empty in the program; tests put a pretend Wolt in its place.
+var woltOptions []wolt.Option
+
+const usage = "wolt-mcp takes no arguments, or one of: health, stdio, link, set address|card [id], set limit <amount> <currency>"
+
+func main() {
+	// The container shares a small machine: keep the heap soft-capped unless the operator chose a limit.
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(softMemoryLimit)
+	}
+	ctx, stop := untilSignalled()
+	defer stop()
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	// Packages that log through the default logger (the order code) then write the same JSON lines.
+	slog.SetDefault(log)
+	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, log); err != nil {
+		if !errors.Is(err, errSaid) {
+			log.Error("wolt-mcp stopped", "err", err)
+		}
+		stop()
+		os.Exit(1)
+	}
+}
+
+type secondSignalKey struct{}
+
+// untilSignalled gives a context that ends at the first SIGINT or SIGTERM. It carries another, which
+// ends at the second.
+func untilSignalled() (ctx context.Context, stop func()) {
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	second, atSecond := context.WithCancel(context.Background())
+	ctx, atFirst := context.WithCancel(context.WithValue(context.Background(), secondSignalKey{}, second))
+	go func() {
+		<-signals
+		atFirst()
+		<-signals
+		atSecond()
+	}()
+	return ctx, func() { signal.Stop(signals); atFirst() }
+}
+
+// onSecondSignal calls f when someone who asked for a stop asks again, and so will not wait for it.
+func onSecondSignal(ctx context.Context, f func()) {
+	if second, ok := ctx.Value(secondSignalKey{}).(context.Context); ok {
+		context.AfterFunc(second, f)
+	}
+}
+
+// stopWithin gives a context for the end of a stop: it ends after limit, or at a second signal.
+func stopWithin(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	ending, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	onSecondSignal(ctx, cancel)
+	return ending, cancel
+}
+
+func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *slog.Logger) error {
+	if len(args) == 0 || args[0] == "serve" && len(args) == 1 {
+		return start(ctx, log)
+	}
+	switch {
+	case args[0] == "health" && len(args) == 1:
+		return health(ctx, healthURL(os.Getenv("WOLT_MCP_HEALTH_LISTEN")))
+	case args[0] == "stdio" && len(args) == 1:
+		return stopped(ctx, local(ctx, log, func(app *wire.App) error { return stdio(ctx, app) }))
+	case args[0] == "link" && len(args) == 1:
+		return stopped(ctx, link(ctx, in, out, log))
+	case args[0] == "set" && len(args) >= 2:
+		return local(ctx, log, func(app *wire.App) error {
+			return setStopped(ctx, set(ctx, app, args[1:], out), args[1:], out)
+		})
+	}
+	return errors.New(usage)
+}
+
+// stopped makes the end that Ctrl-C or SIGTERM asked for a clean one.
+func stopped(ctx context.Context, err error) error {
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+
+// errSaid ends the program as failed with nothing more to log: the person has been told.
+var errSaid = errors.New("stopped")
+
+// setStopped tells a person who stopped a set command what became of their change.
+func setStopped(ctx context.Context, err error, args []string, out io.Writer) error {
+	switch {
+	case ctx.Err() == nil:
+	case errors.Is(err, context.Canceled):
+		// Only asking Wolt can be cancelled, and that comes before anything is saved.
+		_, _ = fmt.Fprintln(out, "Stopped. Nothing was changed.")
+		return errSaid
+	case err == nil && len(args) > 1:
+		_, _ = fmt.Fprintln(out, "Stopped, but the change was made.")
+	}
+	return err
+}
+
+func start(ctx context.Context, log *slog.Logger) error {
+	cfg, err := config.Load(config.Web)
+	if err != nil {
+		return fmt.Errorf("the settings are not all right:\n%w", err)
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions, Stop: ctx.Done()})
+	if err != nil {
+		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("%w: WOLT_MCP_KEY_FILE names that file; %s", err, vault.KeyRemedy)
+		}
+		return err
+	}
+	siteLn, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return fmt.Errorf("WOLT_MCP_LISTEN cannot be used: %w", err)
+	}
+	healthLn, err := net.Listen("tcp", cfg.HealthListen)
+	if err != nil {
+		return errors.Join(fmt.Errorf("WOLT_MCP_HEALTH_LISTEN cannot be used: %w", err), siteLn.Close())
+	}
+	return serve(ctx, stop, app, siteLn, healthLn)
+}
+
+// newServers is the server of the site and /mcp, and the one of the health check.
+func newServers(site, health http.Handler) (web, well *http.Server) {
+	// Answers are whole bodies, never streams. WriteTimeout is for what is refused or served from memory: a request
+	// that is let in gets a longer time from mcp.Limit, since sending an order may take a minute after its pricing.
+	web = &http.Server{Handler: site, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
+	well = &http.Server{Handler: health, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
+		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4 << 10}
+	return web, well
+}
+
+// serve runs the web server on these listeners until ctx is done or one of them fails, and closes them.
+// It calls stop, which ends ctx, as soon as it begins to stop.
+func serve(ctx context.Context, stop context.CancelFunc, app *wire.App, siteLn, healthLn net.Listener) error {
+	handler, err := app.Web()
+	if err != nil {
+		return errors.Join(err, siteLn.Close(), healthLn.Close())
+	}
+	var underWay atomic.Int64
+	counted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		underWay.Add(1)
+		defer underWay.Add(-1)
+		handler.ServeHTTP(w, r)
+	})
+	web, well := newServers(counted, app.Health())
+
+	kept := make(chan struct{})
+	go func() { app.Run(ctx); close(kept) }()
+	served := make(chan error, 2)
+	go func() { served <- web.Serve(siteLn) }()
+	go func() { served <- well.Serve(healthLn) }()
+	app.Log.Info("serving", "site", app.Config.Site)
+
+	select {
+	case <-ctx.Done():
+		err = nil
+	case err = <-served:
+		err = fmt.Errorf("a server stopped: %w", err)
+	}
+	stop()
+	closing, done := stopWithin(ctx, requestWait)
+	defer done()
+	draining, over := stopWithin(ctx, drainWait)
+	defer over()
+	if web.Shutdown(closing) != nil {
+		if n := underWay.Load(); n > 0 {
+			app.Log.Warn("stopping with calls still under way", "calls", n)
+		}
+		_ = web.Close()
+	}
+	if well.Shutdown(closing) != nil {
+		_ = well.Close()
+	}
+	// The sweep may be stuck on a record: drain first, and give up on the sweep at the same deadline.
+	drain(draining, app)
+	select {
+	case <-kept:
+	case <-draining.Done():
+	}
+	app.Log.Info("stopped")
+	return err
+}
+
+// drain waits for sign-ins being renewed to be stored: Wolt may already have retired the old one.
+func drain(ctx context.Context, app *wire.App) {
+	if err := app.Sessions.Drain(ctx); err != nil {
+		app.Log.Error("stopping while a sign-in is still being renewed: that account may need linking again", "err", err)
+	}
+}
+
+// health asks the running server, for the image's health check, which has no shell to do it with.
+func health(ctx context.Context, address string) error {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the server answered %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// healthURL is where the health listener is, as the server's own setting names it.
+func healthURL(listen string) string {
+	if listen == "" {
+		listen = "127.0.0.1:8081"
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "http://" + listen + "/health"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/health"
+}
+
+// local wires the one-account mode and runs fn. The key file must already exist.
+// A saved account that will not open is refused, and nothing is written.
+func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) error {
+	cfg, err := config.Load(config.Local)
+	if err != nil {
+		return fmt.Errorf("the settings are not all right:\n%w", err)
+	}
+	if err := keyLost(cfg); err != nil {
+		return err
+	}
+	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions, Stop: ctx.Done()})
+	if err != nil {
+		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("%w: run wolt-mcp link first", err)
+		}
+		return err
+	}
+	// Create would set an unreadable record aside and start an empty one, losing the orders it remembers.
+	if err := canOpen(cfg, app.Store); err != nil {
+		return err
+	}
+	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
+		return err
+	}
+	// The drain's deadline counts from the stop, or from the end of the command when nothing stopped it.
+	draining, over := context.WithCancel(context.WithoutCancel(ctx))
+	onSecondSignal(ctx, over)
+	limit := func() { time.AfterFunc(drainWait, over) }
+	unhook := context.AfterFunc(ctx, limit)
+	defer func() {
+		if unhook() {
+			limit()
+		}
+		drain(draining, app)
+		over()
+	}()
+	return fn(app)
+}
+
+// canOpen refuses a saved account that cannot be read. None yet is fine.
+func canOpen(cfg config.Config, store *accounts.Store) error {
+	_, err := store.Get(accounts.LocalID)
+	switch {
+	case errors.Is(err, accounts.ErrUnreadable):
+		return cannotOpen(cfg, "the key file does not match the saved account, or the account file is damaged: put the right key back")
+	case errors.Is(err, accounts.ErrNotFound):
+		return nil
+	}
+	return err
+}
+
+// recordFile is where the store keeps the local account.
+func recordFile(cfg config.Config) string {
+	return filepath.Join(cfg.DataDir, "accounts", accounts.LocalID+".json")
+}
+
+// cannotOpen says why the saved account is unusable and what starting again costs.
+func cannotOpen(cfg config.Config, why string) error {
+	return fmt.Errorf("%s. Moving %s away starts again, but also forgets any order whose outcome is unclear, "+
+		"so you could pay twice: check the Wolt app first", why, recordFile(cfg))
+}
+
+// keyLost refuses a missing key file while an account saved with it is still there.
+func keyLost(cfg config.Config) error {
+	if _, err := os.Stat(cfg.KeyFile); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	switch _, err := os.Stat(recordFile(cfg)); {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	}
+	return cannotOpen(cfg, "the key file "+cfg.KeyFile+" is missing and there is a saved account: put the key file back")
+}
+
+// stdio serves the tools. Local mode has no site, so the server's own setting is the person's opt-in,
+// and only the server writes it: another command's environment must not change it under a running one.
+func stdio(ctx context.Context, app *wire.App) error {
+	if err := app.Store.Update(accounts.LocalID, func(r *accounts.Record) error {
+		r.Settings.Ordering = app.Config.Ordering
+		return nil
+	}); err != nil {
+		var held *accounts.HeldError
+		if errors.As(err, &held) {
+			return fmt.Errorf("the server did not start, because WOLT_MCP_ORDERING is on and %w. "+
+				"To use baskets now, start it with WOLT_MCP_ORDERING off", err)
+		}
+		return err
+	}
+	served := make(chan error, 1)
+	go func() { served <- mcp.RunStdio(ctx, app.Deps) }()
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+	// A stop waits for the calls under way, but not so long that a client kills the process before the drain.
+	// A call left behind is cut off when the process ends, so an order being sent stays recorded as such.
+	waiting, done := stopWithin(ctx, requestWait)
+	defer done()
+	select {
+	case err := <-served:
+		return err
+	case <-waiting.Done():
+		app.Log.Warn("stopping with calls still under way")
+		return ctx.Err()
+	}
+}
+
+// link reads one sign-in link or refresh cookie from in, never from the arguments, which others can see.
+func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) error {
+	cfg, err := config.Load(config.Local)
+	if err != nil {
+		return fmt.Errorf("the settings are not all right:\n%w", err)
+	}
+	if err := keyLost(cfg); err != nil {
+		return err
+	}
+	if _, err := os.Stat(cfg.KeyFile); errors.Is(err, os.ErrNotExist) {
+		if err := vault.GenerateKeyFile(cfg.KeyFile); err != nil {
+			return err
+		}
+	}
+	// The sign-in value works once only: find a bad key or data folder before asking for it, not after.
+	early := cfg
+	early.Ordering = false // nothing about orders is touched before the paste
+	checked, err := wire.New(early, wire.Options{Log: log})
+	if err != nil {
+		return err
+	}
+	if err := canOpen(cfg, checked.Store); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(out, "Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it."); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(out, "Prefer the sign-in link: it gives this server a sign-in of its own. A pasted cookie uses up that browser's sign-in: close Wolt there and do not open it again in that browser, or Wolt may end this link."); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(out, "Paste the sign-in link, or the value of the __wrtoken cookie, then press Enter and Ctrl-D."); err != nil {
+		return err
+	}
+	// Said only while nothing has been sent: after that, a stop cannot tell whether the account was linked.
+	unlinked := func() { _, _ = fmt.Fprintln(out, "Stopped. No account was linked.") }
+	text, err := readInput(ctx, in)
+	if ctx.Err() != nil {
+		unlinked()
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	pasted := strings.TrimSpace(string(text))
+	if pasted == "" {
+		return errors.New("paste the sign-in link, or the value of the __wrtoken cookie, on standard input")
+	}
+	return local(ctx, log, func(app *wire.App) error {
+		if err := ctx.Err(); err != nil {
+			unlinked()
+			return err
+		}
+		do := app.Sessions.LinkWithCookie
+		if strings.HasPrefix(pasted, "https://") {
+			do = app.Sessions.LinkWithSignInLink
+		}
+		if _, err := fmt.Fprintln(out, "Waiting for Wolt..."); err != nil {
+			return err
+		}
+		// The exchange goes on through a stop, so say why the command has not ended yet.
+		told := make(chan struct{})
+		unhook := context.AfterFunc(ctx, func() {
+			defer close(told)
+			_, _ = fmt.Fprintln(out, "The command will stop when Wolt has answered: the sign-in value works once only.")
+		})
+		err := do(ctx, accounts.LocalID, pasted, nil)
+		if !unhook() {
+			<-told
+		}
+		msg := "linked"
+		switch {
+		case errors.Is(err, accounts.ErrLinkUnchecked):
+			msg = "linked, but Wolt could not be reached to check it"
+		case err != nil:
+			return err
+		}
+		_, err = fmt.Fprintln(out, msg)
+		return err
+	})
+}
+
+// readInput reads what link is given, and gives up when ctx is done: a read under way cannot be interrupted.
+func readInput(ctx context.Context, in io.Reader) ([]byte, error) {
+	var text []byte
+	var err error
+	read := make(chan struct{})
+	go func() {
+		text, err = io.ReadAll(io.LimitReader(in, maxInput))
+		close(read)
+	}()
+	select {
+	case <-read:
+		return text, err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// set changes the local account's choices; with no id, address and card list what can be chosen.
+func set(ctx context.Context, app *wire.App, args []string, out io.Writer) error {
+	s := app.Sessions
+	switch {
+	case args[0] == "address" && len(args) == 1:
+		ch, err := s.Addresses(ctx, accounts.LocalID)
+		if err != nil {
+			return err
+		}
+		for _, a := range ch.Addresses {
+			mark := " "
+			if a.ID == ch.ChosenID {
+				mark = "*"
+			}
+			_, _ = fmt.Fprintf(out, "%s %s  %s %s\n", mark, a.ID, a.Name, a.Label)
+		}
+		return nil
+	case args[0] == "address" && len(args) == 2:
+		return s.ChooseAddress(ctx, accounts.LocalID, args[1])
+	case args[0] == "card" && len(args) == 1:
+		ch, err := s.Cards(ctx, accounts.LocalID)
+		if err != nil {
+			return err
+		}
+		if ch.NeedsBasket {
+			return errors.New("add something to a basket first: Wolt lists cards only for a store")
+		}
+		for _, c := range ch.Cards {
+			mark := " "
+			if c.ID == ch.ChosenID {
+				mark = "*"
+			}
+			_, _ = fmt.Fprintf(out, "%s %s  %s ending %s\n", mark, c.ID, c.Scheme, c.Last4)
+		}
+		return nil
+	case args[0] == "card" && len(args) == 2:
+		return s.ChooseCard(ctx, accounts.LocalID, args[1])
+	case args[0] == "limit" && len(args) == 3:
+		cur := strings.ToUpper(args[2])
+		amount, ok := site.ParseAmount(args[1], cur)
+		if !ok {
+			return errors.New("the limit is an amount such as 25.50 and a currency such as EUR")
+		}
+		m := wolt.Money{Amount: amount, Currency: cur}
+		if err := accounts.ValidateLimit(m); err != nil {
+			return err
+		}
+		return app.Store.Update(accounts.LocalID, func(r *accounts.Record) error {
+			r.Settings.Limit = &m
+			return nil
+		})
+	}
+	return errors.New(usage)
+}

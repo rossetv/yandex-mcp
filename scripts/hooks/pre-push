@@ -1,0 +1,21 @@
+#!/bin/sh
+# Runs the checks, then looks for secrets in the commits that are about to leave. Git gives this
+# hook the remote's name and, on stdin, one line for each ref pushed.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+remote="$1"
+zero=0000000000000000000000000000000000000000
+refs="$(cat)"
+
+make check
+
+printf "%s\n" "$refs" | while read -r _ local_sha _ remote_sha; do
+	[ "$local_sha" = "$zero" ] && continue
+	# The remote's commit may be missing here, as when forcing over a branch never fetched.
+	if [ "$remote_sha" = "$zero" ] || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+		range="$local_sha --not --remotes=$remote"
+	else
+		range="$remote_sha..$local_sha"
+	fi
+	scripts/hooks/scan "$range"
+done

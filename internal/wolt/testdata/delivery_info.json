@@ -1,0 +1,55 @@
+{
+  "results": [
+    {
+      "alias": "Home",
+      "id": "927c76a4ada7c8ed0fa75d89",
+      "is_verified": false,
+      "label_type": "home",
+      "location": {
+        "address": "Esimerkkikatu 12 A 7, 00100 Helsinki",
+        "address_form_data": {
+          "additional_instructions": null,
+          "apartment": "7",
+          "apartment_entrance_door_code": false,
+          "apartment_entrance_door_is_open": false,
+          "apartment_entrance_doorbell_intercom": true,
+          "apartment_entrance_other": false,
+          "building_name": "",
+          "company_name": null,
+          "dropoff_at_office": false,
+          "dropoff_at_reception": false,
+          "entrance": "A",
+          "entrance_door_code": null,
+          "entrance_intercom_name": "Example",
+          "floor": "2",
+          "name_number_on_door": null,
+          "other_address_details": null
+        },
+        "city": "Helsinki",
+        "country": "FIN",
+        "drone_info": null,
+        "google_place_coordinates": {
+          "coordinates": [
+            24.9384,
+            60.1699
+          ],
+          "type": "Point"
+        },
+        "location_type": "apartment",
+        "override_google_place_coordinates": false,
+        "postcode": "00100",
+        "robot_info": null,
+        "user_coordinates": {
+          "coordinates": [
+            24.9384,
+            60.1699
+          ],
+          "type": "Point"
+        }
+      },
+      "phone_number": "+358400000000",
+      "user_id": "2c1432543ea69e3d9e17e790",
+      "version": "v2"
+    }
+  ]
+}

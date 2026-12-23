@@ -1,0 +1,2 @@
+{"results": {"amount": 3190, "currency": "EUR", "client_pre_estimate": "25-35", "status": "received",
+  "id": {"$oid": "abcdef012345678901234567"}, "payment_method_type": "card", "venue": "ffeeddccbbaa998877665544"}}

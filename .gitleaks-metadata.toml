@@ -1,0 +1,14 @@
+title = "wolt-mcp commit metadata"
+
+[extend]
+# Inherits the default rules and every custom rule and allowlist from .gitleaks.toml.
+path = ".gitleaks.toml"
+
+# Git identity fields are public commit metadata, not secrets, so only the email-address rule is
+# turned off for them; the other rules still check them for tokens and keys. Commit
+# messages and file contents are scanned with .gitleaks.toml, where the email-address rule runs.
+[[rules]]
+id = "email-address"
+description = "email address, not checked in git identity fields"
+regex = '''\b\B'''
+keywords = ["@"]

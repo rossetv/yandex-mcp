@@ -1,0 +1,29 @@
+{
+  "orders": [
+    {
+      "purchase_id": "a1f0c2d3e4b5968778695a4b",
+      "timestamp": "14/03/2027, 19:05",
+      "total": "EUR24.30",
+      "status": {"value": "In progress", "style": "LIME"},
+      "telemetry": {"end_amount": 2430, "order_status_type": "IN_PROGRESS"},
+      "call_to_action": {"enabled": true, "link": "ORDER_TRACKING", "value": "Track order"},
+      "user_id": "u-1",
+      "items": [
+        {"id": "8d3adf81d8bd50a1bfaf646f", "name": "Whole milk 1 l", "count": 2, "end_amount": 298, "is_available": true},
+        {"id": "5e7d0e5b5d71701d3c17a4ee", "name": "Rye bread, 400 g", "count": 1, "end_amount": 275, "is_available": true}
+      ],
+      "venue": {"id": "8103c4446a50ecfeeda48265", "slug": "northside-market", "name": "Northside Market", "city": "Helsinki", "country": "FIN"}
+    },
+    {
+      "purchase_id": "b2e1d3c4f5a6978869584a3b",
+      "timestamp": "02/03/2027, 12:40",
+      "total": "EUR9.80",
+      "status": {"value": "Delivered", "style": "GREY"},
+      "telemetry": {"end_amount": 980, "order_status_type": "DELIVERED"},
+      "call_to_action": {"enabled": true, "link": "REORDER", "value": "Order again"},
+      "items": [{"id": "0f6c1e2b9a8d47c3b5e1a2d4", "name": "Sparkling water 0.5 l", "count": 6, "end_amount": 594, "is_available": true}],
+      "venue": {"id": "415423f56be2c870389b5259", "slug": "corner-grocer", "name": "Corner Grocer", "city": "Helsinki", "country": "FIN"}
+    }
+  ],
+  "next_page_token": null
+}

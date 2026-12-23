@@ -1,0 +1,178 @@
+{{define "page.html"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Wolt for Claude</title>
+<link rel="stylesheet" href="/static/site.css">
+<script src="/static/browser.js" defer></script>
+</head>
+<body>
+<main class="screen">
+{{with .Email}}<p class="who">Signed in as {{.}}</p>{{end}}
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{if eq .State "unlinked"}}{{template "unlinked" .}}
+{{else if eq .State "linked"}}{{template "linked" .}}
+{{else if eq .State "expired"}}{{template "expired" .}}
+{{else if eq .State "full"}}
+<h1>No room for another account</h1>
+<p>This server is full. Ask whoever runs it to make room.</p>
+{{else}}
+<h1>Something went wrong</h1>
+<p>The page could not be shown. Try again in a moment.</p>
+{{end}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "unlinked"}}
+<h1>Link your Wolt account</h1>
+<p><span class="pill warn">Not linked</span></p>
+{{template "steps"}}
+{{template "linkform" .}}
+{{end}}
+
+{{define "steps"}}<ol class="steps">
+<li>Open <b>wolt.com</b> and ask for a sign-in email.</li>
+<li>In the email, <b>copy</b> the sign-in link. Don't open it.</li>
+<li>Paste it here.</li>
+</ol>
+<p>Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it.</p>{{end}}
+
+{{define "screen"}}<input type="hidden" name="screen_width">
+<input type="hidden" name="screen_height">
+<input type="hidden" name="colour_depth">
+<input type="hidden" name="tz_offset">
+<input type="hidden" name="tz_name">{{end}}
+
+{{define "linkform"}}
+<form method="post" action="/link" autocomplete="off">
+<label for="link">Sign-in link</label>
+<input id="link" name="link" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="https://wolt.com/en/me/magic_login?token=…">
+{{template "screen"}}
+<button class="btn p" type="submit">{{if eq .State "expired"}}Link again{{else}}Link account{{end}}</button>
+</form>
+<details{{if .CookieOpen}} open{{end}}>
+<summary>Other way: paste the <code>__wrtoken</code> cookie from a browser signed in to Wolt.</summary>
+<p class="cap">Prefer the sign-in link: it gives this server a sign-in of its own.</p>
+<form method="post" action="/cookie" autocomplete="off">
+<label for="cookie">Cookie value</label>
+<input id="cookie" name="cookie" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
+{{template "screen"}}
+<button class="btn" type="submit">Link with cookie</button>
+</form>
+<p class="cap">This uses up that browser's sign-in. Close Wolt there and do not open it again in that browser, or Wolt may end this link.</p>
+</details>
+{{end}}
+
+{{define "expired"}}
+<h1>Wolt account</h1>
+<p><span class="pill bad">Sign-in expired</span></p>
+<p>Wolt ended this sign-in. Claude can't reach your baskets until you link again. Your baskets on Wolt are untouched.</p>
+{{template "steps"}}
+{{template "linkform" .}}
+{{end}}
+
+{{define "linked"}}
+<h1>Wolt account</h1>
+<p><span class="pill ok">Linked</span> · last used {{.LastUsed}}</p>
+
+<section>
+{{if .AddressGone}}<p class="notice">The address you chose is no longer saved in your Wolt account.</p>{{end}}
+{{if .NoAddress}}<p class="cap">Your Wolt account has no saved address. Add one in Wolt.</p>{{end}}
+{{if .Addresses}}
+<form method="post" action="/address">
+<label for="address_id">Deliver to</label>
+<select id="address_id" name="address_id" required>
+{{if .AddressUnset}}<option value="" disabled selected>Choose an address</option>{{end}}
+{{range .Addresses}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
+</select>
+<button class="btn" type="submit">Save</button>
+</form>
+{{else if .AddressName}}<p>Deliver to: <b>{{.AddressName}}</b></p>
+{{end}}
+{{if .AddressError}}<p class="cap">Wolt's saved addresses can't be read right now.</p>{{end}}
+</section>
+
+<section>
+<h2>Browser</h2>
+{{if .UserAgent}}<p>Wolt sees Claude as this browser:</p>
+<div class="field">{{.UserAgent}}</div>
+<p class="cap">{{.BrowserLine}}</p>
+{{if .Elsewhere}}<p class="cap">You are in a different browser, or a newer version of this one, right now.</p>{{end}}
+{{else}}<p>No browser is recorded yet, so Wolt sees a standard one.</p>
+{{end}}
+<form method="post" action="/browser">
+{{template "screen"}}
+<button class="btn{{if not .UserAgent}} p{{end}}" type="submit">Use the browser I&#39;m in now</button>
+</form>
+{{if .DeviceSaved}}<p>Orders carry the device id of your browser, saved {{.DeviceSaved}}.</p>
+<form method="post" action="/device">
+<button class="btn" type="submit" name="do" value="forget">Forget device id</button>
+</form>
+{{else if .Ordering}}<details{{if .DeviceOpen}} open{{end}}>
+<summary>Optional: paste the <code>ravelinDeviceId</code> cookie from a browser where you order on Wolt.</summary>
+<form method="post" action="/device" autocomplete="off">
+<label for="device">Cookie value</label>
+<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="rjs-…">
+<p class="cap">Wolt's payment check knows that browser by this id. Without it, orders carry an id made on this server.</p>
+<p class="cap">Paste it only from a browser where you use this same Wolt account. Orders from this server and from that browser then look like one device to Wolt's payment check, so its distrust of one reaches the other.</p>
+<button class="btn" type="submit" name="do" value="save">Save device id</button>
+</form>
+</details>
+{{end}}
+</section>
+
+{{if .Ordering}}
+<section>
+<h2>Ordering</h2>
+{{range .Blocked}}<p class="notice">Ordering at store {{.}} is on hold: an earlier order there may have gone through. Ask Claude to settle it with <code>resolve_order</code>.</p>
+{{end}}
+{{if .CheckHistory}}<p class="notice">Check your Wolt order history before you turn ordering on: an earlier record on this server could not be read, so an order you made here before may have gone through.</p>{{end}}
+{{if .CardGone}}<p class="notice">The card you chose{{with .CardLabel}}, {{.}}{{end}} can&#39;t be used any more.</p>{{end}}
+{{if .Cards}}
+<form method="post" action="/card">
+<label for="card_id">Pay with</label>
+<select id="card_id" name="card_id"{{if .CardUnset}} required{{end}}>
+{{if .CardUnset}}<option value="" disabled selected>Choose a card</option>{{end}}
+{{if .DefaultCard}}<option value=""{{if .CardDefault}} selected{{end}}>Wolt's default card</option>{{end}}
+{{range .Cards}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
+</select>
+<button class="btn" type="submit">Save</button>
+</form>
+{{else if .NoCard}}<p class="cap">Your Wolt account has no card that can be used. Add one in Wolt before Claude can order.</p>
+{{else}}
+{{if .CardLabel}}<p>Pay with: <b>{{.CardLabel}}</b></p>{{end}}
+{{if .CardsNeedBasket}}<p class="cap">Wolt lists cards only for a basket. Add a basket to change the card.</p>{{end}}
+{{if .CardsError}}<p class="cap">Wolt's saved cards can't be read right now.</p>{{end}}
+{{end}}
+
+<form method="post" action="/ordering">
+<p>Ordering by Claude is <b>{{if .OrderingOn}}on{{else}}off{{end}}</b>.</p>
+{{if .OrderingOn}}<button class="btn" type="submit" name="ordering" value="off">Turn ordering off</button>
+{{else}}<button class="btn" type="submit" name="ordering" value="on">Turn ordering on</button>{{end}}
+</form>
+
+<form method="post" action="/limit">
+<label for="limit">Limit for one order</label>
+<div class="row">
+<input id="limit" name="limit" inputmode="decimal" required autocomplete="off" value="{{.LimitValue}}" placeholder="25.00">
+<input id="currency" name="currency" aria-label="Currency" required maxlength="3" size="4" autocomplete="off" autocapitalize="characters" value="{{.CurrencyValue}}" placeholder="EUR">
+</div>
+{{if not .Limit}}<p class="cap">No limit is set, so ordering is refused until you set one.</p>{{end}}
+<button class="btn" type="submit">Save limit</button>
+</form>
+</section>
+{{end}}
+
+<section>
+<p>Claude connector URL:</p>
+<div class="field">{{.URL}}</div>
+<p class="cap">In Claude: Settings → Connectors → Add custom connector, paste the URL.</p>
+</section>
+
+<form method="post" action="/unlink">
+<button class="btn" type="submit">Unlink Wolt account</button>
+</form>
+{{end}}

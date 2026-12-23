@@ -1,0 +1,11 @@
+/bin/
+/data/
+/secrets/
+wolt_mcp_key
+*.key
+*.pem
+*.db
+*.db-*
+.env
+.DS_Store
+/.claude/

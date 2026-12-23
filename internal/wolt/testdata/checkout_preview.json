@@ -1,0 +1,325 @@
+{
+  "is_age_verification_required": false,
+  "use_address_matching_for_age_verification": false,
+  "is_drone_delivery_supported": false,
+  "is_robot_delivery_supported": false,
+  "payable_amount": 1036,
+  "checkout_rows": [
+    {
+      "template": "fees_explanation_row",
+      "headline": "How fees work",
+      "sections": [
+        {
+          "template": "section",
+          "title": "Delivery fee",
+          "body": "We calculate delivery fees based on the venue you order from and your location. The delivery fee for this venue is €2.49."
+        },
+        {
+          "template": "section",
+          "title": "Small order fee",
+          "body": "We only add a small order surcharge if your order subtotal is less than the €10.00 minimum."
+        }
+      ]
+    },
+    {
+      "template": "amount_row",
+      "label": "Item subtotal",
+      "amount": {
+        "amount": 528,
+        "formatted_amount": "€5.28",
+        "reason": null
+      },
+      "original_amount": {
+        "amount": 596,
+        "formatted_amount": "€5.96",
+        "reason": null
+      },
+      "description": null,
+      "info_bubble": null,
+      "discount": null,
+      "display_as_free": false,
+      "style": "default",
+      "icon": null,
+      "has_animation": false
+    },
+    {
+      "template": "amount_row",
+      "label": "Bag",
+      "amount": {
+        "amount": 10,
+        "formatted_amount": "€0.10",
+        "reason": null
+      },
+      "original_amount": null,
+      "description": null,
+      "info_bubble": null,
+      "discount": null,
+      "display_as_free": false,
+      "style": "default",
+      "icon": null,
+      "has_animation": false
+    },
+    {
+      "template": "amount_row",
+      "label": "Small order fee",
+      "amount": {
+        "amount": 150,
+        "formatted_amount": "€1.50",
+        "reason": null
+      },
+      "original_amount": null,
+      "description": null,
+      "info_bubble": null,
+      "discount": null,
+      "display_as_free": false,
+      "style": "default",
+      "icon": null,
+      "has_animation": false
+    },
+    {
+      "template": "amount_row",
+      "label": "Service fee",
+      "amount": {
+        "amount": 99,
+        "formatted_amount": "€0.99",
+        "reason": null
+      },
+      "original_amount": null,
+      "description": null,
+      "info_bubble": null,
+      "discount": null,
+      "display_as_free": false,
+      "style": "default",
+      "icon": null,
+      "has_animation": false
+    },
+    {
+      "template": "amount_row",
+      "label": "Delivery (1.8 km)",
+      "amount": {
+        "amount": 249,
+        "formatted_amount": "€2.49",
+        "reason": null
+      },
+      "original_amount": null,
+      "description": null,
+      "info_bubble": null,
+      "discount": null,
+      "display_as_free": false,
+      "style": "default",
+      "icon": null,
+      "has_animation": false
+    },
+    {
+      "template": "amount_row",
+      "label": "Total",
+      "amount": {
+        "amount": 1036,
+        "formatted_amount": "€10.36",
+        "reason": null
+      },
+      "original_amount": null,
+      "description": null,
+      "info_bubble": null,
+      "discount": null,
+      "display_as_free": false,
+      "style": "bold",
+      "icon": null,
+      "has_animation": false
+    }
+  ],
+  "telemetry": {
+    "delivery_price": 249,
+    "service_fee": 99,
+    "small_order_fee": 150,
+    "delivery_price_before_user_promotions": 249,
+    "service_fee_before_user_promotions": 99,
+    "is_free_wolt_plus_delivery": false
+  },
+  "purchase_validation": {
+    "end_amount": 1036,
+    "delivery_price": 249,
+    "credits_amount": null,
+    "use_token": null,
+    "bag_fee": 10,
+    "end_amount_rounding": null,
+    "wolt_loyalty_currency_amount_converted": null,
+    "discounts": [],
+    "surcharges": [],
+    "priority_delivery_fee": null,
+    "time_slot_order_discount": null,
+    "offers": []
+  },
+  "purchasing_disabled": null,
+  "wolt_loyalty_program": null,
+  "use_backend_pricing_for_shadowing_only": false,
+  "toast": null,
+  "toasts": [
+    {
+      "text": "Orders below €10.00 include a small order fee",
+      "type": "SMALL_ORDER_FEE"
+    }
+  ],
+  "wolt_plus": {
+    "cart": null,
+    "is_free_trial_eligible": false,
+    "banner_variant": null
+  },
+  "payment_breakdown": {
+    "total": {
+      "amount": 1036,
+      "formatted_amount": "€10.36",
+      "reason": null
+    },
+    "unallocated": {
+      "amount": 0,
+      "formatted_amount": "€0.00",
+      "reason": null
+    },
+    "parts": [
+      {
+        "amount": {
+          "amount": 1036,
+          "formatted_amount": "€10.36",
+          "reason": null
+        },
+        "payment_method": {
+          "id": "b540271217ffaf7e498eea3899c144bc",
+          "type": "card"
+        }
+      }
+    ]
+  },
+  "payment_method_banner": null,
+  "tip_config": {
+    "allow_custom_tip": true,
+    "min_amount": 100,
+    "max_amount": 2000,
+    "tip_amounts": [
+      100,
+      200,
+      300
+    ],
+    "tip_options": [
+      {
+        "amount": 0,
+        "amount_label": "€0",
+        "percentage": null,
+        "percentage_label": null,
+        "is_popular": false
+      },
+      {
+        "amount": 100,
+        "amount_label": "€1",
+        "percentage": null,
+        "percentage_label": null,
+        "is_popular": false
+      },
+      {
+        "amount": 200,
+        "amount_label": "€2",
+        "percentage": null,
+        "percentage_label": null,
+        "is_popular": false
+      },
+      {
+        "amount": 300,
+        "amount_label": "€3",
+        "percentage": null,
+        "percentage_label": null,
+        "is_popular": false
+      }
+    ]
+  },
+  "delivery_configs": [
+    {
+      "label": "Standard",
+      "description": null,
+      "tag": null,
+      "method": "homedelivery",
+      "schedule": "standard",
+      "estimate": {
+        "label": "30-40 min",
+        "min": 30,
+        "mean": 35,
+        "max": 40
+      },
+      "price": {
+        "price": {
+          "amount": 249,
+          "formatted_amount": "€2.49",
+          "reason": null
+        },
+        "original_price": null,
+        "price_style": "highlight_default",
+        "price_icon": null
+      },
+      "tso_schedule": null,
+      "info_banner": null,
+      "info_modal_body": null
+    },
+    {
+      "label": "Schedule",
+      "description": null,
+      "tag": null,
+      "method": "homedelivery",
+      "schedule": "time_slot",
+      "estimate": {
+        "label": "",
+        "min": 0,
+        "mean": 0,
+        "max": 0
+      },
+      "price": {
+        "price": {
+          "amount": 199,
+          "formatted_amount": "€1.99",
+          "reason": null
+        },
+        "original_price": null,
+        "price_style": "highlight_green",
+        "price_icon": null
+      },
+      "tso_schedule": [
+        {
+          "day": "Tomorrow",
+          "day_short": "Tomorrow",
+          "time_slots": [
+            {
+              "time_slot_start": "2026-12-22T09:00:00+02:00",
+              "time_slot_end": "2026-12-22T10:00:00+02:00",
+              "time_slot_formatted": "09:00–10:00",
+              "discount": null
+            }
+          ]
+        }
+      ],
+      "info_banner": null,
+      "info_modal_body": null
+    }
+  ],
+  "offers": {
+    "selectable": [],
+    "applied": [],
+    "split_payments_credits_disclaimer_text": null
+  },
+  "stackable_credits": {
+    "total": {
+      "amount": 0,
+      "formatted_amount": "€0.00",
+      "reason": null
+    },
+    "breakdown": null
+  },
+  "id": "3827f5c818faa135bfcae92262d6f868",
+  "autonomous_delivery": null,
+  "b2b_details": null,
+  "mosaic_checkout_rows_page": null,
+  "call_to_action": {
+    "value": "Continue",
+    "style": "DEFAULT",
+    "enabled": true,
+    "link": "GO_TO_INTERSTITIAL",
+    "variant": "PRIMARY"
+  }
+}

@@ -1,0 +1,172 @@
+{
+  "baskets": [
+    {
+      "id": "fe7c7f2ff9b581bf08ae20e2",
+      "user_id": "2c1432543ea69e3d9e17e790",
+      "total": "€5.28",
+      "venue": {
+        "id": "8103c4446a50ecfeeda48265",
+        "name": "Northside Market",
+        "slug": "northside-market",
+        "country": "FIN",
+        "city_slug": "helsinki",
+        "language": "en",
+        "product_line": "grocery",
+        "image": {
+          "url": "https://imageproxy.wolt.com/mes-image/97eae9f4-94fe-33f4-447c-c9c730c722f9/3a68e73a-78d9-43bc-17c2-a5ca67d8ef0b",
+          "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+        },
+        "open_status": null,
+        "delivery_status": null,
+        "available": true
+      },
+      "items": [
+        {
+          "id": "8d3adf81d8bd50a1bfaf646f",
+          "name": "Whole milk 1 l",
+          "image": {
+            "url": "https://wolt-menu-images-cdn.wolt.com/menu-images/29493b16415769ea94889509/8f7aafdc-e4be-5bf9-e094-afb1d117db8f.jpeg",
+            "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+          },
+          "is_available": true,
+          "count": 2,
+          "options": null,
+          "price": 298,
+          "substitution_settings": {
+            "is_allowed": true,
+            "comment": null
+          },
+          "weighted_item_info": null
+        },
+        {
+          "id": "975728d07beab410c9a8a69b",
+          "name": "Red apples, kg",
+          "image": {
+            "url": "https://wolt-menu-images-cdn.wolt.com/menu-images/a87103cb2a370f165d58a4a7/5bf6fa2b-6f1a-9d7e-2624-3bafacdcbebc.jpeg",
+            "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+          },
+          "is_available": true,
+          "count": 1,
+          "options": null,
+          "price": 230,
+          "substitution_settings": {
+            "is_allowed": true,
+            "comment": null
+          },
+          "weighted_item_info": {
+            "count": 1,
+            "purchased_weight_in_grams": 700
+          }
+        },
+        {
+          "id": "38c97565b7f874e87725a726",
+          "name": "Apple juice 1 l",
+          "image": {
+            "url": "https://wolt-menu-images-cdn.wolt.com/menu-images/55dea4aa72030f723d38020e/9f5a8cdb-db93-958c-9e4c-9ddc5d29b652.jpeg",
+            "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+          },
+          "is_available": false,
+          "count": 1,
+          "options": null,
+          "price": 249,
+          "substitution_settings": {
+            "is_allowed": true,
+            "comment": null
+          },
+          "weighted_item_info": null
+        }
+      ],
+      "timestamp_updated": 1797865304,
+      "expiry_notice": null,
+      "item_availability_notice": null,
+      "add_items_call_to_action": {
+        "value": "Add more items",
+        "style": {
+          "type": "SECONDARY",
+          "icon": "DEFAULT"
+        },
+        "enabled": true
+      },
+      "basket_call_to_action": {
+        "value": "Go to checkout",
+        "style": {
+          "type": "PRIMARY",
+          "icon": "DEFAULT"
+        },
+        "link": "GO_TO_CHECKOUT",
+        "enabled": true
+      },
+      "telemetry": {
+        "venue_estimates": null,
+        "basket_creation_time": 1797863887,
+        "basket_total": 528
+      }
+    },
+    {
+      "id": "adc0e9d3408e91fcbeb12b4a",
+      "user_id": "2c1432543ea69e3d9e17e790",
+      "total": "€1.89",
+      "venue": {
+        "id": "415423f56be2c870389b5259",
+        "name": "Corner Grocer",
+        "slug": "corner-grocer",
+        "country": "FIN",
+        "city_slug": "helsinki",
+        "language": "en",
+        "product_line": "grocery",
+        "image": {
+          "url": "https://imageproxy.wolt.com/mes-image/691dffb3-0eb7-4c17-5031-ea1bf8878808/060b5bed-3170-60ef-1850-28d4c3dedf14",
+          "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+        },
+        "open_status": null,
+        "delivery_status": null,
+        "available": true
+      },
+      "items": [
+        {
+          "id": "3067f7b51f1016be633e471e",
+          "name": "Lager beer 0.5 l can",
+          "image": {
+            "url": "https://wolt-menu-images-cdn.wolt.com/menu-images/bdc649f41eea2dd4b3c7484a/797d4683-eb6c-9455-f70e-e4d0bfd7be02.jpeg",
+            "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+          },
+          "is_available": true,
+          "count": 1,
+          "options": null,
+          "price": 189,
+          "substitution_settings": {
+            "is_allowed": true,
+            "comment": null
+          },
+          "weighted_item_info": null
+        }
+      ],
+      "timestamp_updated": 1797795865,
+      "expiry_notice": null,
+      "item_availability_notice": null,
+      "add_items_call_to_action": {
+        "value": "Add more items",
+        "style": {
+          "type": "SECONDARY",
+          "icon": "DEFAULT"
+        },
+        "enabled": true
+      },
+      "basket_call_to_action": {
+        "value": "Go to checkout",
+        "style": {
+          "type": "PRIMARY",
+          "icon": "DEFAULT"
+        },
+        "link": "GO_TO_CHECKOUT",
+        "enabled": true
+      },
+      "telemetry": {
+        "venue_estimates": null,
+        "basket_creation_time": 1797788728,
+        "basket_total": 189
+      }
+    }
+  ],
+  "start_after_time": null
+}
