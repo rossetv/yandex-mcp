@@ -306,6 +306,9 @@ func TestSearchAllStoresListsEachStoresMatchesWithoutClaimingToBeComplete(t *tes
 		t.Errorf("said %q", got.said)
 	}
 	wantUnmarked(t, got, "Whole milk", "Green Crate Market")
+	if !strings.Contains(got.said, "Open now: ") {
+		t.Errorf("said %q, without how many are open now", got.said)
+	}
 }
 
 func TestGetItemImagesAttachesTheDishesPicturesAndNamesUnknownIds(t *testing.T) {

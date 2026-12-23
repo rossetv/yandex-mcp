@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -111,6 +112,9 @@ func TestFindStoresListsShopsAndRestaurantsThatDeliverToTheAddress(t *testing.T)
 			t.Errorf("%s: facts missing: %+v", slug, s)
 		}
 	}
+	if want := fmt.Sprintf("Open now: %d; closed now: 1.", len(stores)-1); !strings.Contains(got.said, want) {
+		t.Errorf("said %q, want %q in it", got.said, want)
+	}
 	if *stores["tin_kettle"].Open || !*stores["green_crate"].Open {
 		t.Error("open and closed stores are told apart wrongly")
 	}
@@ -142,6 +146,15 @@ func TestFindStoresKeepsToTheKindAndSearchesByName(t *testing.T) {
 	}
 	if got := r.find(t, `{"kind":"pharmacy"}`); !got.isError {
 		t.Errorf("an unknown kind was accepted: %q", got.said)
+	}
+}
+
+func TestOpenCountsKeepTheStoresNotSaidApart(t *testing.T) {
+	t.Parallel()
+	open, shut := true, false
+	got := openCounts([]*bool{&open, &shut, nil, &open})
+	if got != "Open now: 2; closed now: 1; not said: 1." {
+		t.Errorf("%q", got)
 	}
 }
 

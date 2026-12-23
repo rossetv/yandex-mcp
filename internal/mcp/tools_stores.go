@@ -88,11 +88,35 @@ func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, err
 	if len(out.Stores) == 0 {
 		return out, "No store that delivers to the address in delivered_to matched.", nil
 	}
-	said := fmt.Sprintf("%d stores deliver to the address in delivered_to; these results are for that address.", len(out.Stores))
+	open := make([]*bool, len(out.Stores))
+	for i, s := range out.Stores {
+		open[i] = s.Open
+	}
+	said := fmt.Sprintf("%d stores deliver to the address in delivered_to; these results are for that address. %s", len(out.Stores), openCounts(open))
 	if more := len(found) - len(out.Stores); more > 0 {
 		said += fmt.Sprintf(" %d more are left out: ask by kind or name to see others.", more)
 	}
 	return out, said, nil
+}
+
+// openCounts keeps a closed store from being read as one that delivers now.
+func openCounts(open []*bool) string {
+	var yes, no, unsaid int
+	for _, o := range open {
+		switch {
+		case o == nil:
+			unsaid++
+		case *o:
+			yes++
+		default:
+			no++
+		}
+	}
+	said := fmt.Sprintf("Open now: %d; closed now: %d", yes, no)
+	if unsaid > 0 {
+		said += fmt.Sprintf("; not said: %d", unsaid)
+	}
+	return said + "."
 }
 
 // storeTime is a store's opening or closing time as Yandex Eats gives it, or "" when it is not a time.

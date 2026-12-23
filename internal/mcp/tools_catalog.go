@@ -533,7 +533,11 @@ func searchAllStores(ctx context.Context, c *Call, in searchAllIn) (any, string,
 	if len(out.Stores) == 0 {
 		return out, "It named no store with a matching item. " + said, nil
 	}
-	said = fmt.Sprintf("%d stores with matching items, each with a few of them. ", len(out.Stores)) + said
+	open := make([]*bool, len(out.Stores))
+	for i, s := range out.Stores {
+		open[i] = s.Open
+	}
+	said = fmt.Sprintf("%d stores with matching items, each with a few of them. %s ", len(out.Stores), openCounts(open)) + said
 	if more := len(found) - len(out.Stores); more > 0 {
 		said += fmt.Sprintf(" %d more stores are left out.", more)
 	}
