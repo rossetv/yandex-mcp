@@ -128,7 +128,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	case b == nil:
 		said += " The basket could not be read or shown, so look with view_baskets before changing anything again."
 	case b.Total != nil:
-		said += " Yandex Eats' whole basket comes to " + b.Total.String() + ", with delivery and fees." + warned(*b)
+		said += " Yandex Eats' whole basket comes to " + b.Total.String() + ", with delivery and fees." + underMinimum(*b) + warned(*b)
 	default:
 		said += " The basket is empty."
 	}

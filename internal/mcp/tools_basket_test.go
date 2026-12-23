@@ -112,3 +112,20 @@ func TestAStoreThatDoesNotExistIsSaidToBeNoStore(t *testing.T) {
 		t.Errorf("clear_baskets: %+v", out)
 	}
 }
+
+func TestABasketUnderTheStoresMinimumIsSaidWithItsAmounts(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	const short = "goods come to KZT 600.00, this store's minimum is KZT 2000.00, so KZT 1400.00 more is needed"
+	out, got := ask[updateOut](t, r, "update_basket", `{"store":"paper_lantern_north","lines":[{"item_id":"1001"}]}`)
+	if out.Basket.BelowMinimum != "the "+short {
+		t.Errorf("basket %+v", out.Basket)
+	}
+	wantAll(t, got.said, short)
+	_, got = ask[viewOut](t, r, "view_baskets", `{}`)
+	wantAll(t, got.said, "paper_lantern_north", short)
+	out, got = ask[updateOut](t, r, "update_basket", `{"store":"paper_lantern_north","lines":[{"item_id":"1001","quantity":4}]}`)
+	if out.Basket.BelowMinimum != "" || strings.Contains(got.said, "minimum") {
+		t.Errorf("over the minimum: %s", got.said)
+	}
+}

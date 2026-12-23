@@ -93,6 +93,21 @@ func Quote(ctx context.Context, c *yandex.Client, token string, at yandex.Point,
 	return bill, nil
 }
 
+// BelowMinimum says how far the goods are under the store's minimum order, or "" where they are not or the
+// minimum is not known. The charges do not count towards it.
+func (b Bill) BelowMinimum() string {
+	goods := yandex.Money{Currency: b.MinOrder.Currency}
+	for _, l := range b.Lines {
+		goods.Amount += l.Total.Amount
+	}
+	short := yandex.Money{Amount: b.MinOrder.Amount - goods.Amount, Currency: goods.Currency}
+	if len(b.Lines) == 0 || short.Amount <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("the goods come to %s, this store's minimum is %s, so %s more is needed",
+		moneyText(goods), moneyText(b.MinOrder), moneyText(short))
+}
+
 // cheaper is the nearest threshold above the goods at which delivery costs less than on this bill.
 func cheaper(cart yandex.Cart, thresholds []yandex.Threshold) *Saving {
 	var out *Saving

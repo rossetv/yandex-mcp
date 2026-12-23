@@ -88,10 +88,12 @@ type basketView struct {
 	Total       *Money       `json:"total,omitempty"`
 	MinOrder    *Money       `json:"minimum_order,omitempty"`
 	CheaperWith *savingView  `json:"cheaper_delivery,omitempty"`
-	Unchecked   string       `json:"not_checked,omitempty"`
-	Untrusted   basketText   `json:"untrusted"`
-	Warning     string       `json:"warning,omitempty"` // an earlier order stands in the way of paying
-	cartID      string
+	// BelowMinimum says, in our own words, how much more goods the store asks for.
+	BelowMinimum string     `json:"below_minimum,omitempty"`
+	Unchecked    string     `json:"not_checked,omitempty"`
+	Untrusted    basketText `json:"untrusted"`
+	Warning      string     `json:"warning,omitempty"` // an earlier order stands in the way of paying
+	cartID       string
 }
 
 // checkoutLink opens a store's checkout on the Yandex Eats site.
@@ -165,6 +167,7 @@ func renderBill(host string, b shop.Bill) (basketView, error) {
 		m := amount(b.MinOrder)
 		v.MinOrder = &m
 	}
+	v.BelowMinimum = b.BelowMinimum()
 	if s := b.CheaperWith; s != nil {
 		v.CheaperWith = &savingView{Spend: amount(s.Spend), DeliveryCost: amount(s.DeliveryCost)}
 	}
@@ -193,6 +196,16 @@ func warned(baskets ...basketView) string {
 		return ""
 	}
 	return fmt.Sprintf(" %d line(s) have a problem or a warning, such as sold out or a changed price: tell the person before they pay.", n)
+}
+
+// underMinimum says of each basket under its store's minimum what is missing.
+func underMinimum(baskets ...basketView) (said string) {
+	for _, b := range baskets {
+		if b.BelowMinimum != "" {
+			said += " At " + shortened(b.Slug) + " " + b.BelowMinimum + "."
+		}
+	}
+	return said
 }
 
 type viewOut struct {
@@ -226,7 +239,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	case n == 0:
 		return out, "There are no open baskets.", nil
 	default:
-		return out, fmt.Sprintf("%d open basket(s), each with Yandex Eats' own bill.", n) + warned(out.Baskets...) + orders, nil
+		return out, fmt.Sprintf("%d open basket(s), each with Yandex Eats' own bill.", n) + underMinimum(out.Baskets...) + warned(out.Baskets...) + orders, nil
 	}
 }
 

@@ -123,3 +123,21 @@ func TestOnlySoManyPricesAreRemembered(t *testing.T) {
 		t.Error(got, len(m.seen))
 	}
 }
+
+func TestTheStoresMinimumIsHeldAgainstTheGoodsAlone(t *testing.T) {
+	t.Parallel()
+	kzt := func(n int64) yandex.Money { return yandex.Money{Amount: n, Currency: "KZT"} }
+	for name, tc := range map[string]struct {
+		minimum, total, goods int64
+		want                  bool
+	}{
+		"the charges do not count": {minimum: 200000, total: 300000, goods: 150000, want: true},
+		"reached":                  {minimum: 200000, total: 300000, goods: 200000},
+		"not known":                {total: 300000, goods: 100},
+	} {
+		b := Bill{Cart: yandex.Cart{MinOrder: kzt(tc.minimum), Total: kzt(tc.total), Lines: []yandex.CartLine{{Total: kzt(tc.goods)}}}}
+		if got := b.BelowMinimum(); (got != "") != tc.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
