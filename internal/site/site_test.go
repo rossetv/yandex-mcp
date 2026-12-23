@@ -599,3 +599,12 @@ func TestTheCurrencyExamplesAreTheHostsOwn(t *testing.T) {
 		has(t, g.after(t, "/limit", url.Values{"limit": {"9"}, "currency": {"EURO"}}), true, "such as "+want+" and")
 	}
 }
+
+func TestWithNoBasketAndNoSavedCardThePageDoesNotSpeakOfChangingOne(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.cardErr = accounts.ErrNeedBasket
+	body := g.visit(t, alex, "/")
+	has(t, body, true, "Add a basket to see your cards")
+	has(t, body, false, "change the card", "Pay with")
+}

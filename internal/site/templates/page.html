@@ -105,7 +105,7 @@
 {{else if .NoCard}}<p class="cap">Your Yandex account has no card that can be used. Add one in Yandex Eats before Claude can order.</p>
 {{else}}
 {{if .CardLabel}}<p>Pay with: <b>{{.CardLabel}}</b></p>{{end}}
-{{if .CardsNeedBasket}}<p class="cap">Yandex Eats lists cards only while there is a basket. Add a basket to change the card.</p>{{end}}
+{{if .CardsNeedBasket}}<p class="cap">Yandex Eats lists cards only while there is a basket. Add a basket to {{if .CardLabel}}change the card{{else}}see your cards{{end}}.</p>{{end}}
 {{if .CardsError}}<p class="cap">Yandex Eats' saved cards can't be read right now.</p>{{end}}
 {{end}}
 
