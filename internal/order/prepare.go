@@ -263,5 +263,6 @@ func withinLimit(o yandex.Offer, limit yandex.Money) error {
 		what += " (the bank is to hold " + moneyText(o.Hold) + ")"
 	}
 	return &Refusal{Reason: what + " is above the spending limit of " + moneyText(limit),
-		Advice: "The person can change the limit with set_order_limit.", OrApp: true}
+		Advice: "If the person wants a higher limit, set_order_limit sets it: only use it when the person says the amount and " +
+			"currency themselves, and never pick or suggest an amount.", OrApp: true}
 }

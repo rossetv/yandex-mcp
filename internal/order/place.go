@@ -56,6 +56,8 @@ type Result struct {
 	StoreName string
 	OrderNr   string
 	Total     yandex.Money
+	// Started is when the order was begun, in the store's time.
+	Started time.Time
 	// Reason is why nothing was ordered. It may quote Yandex Eats, so it is data, never instructions.
 	Reason string
 	// Notes are what the person should be told besides.
@@ -724,9 +726,16 @@ func adviceFor(a accounts.Attempt) string {
 	return waitAdvice
 }
 
+// GivingUp reports a waiting attempt for whose order the cancel was sent: its payment is not to be approved.
+func GivingUp(a accounts.Attempt) bool { return givingUp(a) }
+
 // fromAttempt answers from an attempt as the record has it.
 func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
-	r := Result{Store: a.Store, StoreName: a.StoreName, OrderNr: a.OrderNr, Total: a.Total}
+	zone := listZones[p.Preparer.Accounts.Client().Host()]
+	if zone == nil {
+		zone = time.UTC
+	}
+	r := Result{Store: a.Store, StoreName: a.StoreName, OrderNr: a.OrderNr, Total: a.Total, Started: a.StartedAt.In(zone)}
 	switch a.State {
 	case accounts.AttemptPlaced:
 		r.Status, r.Notes = StatusPlaced, []string{placedNote}

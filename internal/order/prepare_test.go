@@ -203,3 +203,25 @@ func TestEachTermThatChangesIsNamed(t *testing.T) {
 		}
 	}
 }
+
+func TestTheOverLimitRefusalForbidsPickingAnAmount(t *testing.T) {
+	e := newEnv(t)
+	e.add(noodles, tea, 5)
+	limit := kzt(1)
+	e.settings(func(s *accounts.Settings) { s.Limit = &limit })
+	_, err := e.p.Prepare(ctx, person, noodles, false)
+	ref, ok := IsRefusal(err)
+	if !ok || !strings.Contains(ref.Reason, "above the spending limit") || !strings.Contains(ref.Advice, "never pick or suggest an amount") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestAnOrdersStartIsGivenInTheStoresTime(t *testing.T) {
+	e := newEnvAt(t, "eda.yandex.kz")
+	e.placed(e.quoted())
+	res, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	if _, east := res.Started.Zone(); !res.Started.Equal(noon) || east != 5*60*60 {
+		t.Fatalf("started %v", res.Started)
+	}
+}
