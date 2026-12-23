@@ -105,8 +105,13 @@ func (b Bill) BelowMinimum() string {
 	if len(b.Lines) == 0 || b.Combos || short.Amount <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("the goods come to %s, this store's minimum is %s, so %s more is needed",
-		moneyText(goods), moneyText(b.MinOrder), moneyText(short))
+	// What Yandex counts towards the minimum may be more than the goods.
+	needed := "may be needed"
+	if b.UnderMinimum {
+		needed = "is needed"
+	}
+	return fmt.Sprintf("the goods come to %s, this store's minimum is %s, so %s more %s",
+		moneyText(goods), moneyText(b.MinOrder), moneyText(short), needed)
 }
 
 // cheaper is the nearest threshold above the goods at which delivery costs less than on this bill.

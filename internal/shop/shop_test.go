@@ -547,3 +547,16 @@ func TestCombosLeftBehindAreNotAnEmptiedBasket(t *testing.T) {
 		t.Error(got, err)
 	}
 }
+
+func TestMoreIsSurelyNeededOnlyWhereYandexCountsTheBasketShort(t *testing.T) {
+	t.Parallel()
+	kzt := func(n int64) yandex.Money { return yandex.Money{Amount: n, Currency: "KZT"} }
+	b := Bill{Cart: yandex.Cart{MinOrder: kzt(200000), Lines: []yandex.CartLine{{Total: kzt(60000)}}}}
+	if said := b.BelowMinimum(); !strings.Contains(said, "1400.00 more may be needed") {
+		t.Error(said)
+	}
+	b.UnderMinimum = true
+	if said := b.BelowMinimum(); !strings.Contains(said, "1400.00 more is needed") {
+		t.Error(said)
+	}
+}
