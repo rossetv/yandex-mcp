@@ -53,6 +53,8 @@ If your Yandex account has several addresses, `bin/yandex-mcp set address` lists
 | Follow orders | `order_history`, `track_order` |
 | Order, only [if you turn it on](docs/ordering.md) | `prepare_order`, `place_order`, `check_payment`, `resolve_order`, `set_order_limit` |
 
+Claude warns you of a price that changed since a basket line was first seen. A restart or linking again forgets that first price, so a change across either goes unsaid.
+
 ## More
 
 - [Let Claude order](docs/ordering.md): off by default, and what keeps it safe
