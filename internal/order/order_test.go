@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 var noon = time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
@@ -169,7 +169,7 @@ func TestPrepareRefuses(t *testing.T) {
 			p, qs := prep(f)
 			_, err := p.Prepare(context.Background(), "acc", venue)
 			r, ok := IsRefusal(err)
-			next := "Wolt app"
+			next := "Yandex Eats app"
 			switch name {
 			case "no basket", "empty basket", "line gone", "no longer sold", "no longer sold by weight", "now sold by weight", "between two weights", "half a piece", "other pieces than weight":
 				next = "update_basket"
@@ -186,7 +186,7 @@ func TestPrepareRefuses(t *testing.T) {
 				t.Fatalf("want a refusal saying %q, got %v", next, err)
 			}
 			if strings.Contains(r.Error(), "Milk") {
-				t.Fatalf("a refusal carries a Wolt item name: %v", r)
+				t.Fatalf("a refusal carries a Yandex Eats item name: %v", r)
 			}
 			if qs.Len() != 0 {
 				t.Fatal("a refused order kept a quote")
@@ -202,7 +202,7 @@ func TestABasketWithNoCurrencyIsRefusedSayingSo(t *testing.T) {
 	f.bill = shop.Bill{}
 	p, _ := prep(f)
 	_, err := p.Prepare(context.Background(), "acc", venue)
-	refusedAs(t, err, VerbPrepare, "currency of this basket is unknown", "Wolt app")
+	refusedAs(t, err, VerbPrepare, "currency of this basket is unknown", "Yandex Eats app")
 }
 
 func TestTheOnlySavedAddressIsUsedWhenNoneIsChosen(t *testing.T) {
@@ -223,7 +223,7 @@ func TestAWeightThatCannotBeOrderedIsRefusedNamingTheLineByItsCheckedID(t *testi
 	p, _ := prep(f)
 	_, err := p.Prepare(context.Background(), "acc", venue)
 	r, ok := IsRefusal(err)
-	if !ok || !strings.Contains(r.Error(), "priced by weight") || strings.Contains(r.Error(), "Bananas") || !strings.Contains(r.Error(), "8d3adf81d8bd50a1bfaf646f") || !strings.Contains(r.Error(), "Wolt app") {
+	if !ok || !strings.Contains(r.Error(), "priced by weight") || strings.Contains(r.Error(), "Bananas") || !strings.Contains(r.Error(), "8d3adf81d8bd50a1bfaf646f") || !strings.Contains(r.Error(), "Yandex Eats app") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -240,7 +240,7 @@ func TestALineThatCannotBeOrderedIsRefusedBeforeTheLimit(t *testing.T) {
 	}
 }
 
-// Wolt takes a basket under the store's small-order amount and adds a fee to its bill.
+// Yandex Eats takes a basket under the store's small-order amount and adds a fee to its bill.
 func TestABasketThatPaysASmallOrderFeeIsPrepared(t *testing.T) {
 	f := happy()
 	f.bill.SmallOrderKnown, f.bill.SmallOrderBelow, f.bill.Short = true, eur(950), eur(50)
@@ -636,7 +636,7 @@ func TestALimitInAnotherCurrencyPointsToSettingOneThatThePersonChooses(t *testin
 	// set_order_limit refuses a currency it does not know, so it is not offered for one.
 	f.bill.Checkout.Total, f.bill.Checkout.Payable = wolt.Money{Amount: 1, Currency: "XTS"}, wolt.Money{Amount: 1, Currency: "XTS"}
 	_, err = p.Prepare(context.Background(), "acc", venue)
-	if r, ok := IsRefusal(err); !ok || strings.Contains(r.Error(), "set_order_limit") || !strings.Contains(r.Error(), "Wolt app") {
+	if r, ok := IsRefusal(err); !ok || strings.Contains(r.Error(), "set_order_limit") || !strings.Contains(r.Error(), "Yandex Eats app") {
 		t.Fatalf("unknown currency: %v", err)
 	}
 }

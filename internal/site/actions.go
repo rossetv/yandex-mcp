@@ -9,8 +9,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 // maxForm bounds what a form may carry; a pasted link or cookie is far smaller.
@@ -107,7 +107,7 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 		if !s.cfg.Ordering {
 			return "", nil
 		}
-		// An unpicked list sends no field at all; an empty one means Wolt's default card.
+		// An unpicked list sends no field at all; an empty one means Yandex Eats' default card.
 		if !r.PostForm.Has("card_id") {
 			return "needs_choice", nil
 		}
@@ -290,14 +290,14 @@ func failureNotice(err error) string {
 	case errors.As(err, &passing):
 		// The sign-in endpoint words its status, the others number it.
 		if strings.HasSuffix(passing.Reason, "status 429") || strings.HasSuffix(passing.Reason, "status "+http.StatusText(http.StatusTooManyRequests)) {
-			return "wolt_busy"
+			return "yandex_busy"
 		}
 	case errors.As(err, &status), errors.Is(err, wolt.ErrUnauthorized):
-		return "wolt_refused"
+		return "yandex_refused"
 	case errors.As(err, &disk):
 		return "not_saved"
 	}
-	return "wolt_failed"
+	return "yandex_failed"
 }
 
 // cause is an error as the log may hold it: only the kinds known to carry no path, token or link are written out.

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -24,18 +24,18 @@ const (
 
 func registerHistory(r *registry) {
 	readTool(r, "order_history",
-		"List the person's Wolt orders, newest first: store, date, status, items with quantities (grams for items sold by weight) and total. "+
+		"List the person's Yandex Eats orders, newest first: store, date, status, items with quantities (grams for items sold by weight) and total. "+
 			"It starts at the newest; when older orders remain it gives next_cursor, and passing that as cursor gives the next ones, as far back as the orders go. "+
 			"For an order on its way it adds the live status, expected arrival and a tracking link. "+
 			"The item ids can go to update_basket to order the same things again: pass grams, not quantity, for a line that shows grams. "+
 			"An order's store field is what search_items and update_basket take as store. "+
 			"placed is in local time with no zone named. placed_utc, which matches the UTC times in order messages, "+
-			"is given for orders on their way; track_order with its id gives it for other orders Wolt still follows. "+
-			"payment_failed lists orders of the last week that Wolt made but could not take the payment for: nothing comes of those. "+
+			"is given for orders on their way; track_order with its id gives it for other orders Yandex Eats still follows. "+
+			"payment_failed lists orders of the last week that Yandex Eats made but could not take the payment for: nothing comes of those. "+
 			"A problem field says what is missing from an order.", orderHistory)
 	readTool(r, "track_order",
-		"Check an order's live status in Wolt's words, its expected arrival, the delivery code the courier asks for, "+
-			"the store, the total and a link that opens it in the Wolt app. Give an order id, or leave it out "+
+		"Check an order's live status in Yandex Eats' words, its expected arrival, the delivery code the courier asks for, "+
+			"the store, the total and a link that opens it in the Yandex Eats app. Give an order id, or leave it out "+
 			"for every order still on its way. A problem field says what is missing from an order.", trackOrder)
 }
 
@@ -55,9 +55,9 @@ type orderView struct {
 	OrderID      string          `json:"order_id"`
 	StoreID      string          `json:"store_id"`
 	Store        string          `json:"store,omitempty"`      // what search_items and update_basket take as store
-	Placed       *Untrusted      `json:"placed,omitempty"`     // date and time, local, from Wolt's list
-	PlacedUTC    string          `json:"placed_utc,omitempty"` // only Wolt's order details give an exact time
-	Status       Untrusted       `json:"status"`               // in Wolt's words
+	Placed       *Untrusted      `json:"placed,omitempty"`     // date and time, local, from Yandex Eats' list
+	PlacedUTC    string          `json:"placed_utc,omitempty"` // only Yandex Eats' order details give an exact time
+	Status       Untrusted       `json:"status"`               // in Yandex Eats' words
 	OnItsWay     bool            `json:"on_its_way"`
 	ArrivesInMin *Untrusted      `json:"expected_arrival_minutes,omitempty"`
 	DeliveryCode *Untrusted      `json:"delivery_code,omitempty"`
@@ -72,7 +72,7 @@ func isOnItsWay(t *wolt.Tracking) bool {
 	return t.StatusCode != "delivered" && !wolt.NotOrdered(t.StatusCode)
 }
 
-// live adds what Wolt knows about an order on its way.
+// live adds what Yandex Eats knows about an order on its way.
 func (v *orderView) live(lang string, t *wolt.Tracking, withCode bool) {
 	v.Status = Untrusted{Text: shortened(t.Status)}
 	v.OnItsWay = isOnItsWay(t)
@@ -99,7 +99,7 @@ func (v *orderView) setTotal(minor int64, currency string) {
 	}
 	m, err := money(wolt.Money{Amount: minor, Currency: currency})
 	if err != nil {
-		v.note("The total is not shown: its currency cannot be shown safely here, so see the Wolt app for it.")
+		v.note("The total is not shown: its currency cannot be shown safely here, so see the Yandex Eats app for it.")
 		return
 	}
 	v.Total = &m
@@ -169,7 +169,7 @@ func isNotFound(err error) bool {
 }
 
 // noList is for an answer with no orders that does not show there are none.
-const noList = "Wolt gave no list of orders, so nothing can be told from this: look in the Wolt app."
+const noList = "Yandex Eats gave no list of orders, so nothing can be told from this: look in the Yandex Eats app."
 
 type historyOut struct {
 	Orders []orderView  `json:"orders"`
@@ -177,13 +177,13 @@ type historyOut struct {
 	Next   string       `json:"next_cursor,omitempty"` // for the orders older than these
 }
 
-// historyCursor is where an answer stopped: a page of Wolt's, and how many of its orders were given.
+// historyCursor is where an answer stopped: a page of Yandex Eats', and how many of its orders were given.
 type historyCursor struct {
 	Page  string `json:"p,omitempty"`
 	Given int    `json:"n,omitempty"`
 }
 
-// String hides the page's name, which Wolt wrote, from whoever reads the answer.
+// String hides the page's name, which Yandex Eats wrote, from whoever reads the answer.
 func (c historyCursor) String() string {
 	b, _ := json.Marshal(c)
 	return base64.RawURLEncoding.EncodeToString(b)
@@ -202,21 +202,21 @@ func readCursor(s string) (c historyCursor, err error) {
 	return c, nil
 }
 
-// staleCursor reports whether Wolt gave a definite no to a page it named itself.
+// staleCursor reports whether Yandex Eats gave a definite no to a page it named itself.
 func staleCursor(err error) bool {
 	var st *wolt.StatusError
 	return errors.As(err, &st) && st.Status >= 400 && st.Status < 500
 }
 
-// failedView is an order that Wolt made and could not take the payment for.
+// failedView is an order that Yandex Eats made and could not take the payment for.
 type failedView struct {
 	OrderID   string    `json:"order_id"`
-	Number    string    `json:"order_number,omitempty"` // what Wolt's support knows it by
+	Number    string    `json:"order_number,omitempty"` // what Yandex Eats' support knows it by
 	StoreID   string    `json:"store_id,omitempty"`
 	PlacedUTC string    `json:"placed_utc"`
 	Total     *Money    `json:"total,omitempty"`
 	Provider  string    `json:"payment_provider,omitempty"`
-	Untrusted Untrusted `json:"untrusted"` // the store's name, and why in Wolt's words
+	Untrusted Untrusted `json:"untrusted"` // the store's name, and why in Yandex Eats' words
 }
 
 func failedOrders(ctx context.Context, d *Deps, tok string) ([]failedView, error) {
@@ -251,7 +251,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 		page, err := d.Wolt.OrdersPage(ctx, tok, at.Page)
 		switch {
 		case errors.Is(err, wolt.ErrPageToken), at.Page != "" && staleCursor(err):
-			return refuse("Wolt does not take this cursor, or no longer does. Leave cursor out to start at the newest orders.")
+			return refuse("Yandex Eats does not take this cursor, or no longer does. Leave cursor out to start at the newest orders.")
 		case err != nil:
 			return err
 		}
@@ -280,7 +280,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 				switch {
 				case stopsOrders(err):
 					return err
-				case isNotFound(err): // an old order Wolt no longer follows lacks nothing
+				case isNotFound(err): // an old order Yandex Eats no longer follows lacks nothing
 				case err != nil:
 					v.note(noLiveStatus)
 				default:
@@ -311,7 +311,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	case out.Next != "":
 		older = " There may be older orders: pass next_cursor as cursor for them."
 	case lost:
-		older = " There are older orders, but Wolt named them in a way that cannot be followed here: see the Wolt app for them."
+		older = " There are older orders, but Yandex Eats named them in a way that cannot be followed here: see the Yandex Eats app for them."
 	case in.Cursor != "" && listed:
 		older = " These are the oldest: there are no orders before them."
 	}
@@ -328,7 +328,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	}
 	return out, fmt.Sprintf("%d order(s), newest first. To order the same again, pass the item ids and quantities (grams for items sold by weight) to update_basket. "+
 		"The placed times are local, with no zone named; order messages use UTC. placed_utc gives that "+
-		"for orders on their way; for other orders Wolt still follows, track_order with its id gives it.", len(out.Orders)) + older + failedNote + countNote(out.Orders), nil
+		"for orders on their way; for other orders Yandex Eats still follows, track_order with its id gives it.", len(out.Orders)) + older + failedNote + countNote(out.Orders), nil
 }
 
 type trackIn struct {
@@ -358,7 +358,7 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 			case errors.Is(err, wolt.ErrInvalidID):
 				return refuse("That is not an order id; order_history lists them.")
 			case isNotFound(err):
-				return refuse("Wolt has no order with that id.")
+				return refuse("Yandex Eats has no order with that id.")
 			case err != nil:
 				return err
 			}
@@ -409,5 +409,5 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 		}
 		return out, "No orders are on their way.", nil
 	}
-	return out, fmt.Sprintf("%d order(s). The status is in Wolt's words; give the delivery code to the courier if one is shown.", len(out.Orders)) + countNote(out.Orders), nil
+	return out, fmt.Sprintf("%d order(s). The status is in Yandex Eats' words; give the delivery code to the courier if one is shown.", len(out.Orders)) + countNote(out.Orders), nil
 }

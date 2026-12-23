@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
-// maxUpdateLines bounds one request, so one call cannot become a flood of work at Wolt.
+// maxUpdateLines bounds one request, so one call cannot become a flood of work at Yandex Eats.
 const maxUpdateLines = 50
 
 // UpdateLine is one change: set Quantity, or for an item sold by weight, Grams; one sold by weight but by the piece
@@ -45,18 +45,18 @@ var resultWords = map[shop.Result]string{
 	shop.Unavailable:  "unavailable",
 	shop.Capped:       "capped at the maximum",
 	shop.NotFound:     "not found",
-	shop.NeedsOptions: "needs options (add it in the Wolt app)",
+	shop.NeedsOptions: "needs options (add it in the Yandex Eats app)",
 	shop.NeedsGrams:   "this item is sold by weight; give grams",
 	shop.Invalid:      "invalid amount",
-	shop.HasOptions: "not changed, it has chosen options: change it in the Wolt app, " +
+	shop.HasOptions: "not changed, it has chosen options: change it in the Yandex Eats app, " +
 		"or set it to 0, which also drops the options, then set the amount for a plain one",
 }
 
 func registerUpdate(r *registry) {
 	writeTool(r, "update_basket",
 		"Set lines in the person's basket at one store: give each item's quantity (0 removes every line of it) or, for items sold by weight, grams. An item with sold_by_piece takes a quantity of pieces. "+
-			"Lines not named stay. An amount above 0 does not change an item that has chosen options (picked in the Wolt app). Prices come only from Wolt. The answer says what happened to each line and shows the basket with Wolt's bill. "+
-			"It changes the basket only; the person reviews and pays in the Wolt app.",
+			"Lines not named stay. An amount above 0 does not change an item that has chosen options (picked in the Yandex Eats app). Prices come only from Yandex Eats. The answer says what happened to each line and shows the basket with Yandex Eats' bill. "+
+			"It changes the basket only; the person reviews and pays in the Yandex Eats app.",
 		true, updateBasket)
 }
 
@@ -73,7 +73,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		return nil, "", atStep("the delivery addresses", err)
 	}
 	if !ok {
-		return nil, "", refuse("There is no delivery address on the Wolt account yet. Add one in the Wolt app.")
+		return nil, "", refuse("There is no delivery address on the Yandex account yet. Add one in the Yandex Eats app.")
 	}
 
 	// A line that cannot be sent as it is stays out of the request and is reported as an invalid amount.
@@ -103,10 +103,10 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		}
 		// A basket cannot be written without one.
 		if info.Currency == "" {
-			said := "The currency of this store is not known, so the basket was not changed. Change it in the Wolt app."
+			said := "The currency of this store is not known, so the basket was not changed. Change it in the Yandex Eats app."
 			// A retry can get here after the first attempt wrote.
 			if wrote {
-				said = "The currency of this store is not known. Change the basket in the Wolt app."
+				said = "The currency of this store is not known. Change the basket in the Yandex Eats app."
 			}
 			return errors.Join(refuse("%s", said), noCurrency{})
 		}
@@ -154,7 +154,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	return updateAnswer(ctx, c, in.Store, asked, bill, unread)
 }
 
-// noCurrency gives the log its cause for a store whose currency Wolt does not say.
+// noCurrency gives the log its cause for a store whose currency Yandex Eats does not say.
 type noCurrency struct{}
 
 func (noCurrency) Error() string { return "mcp: the store gave no currency" }

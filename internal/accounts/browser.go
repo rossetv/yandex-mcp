@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 // Browser is what a person's own browser said of itself.
@@ -18,7 +18,7 @@ type Browser struct {
 	Language       string    `json:"language,omitempty"`
 	ScreenWidth    int       `json:"screen_width"`
 	ScreenHeight   int       `json:"screen_height"`
-	ColorDepth     int       `json:"color_depth"` //nolint:misspell // as the browser and Wolt spell it
+	ColorDepth     int       `json:"color_depth"` //nolint:misspell // as the browser and Yandex Eats spell it
 	TimeZoneOffset int       `json:"time_zone_offset"`
 	TimeZoneName   string    `json:"time_zone_name,omitempty"`
 	Brands         string    `json:"brands,omitempty"`

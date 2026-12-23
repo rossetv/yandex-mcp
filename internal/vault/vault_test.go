@@ -139,7 +139,7 @@ func TestAKeyFileThatCannotBeUsedSaysWhichAndWhatToDo(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s accepted", name)
 		}
-		for _, want := range []string{p, "WOLT_MCP_KEY_FILE", "put back", "cannot read saved accounts", "unfinished order"} {
+		for _, want := range []string{p, "YANDEX_MCP_KEY_FILE", "put back", "cannot read saved accounts", "unfinished order"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: %q does not say %q", name, err, want)
 			}

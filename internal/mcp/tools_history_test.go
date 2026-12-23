@@ -13,16 +13,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
-// historyEnv is a signed-in call against the dev Wolt, with an order on its way and a delivered one.
+// historyEnv is a signed-in call against the dev Yandex Eats, with an order on its way and a delivered one.
 func historyEnv(t *testing.T) (e basketEnv, onItsWay, delivered string) {
 	return historyWorld(t, true)
 }
 
-// wraps stand between the client and the dev Wolt, to make single answers go wrong.
+// wraps stand between the client and the dev Yandex Eats, to make single answers go wrong.
 func historyWorld(t *testing.T, active bool, wraps ...func(*devwolt.Server) http.Handler) (e basketEnv, onItsWay, delivered string) {
 	t.Helper()
 	srv := devwolt.New(devwolt.Options{})
@@ -512,10 +512,10 @@ func TestOrderHistoryRefusesACursorItDidNotGive(t *testing.T) {
 	t.Parallel()
 	e, _, _ := historyEnv(t)
 	for name, cursor := range map[string]string{
-		"not a cursor":            "next",
-		"a cursor to nowhere":     historyCursor{}.String(),
-		"a page Wolt gave no one": historyCursor{Page: "older-than-ffffffffffffffffffffffff"}.String(),
-		"a page of no shape":      historyCursor{Page: "a\nb"}.String(),
+		"not a cursor":                   "next",
+		"a cursor to nowhere":            historyCursor{}.String(),
+		"a page Yandex Eats gave no one": historyCursor{Page: "older-than-ffffffffffffffffffffffff"}.String(),
+		"a page of no shape":             historyCursor{Page: "a\nb"}.String(),
 	} {
 		_, _, err := orderHistory(t.Context(), e.c, historyIn{Cursor: cursor})
 		var r refusal

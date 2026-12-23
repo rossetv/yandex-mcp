@@ -36,11 +36,11 @@ func New(master []byte) (*Vault, error) {
 	if len(master) != keySize {
 		return nil, fmt.Errorf("vault: key must be %d bytes, got %d", keySize, len(master))
 	}
-	sealKey, err := hkdf.Key(sha256.New, master, nil, "wolt-mcp seal", keySize)
+	sealKey, err := hkdf.Key(sha256.New, master, nil, "yandex-mcp seal", keySize)
 	if err != nil {
 		return nil, err
 	}
-	idKey, err := hkdf.Key(sha256.New, master, nil, "wolt-mcp account-id", keySize)
+	idKey, err := hkdf.Key(sha256.New, master, nil, "yandex-mcp account-id", keySize)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func LoadKeyFile(path string) ([]byte, error) {
 		return nil, fmt.Errorf("vault: reading key file: %w", err)
 	}
 	bad := func(format string, args ...any) error {
-		return fmt.Errorf("vault: the key file %s (WOLT_MCP_KEY_FILE) %s: %s", path, fmt.Sprintf(format, args...), KeyRemedy)
+		return fmt.Errorf("vault: the key file %s (YANDEX_MCP_KEY_FILE) %s: %s", path, fmt.Sprintf(format, args...), KeyRemedy)
 	}
 	text := strings.TrimSpace(string(raw))
 	if text == "" {

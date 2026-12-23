@@ -1,4 +1,4 @@
-module github.com/rossetv/wolt-mcp
+module github.com/rossetv/yandex-mcp
 
 go 1.27.5
 

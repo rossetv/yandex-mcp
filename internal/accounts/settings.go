@@ -3,7 +3,7 @@ package accounts
 import (
 	"errors"
 
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 // Settings are one person's saved choices; they survive an unlink.

@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/vault"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const tokenPath = "/v1/wauth2/access_token"
@@ -46,10 +46,10 @@ type env struct {
 	sess  *Sessions
 	clk   *clock
 	id    string
-	// beforeToken, when set, runs once before the next token call reaches the fake Wolt.
+	// beforeToken, when set, runs once before the next token call reaches the fake Yandex Eats.
 	beforeToken atomic.Pointer[func()]
 	hook        atomic.Pointer[pathHook]
-	// everyToken, when set, runs before each token call reaches the fake Wolt.
+	// everyToken, when set, runs before each token call reaches the fake Yandex Eats.
 	everyToken atomic.Pointer[func()]
 }
 
@@ -219,7 +219,7 @@ func TestDefiniteRefusalMarksExpired(t *testing.T) {
 	}
 	n := e.tokenCalls()
 	if err := e.sess.WithSession(context.Background(), e.id, probe(e)); !errors.Is(err, ErrExpired) || e.tokenCalls() != n {
-		t.Fatal("an expired account must answer at once without calling Wolt")
+		t.Fatal("an expired account must answer at once without calling Yandex Eats")
 	}
 }
 
@@ -245,7 +245,7 @@ func TestTransientFailureDoesNotExpire(t *testing.T) {
 func TestStoredTokenChangedMeanwhileIsUsedNotExpired(t *testing.T) {
 	e := newEnv(t).linked(t)
 	e.clk.Advance(time.Hour)
-	// Wolt will refuse the stored refresh token; just before it does, another process stores a good one.
+	// Yandex Eats will refuse the stored refresh token; just before it does, another process stores a good one.
 	if err := e.store.Update(e.id, func(r *Record) error { r.Session.Refresh = "stale-refresh-token-0000"; return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -320,10 +320,10 @@ func TestLinkFailuresSayWhyWithoutEchoingThePaste(t *testing.T) {
 		}
 	}
 	if !errors.Is(cases["refused cookie"](), ErrLinkRefused) {
-		t.Fatal("a refused cookie should say Wolt refused it")
+		t.Fatal("a refused cookie should say Yandex Eats refused it")
 	}
 	if !errors.Is(cases["wrong host"](), ErrBadLink) || !errors.Is(cases["bad cookie"](), ErrBadCookie) {
-		t.Fatal("text that is not a link or a cookie should say so, not blame Wolt")
+		t.Fatal("text that is not a link or a cookie should say so, not blame Yandex Eats")
 	}
 	if e.state(t).State != NotLinked {
 		t.Fatal("a failed link must leave the account not linked")
@@ -450,7 +450,7 @@ func TestLinkDropsSessionWhenWoltRefusesIt(t *testing.T) {
 	e := newEnv(t)
 	e.dev.FailNext("/v2/delivery/info", http.StatusUnauthorized)
 	if err := e.sess.LinkWithCookie(context.Background(), e.id, devwolt.DevRefreshToken, nil); !errors.Is(err, ErrLinkRefused) {
-		t.Fatalf("err = %v, want Wolt's refusal", err)
+		t.Fatalf("err = %v, want Yandex Eats' refusal", err)
 	}
 	if e.state(t).State != NotLinked {
 		t.Fatal("a refused session was stored")
@@ -470,7 +470,7 @@ func TestLinkClearsAddressAndCardChoices(t *testing.T) {
 		t.Fatalf("old choices kept: %+v", s)
 	}
 	if s.Ordering {
-		t.Fatal("ordering stayed on for what may be another Wolt account")
+		t.Fatal("ordering stayed on for what may be another Yandex account")
 	}
 	if s.Limit == nil {
 		t.Fatal("the limit should stay")
@@ -625,7 +625,7 @@ func TestALinkDuringARefreshIsNotOverwrittenByIt(t *testing.T) {
 	e := newEnv(t).linked(t)
 	e.clk.Advance(time.Hour)
 	linkDone := make(chan error, 1)
-	// The refresh is at Wolt; the person links meanwhile. The link must wait for the refresh, so it lands last.
+	// The refresh is at Yandex Eats; the person links meanwhile. The link must wait for the refresh, so it lands last.
 	relink := func() {
 		go func() {
 			linkDone <- e.sess.LinkWithSignInLink(context.Background(), e.id, "https://wolt.com/en/me/magic_login?token="+devwolt.DevSignInToken, nil)
@@ -699,14 +699,14 @@ func TestRenewedTokensThatCouldNotBeSavedAreSavedBeforeWoltIsCalledAgain(t *test
 	}
 	before := e.tokenCalls()
 	if _, err := e.token(e.id); err == nil || e.tokenCalls() != before {
-		t.Fatalf("err=%v: Wolt must not be called while the new tokens are unsaved", err)
+		t.Fatalf("err=%v: Yandex Eats must not be called while the new tokens are unsaved", err)
 	}
 	restore()
 	if err := e.sess.WithSession(context.Background(), e.id, probe(e)); err != nil {
 		t.Fatalf("after the disk recovered: %v", err)
 	}
 	if e.tokenCalls() != before {
-		t.Fatal("the kept tokens were good; Wolt should not have been asked again")
+		t.Fatal("the kept tokens were good; Yandex Eats should not have been asked again")
 	}
 }
 
@@ -740,7 +740,7 @@ func TestAFailedSaveOrPurgeIsLoggedWithoutThePathOrTheFullID(t *testing.T) {
 	e.clk.Advance(100 * 24 * time.Hour)
 	e.sess.Sweep(context.Background())
 	got := logged.String()
-	for _, want := range []string{"saving the renewed wolt session failed", "purging account failed", "permission denied"} {
+	for _, want := range []string{"saving the renewed yandex session failed", "purging account failed", "permission denied"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the log lacks %q:\n%s", want, got)
 		}
@@ -871,7 +871,7 @@ func TestShutdownWaitsForARefreshAndTheSweepStartsNoMore(t *testing.T) {
 	release := make(chan struct{})
 	hold := func() { cancel(); <-release }
 	e.beforeToken.Store(&hold)
-	e.sess.Sweep(ctx) // returns on the cancel, with the refresh still at Wolt
+	e.sess.Sweep(ctx) // returns on the cancel, with the refresh still at Yandex Eats
 	if !e.state(t).Session.RefreshTried.IsZero() {
 		t.Error("a cancelled keep-alive counted as a failed one")
 	}
@@ -907,7 +907,7 @@ func TestTwoAccountsRefreshingAtOnceEachGetTheirOwnToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.clk.Advance(time.Hour)
-	// Neither token call is answered until both are at Wolt.
+	// Neither token call is answered until both are at Yandex Eats.
 	var arrived atomic.Int32
 	both := make(chan struct{})
 	meet := func() {
@@ -917,7 +917,7 @@ func TestTwoAccountsRefreshingAtOnceEachGetTheirOwnToken(t *testing.T) {
 		select {
 		case <-both:
 		case <-time.After(5 * time.Second):
-			t.Error("the two refreshes were not at Wolt at once")
+			t.Error("the two refreshes were not at Yandex Eats at once")
 		}
 	}
 	e.everyToken.Store(&meet)
@@ -956,7 +956,7 @@ func TestAnUnlinkDuringARefreshStoresNoSession(t *testing.T) {
 	}
 }
 
-// sentAs is the headers of the requests made to the fake Wolt while f ran, token calls and others apart.
+// sentAs is the headers of the requests made to the fake Yandex Eats while f ran, token calls and others apart.
 func (e *env) sentAs(t *testing.T, f func() error) (token, other []http.Header) {
 	t.Helper()
 	from := len(e.dev.Calls())

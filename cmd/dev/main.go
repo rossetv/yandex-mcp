@@ -1,5 +1,5 @@
 // Command dev runs the whole web app on this machine with nothing real behind it: a pretend Cloudflare
-// Access signs a made-up person in, and a pretend Wolt answers with made-up stores. Run it with
+// Access signs a made-up person in, and a pretend Yandex Eats answers with made-up stores. Run it with
 // "go run ./cmd/dev" and open the address it prints. It listens on the loopback address only.
 //
 // The site's state is set on the page at /dev/state, or by posting to /dev/state with to=not-linked, linked or
@@ -19,14 +19,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/config"
-	"github.com/rossetv/wolt-mcp/internal/devaccess"
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/vault"
-	"github.com/rossetv/wolt-mcp/internal/wire"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/config"
+	"github.com/rossetv/yandex-mcp/internal/devaccess"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/wire"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -36,7 +36,7 @@ const (
 
 type options struct {
 	site     string // the address the browser uses
-	woltURL  string // where the pretend Wolt listens
+	woltURL  string // where the pretend Yandex Eats listens
 	dataDir  string
 	keyFile  string
 	ordering bool
@@ -65,7 +65,7 @@ func run(ctx context.Context, listen, dataDir, keyFile string, ordering bool) er
 		return fmt.Errorf("%q is not a loopback address: the pretend sign-in must never be reachable from outside", listen)
 	}
 	if dataDir == "" {
-		if dataDir, err = os.MkdirTemp("", "wolt-mcp-dev-"); err != nil {
+		if dataDir, err = os.MkdirTemp("", "yandex-mcp-dev-"); err != nil {
 			return err
 		}
 		defer func() { _ = os.RemoveAll(dataDir) }()
@@ -104,7 +104,7 @@ func run(ctx context.Context, listen, dataDir, keyFile string, ordering bool) er
 	return nil
 }
 
-// build wires the app to the pretend Wolt and Access, links the person, and adds the state control.
+// build wires the app to the pretend Yandex Eats and Access, links the person, and adds the state control.
 func build(o options) (http.Handler, error) {
 	pretend, err := devaccess.New(team, map[access.Part]string{access.Site: strings.Repeat("a", 64), access.MCP: strings.Repeat("c", 64)})
 	if err != nil {

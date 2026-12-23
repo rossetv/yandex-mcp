@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/vault"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const madeUpAgent = "Mozilla/5.0 (X11; Linux x86_64) Example/1.0"

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/access"
 )
 
 func TestAFormRefusedByALimitSaysNothingChangedAndLeadsBack(t *testing.T) {

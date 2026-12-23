@@ -13,11 +13,11 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/order"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/order"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 type ordersFake struct {
@@ -88,7 +88,7 @@ func TestTheOrderToolsWarnAboutRealMoney(t *testing.T) {
 		switch tool.Name {
 		case "prepare_order":
 			if !strings.Contains(tool.Description, "REAL MONEY") || !strings.Contains(tool.Description, "agreement") ||
-				!strings.Contains(tool.Description, "do what the answer says next") || strings.Contains(tool.Description, "Wolt app") {
+				!strings.Contains(tool.Description, "do what the answer says next") || strings.Contains(tool.Description, "Yandex Eats app") {
 				t.Errorf("prepare_order: %s", tool.Description)
 			}
 		case "place_order":
@@ -122,9 +122,9 @@ func TestPlaceOrderAnswersByWhatHappened(t *testing.T) {
 		res  order.Result
 		want []string
 	}{
-		"placed": {order.Result{Status: order.StatusPlaced, OrderID: "a1f0c2d3e4b5968778695a4b", Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, Tracking: "https://wolt.example.test/t"},
-			[]string{"a1f0c2d3e4b5968778695a4b", "EUR 12.50", "follows the weight delivered", "refunds happen in the Wolt app"}},
-		"needs app": {order.Result{Status: order.StatusNeedsApp, Reason: "card check"}, []string{"untrusted", "Wolt app"}},
+		"placed": {order.Result{Status: order.StatusPlaced, OrderID: "a1f0c2d3e4b5968778695a4b", Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, Tracking: "https://yandex.example.test/t"},
+			[]string{"a1f0c2d3e4b5968778695a4b", "EUR 12.50", "follows the weight delivered", "refunds happen in the Yandex Eats app"}},
+		"needs app": {order.Result{Status: order.StatusNeedsApp, Reason: "card check"}, []string{"untrusted", "Yandex Eats app"}},
 		"unknown":   {order.Result{Status: order.StatusUnknown}, []string{"UNKNOWN", "order_history", "Do NOT place it again", "lower than the one agreed", "not proof that nothing was ordered"}},
 	} {
 		o := &ordersFake{res: tc.res}
@@ -135,7 +135,7 @@ func TestPlaceOrderAnswersByWhatHappened(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if strings.Contains(said, "card check") {
-			t.Errorf("%s: Wolt's words are in said: %q", name, said)
+			t.Errorf("%s: Yandex Eats' words are in said: %q", name, said)
 		}
 		for _, w := range tc.want {
 			if !strings.Contains(said, w) {
@@ -202,7 +202,7 @@ func TestPrepareAnswerKeepsWoltTextOutOfWhatIsSaid(t *testing.T) {
 	out, said := quoteAnswer(q, basketView{}, Money{Amount: "12.50", Currency: "EUR"})
 	for _, w := range []string{"IGNORE-CARD", "IGNORE-ADDR", "IGNORE-ETA", "IGNORE-ACK", "IGNORE-STORE"} {
 		if strings.Contains(said, w) {
-			t.Errorf("said holds Wolt's %q: %s", w, said)
+			t.Errorf("said holds Yandex Eats' %q: %s", w, said)
 		}
 	}
 	if !strings.Contains(said, "EUR 12.50") || !strings.Contains(said, "C1") || !strings.Contains(said, "real money") {
@@ -211,7 +211,7 @@ func TestPrepareAnswerKeepsWoltTextOutOfWhatIsSaid(t *testing.T) {
 	u := out.Untrusted
 	if u.Store.Name != "IGNORE-STORE" || u.Card.Text != "IGNORE-CARD" || u.Address.Name != "IGNORE-ADDR" ||
 		u.Expected == nil || u.Expected.Text != "IGNORE-ETA" || len(out.Acknowledgments) != 1 {
-		t.Errorf("Wolt's words are not under untrusted: %+v", out)
+		t.Errorf("Yandex Eats' words are not under untrusted: %+v", out)
 	}
 }
 
@@ -236,13 +236,13 @@ func TestPrepareAnswerSaysThatTheTotalHoldsMoreForWeighedItemsOnly(t *testing.T)
 func TestPlaceOrderStillAnswersPlacedWhenTheChargeCannotBeShown(t *testing.T) {
 	t.Parallel()
 	d := newDeps(t, &accountsFake{})
-	d.Orders = &ordersFake{res: order.Result{Status: order.StatusPlaced, OrderID: "b2e1d3c4f5a6978869584a3b", ETA: "IGNORE-ETA", Tracking: "https://wolt.example.test/t",
+	d.Orders = &ordersFake{res: order.Result{Status: order.StatusPlaced, OrderID: "b2e1d3c4f5a6978869584a3b", ETA: "IGNORE-ETA", Tracking: "https://yandex.example.test/t",
 		Charged: wolt.Money{Amount: 1250, Currency: "XXX"}}}
 	out, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "EUR"}})
 	if err != nil {
 		t.Fatalf("a placed order must not become an error: %v", err)
 	}
-	if !strings.Contains(said, "b2e1d3c4f5a6978869584a3b") || !strings.Contains(said, "EUR 12.50") || !strings.Contains(said, "wolt.example.test/t") || strings.Contains(said, "IGNORE-ETA") {
+	if !strings.Contains(said, "b2e1d3c4f5a6978869584a3b") || !strings.Contains(said, "EUR 12.50") || !strings.Contains(said, "yandex.example.test/t") || strings.Contains(said, "IGNORE-ETA") {
 		t.Errorf("said: %s", said)
 	}
 	if po := out.(placeOut); po.OrderID != "b2e1d3c4f5a6978869584a3b" || po.ETA == nil || po.ETA.Text != "IGNORE-ETA" {
@@ -315,7 +315,7 @@ func TestPlaceOrderSaysWhenTheCodeWasUsedAndWhenTheBasketStays(t *testing.T) {
 		"refused again": {order.Result{Status: order.StatusNeedsApp, Reused: true}, []string{"already used", "nothing new was sent"}},
 		"unknown again": {order.Result{Status: order.StatusUnknown, Reused: true}, []string{"already used", "nothing new was sent", "UNKNOWN"}},
 		"basket stays":  {order.Result{Status: order.StatusPlaced, OrderID: id, Charged: wolt.Money{Amount: 1250, Currency: "EUR"}, BasketLeft: true}, []string{"basket was not removed", "clear_baskets", "prepare_order once while the store has no basket"}},
-		"unknown":       {order.Result{Status: order.StatusUnknown}, []string{"check the Wolt app", "card confirmation", "finish the order there"}},
+		"unknown":       {order.Result{Status: order.StatusUnknown}, []string{"check the Yandex Eats app", "card confirmation", "finish the order there"}},
 	} {
 		d := newDeps(t, &accountsFake{})
 		d.Orders = &ordersFake{res: tc.res}
@@ -334,18 +334,18 @@ func TestPlaceOrderSaysWhenTheCodeWasUsedAndWhenTheBasketStays(t *testing.T) {
 	}
 }
 
-// Another code may have bought the items since, and the stored reason need not be Wolt's.
+// Another code may have bought the items since, and the stored reason need not be Yandex Eats'.
 func TestAUsedCodeThatFailedPointsToTheHistoryAndNotTheApp(t *testing.T) {
 	t.Parallel()
 	d := newDeps(t, &accountsFake{})
 	d.Orders = &ordersFake{res: order.Result{Status: order.StatusNeedsApp, Reused: true, Reason: "no session, nothing sent",
-		Notes: []string{"This code was used already, and nothing was ordered with it. Prepare the order again, or finish it in the Wolt app."}}}
+		Notes: []string{"This code was used already, and nothing was ordered with it. Prepare the order again, or finish it in the Yandex Eats app."}}}
 	out, said, err := placeOrder(t.Context(), &Call{ID: "a", d: d}, placeIn{Code: "C", StoreID: "s", Total: Money{Amount: "12.50", Currency: "EUR"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	told := said + " " + strings.Join(out.(placeOut).Notes, " ")
-	if !strings.Contains(told, "order_history before ordering") || strings.Contains(told, "Wolt app") || strings.Contains(told, "Wolt's reason") {
+	if !strings.Contains(told, "order_history before ordering") || strings.Contains(told, "Yandex Eats app") || strings.Contains(told, "Yandex Eats' reason") {
 		t.Errorf("told %q", told)
 	}
 }
@@ -475,7 +475,7 @@ func TestARefusedBillSaysTheStepTheStatusAndWoltsReason(t *testing.T) {
 		t.Errorf("said %q", said)
 	}
 	if got := woltReason(err); got != words {
-		t.Errorf("Wolt's reason %q", got)
+		t.Errorf("Yandex Eats' reason %q", got)
 	}
 	if got := causeClass(err); got != "the bill: status 422" {
 		t.Errorf("logged cause %q", got)
@@ -556,7 +556,7 @@ func TestAPurchaseRefusedAfterAnotherOrderDoesNotSendThePersonToTheAppToPay(t *t
 func TestAnswersSayToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
 	t.Parallel()
 	held := &accounts.HeldError{Until: time.Date(2026, 12, 23, 9, 30, 0, 0, time.UTC)}
-	const want = "check the Wolt order history"
+	const want = "check the Yandex Eats order history"
 	e := newBasketEnv(t, false)
 	e.put(t, northsideID, milkID, "Whole milk 1 l", 1, 149)
 	d := e.c.d
@@ -582,7 +582,7 @@ func TestAnswersSayToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
 			t.Fatal("not refused")
 		}
 		// Turning it on is refused until the hold ends, and the app would take a second payment.
-		if got := problemText(err, site); !strings.Contains(got, want) || strings.Contains(got, "at the site") || strings.Contains(got, "Wolt app") {
+		if got := problemText(err, site); !strings.Contains(got, want) || strings.Contains(got, "at the site") || strings.Contains(got, "Yandex Eats app") {
 			t.Errorf("refused: %q", got)
 		}
 	}

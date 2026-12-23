@@ -6,28 +6,28 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
-// Bill is a basket with what Wolt says it costs to deliver to an address.
+// Bill is a basket with what Yandex Eats says it costs to deliver to an address.
 type Bill struct {
 	Basket wolt.Basket
-	// Priced is false when Wolt would not give the bill: the fees are then shown in the app, and
+	// Priced is false when Yandex Eats would not give the bill: the fees are then shown in the app, and
 	// Checkout is empty.
 	Priced bool
 	// Unlisted is true when the store no longer sells a line, so there is no bill to ask for.
 	Unlisted bool
 	// UnlistedLines are those lines.
 	UnlistedLines []wolt.BasketItem
-	// Err is why Wolt gave no bill, when a failed request is why; it is for the caller to report.
+	// Err is why Yandex Eats gave no bill, when a failed request is why; it is for the caller to report.
 	Err      error         `json:"-"`
-	Checkout wolt.Checkout // Wolt's rows, notes and total, as Wolt labels them
+	Checkout wolt.Checkout // Yandex Eats' rows, notes and total, as Yandex Eats labels them
 	// Items is what the store says of the basket's lines, as read to price it.
 	Items []wolt.Item `json:"-"`
 	// Subtotal is the sum of the basket's line prices.
 	Subtotal wolt.Money
-	// SmallOrderKnown is true when the amount under which Wolt adds a small order fee was read. Short
-	// is how far Subtotal is below it, zero when there is no such fee. Wolt takes an order under it.
+	// SmallOrderKnown is true when the amount under which Yandex Eats adds a small order fee was read. Short
+	// is how far Subtotal is below it, zero when there is no such fee. Yandex Eats takes an order under it.
 	SmallOrderKnown bool
 	SmallOrderBelow wolt.Money
 	Short           wolt.Money
@@ -54,7 +54,7 @@ func WithStorePage(ctx context.Context, info wolt.VenueInfo) context.Context {
 
 // Quote prices the basket for delivery to addr, with no payment method. A basket with no currency
 // takes the store's, and a line sold by weight takes the store's current price; the returned Bill
-// carries both. A failure of Wolt to give the bill or the small-order threshold leaves those parts unset and
+// carries both. A failure of Yandex Eats to give the bill or the small-order threshold leaves those parts unset and
 // is not an error; a refused token or a cancelled context is returned, so the caller can refresh and
 // try again.
 func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr wolt.Address) (Bill, error) {
@@ -72,7 +72,7 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 			return bill, err
 		}
 	}
-	// Wolt's baskets page carries no currency; the store page does.
+	// Yandex Eats' baskets page carries no currency; the store page does.
 	if b.Currency == "" {
 		if info.Currency == "" {
 			bill.Err = err
@@ -110,7 +110,7 @@ func Quote(ctx context.Context, c *wolt.Client, tok string, b wolt.Basket, addr 
 	for _, it := range items {
 		byID[it.ID] = it
 	}
-	// A basket keeps the price a line was added at, and Wolt bills whatever price it is sent.
+	// A basket keeps the price a line was added at, and Yandex Eats bills whatever price it is sent.
 	b.Items = slices.Clone(b.Items)
 	for i, l := range b.Items {
 		if w := byID[l.ID].Weigh(l.Weighted); w != nil {

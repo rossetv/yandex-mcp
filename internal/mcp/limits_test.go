@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/images"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/images"
 )
 
 func TestEveryToolCallHasATimeLimit(t *testing.T) {

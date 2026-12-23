@@ -38,7 +38,7 @@ var (
 // Config holds every setting. Access fields are empty in local mode.
 type Config struct {
 	Mode         Mode
-	Site         string // such as https://wolt.example.test, no slash at the end
+	Site         string // such as https://yandex.example.test, no slash at the end
 	Team         string // the Access team's host
 	AudienceSite string
 	AudienceMCP  string
@@ -64,15 +64,15 @@ func Load(mode Mode) (Config, error) {
 func load(getenv func(string) string, userConfigDir func() (string, error), mode Mode) (Config, error) {
 	var problems []error
 	bad := func(format string, args ...any) { problems = append(problems, fmt.Errorf(format, args...)) }
-	get := func(name string) string { return getenv("WOLT_MCP_" + name) }
+	get := func(name string) string { return getenv("YANDEX_MCP_" + name) }
 
 	text := func(name string, good func(string) bool, want string) string {
 		v := get(name)
 		switch {
 		case v == "":
-			bad("WOLT_MCP_%s is missing: it must be %s", name, want)
+			bad("YANDEX_MCP_%s is missing: it must be %s", name, want)
 		case !good(v):
-			bad("WOLT_MCP_%s is wrong: it must be %s", name, want)
+			bad("YANDEX_MCP_%s is wrong: it must be %s", name, want)
 		default:
 			return v
 		}
@@ -85,7 +85,7 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 		}
 		n, err := strconv.Atoi(v)
 		if err != nil || n < min || n > max {
-			bad("WOLT_MCP_%s is wrong: it must be a whole number from %d to %d", name, min, max)
+			bad("YANDEX_MCP_%s is wrong: it must be a whole number from %d to %d", name, min, max)
 			return def
 		}
 		return n
@@ -100,54 +100,54 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 	c := Config{Mode: mode}
 
 	if mode == Web {
-		c.Site = text("SITE_URL", isSite, "the site's address in lower case, such as https://wolt.example.test, with nothing after the host")
+		c.Site = text("SITE_URL", isSite, "the site's address in lower case, such as https://yandex.example.test, with nothing after the host")
 		c.Team = text("ACCESS_TEAM", teamForm.MatchString, "the Access team's host, such as example.cloudflareaccess.com")
 		c.AudienceSite = text("ACCESS_AUD_SITE", audienceForm.MatchString, "the audience tag of its Access application, 64 characters from 0-9 and a-f")
 		c.AudienceMCP = text("ACCESS_AUD_MCP", audienceForm.MatchString, "the audience tag of its Access application, 64 characters from 0-9 and a-f")
 		if c.AudienceSite != "" && c.AudienceSite == c.AudienceMCP {
-			bad("WOLT_MCP_ACCESS_AUD_SITE is the same as WOLT_MCP_ACCESS_AUD_MCP: each part needs an Access application of its own, or a proof for one opens the other")
+			bad("YANDEX_MCP_ACCESS_AUD_SITE is the same as YANDEX_MCP_ACCESS_AUD_MCP: each part needs an Access application of its own, or a proof for one opens the other")
 		}
 	}
 
 	c.Language = str("LANGUAGE", "en")
 	if !languageForm.MatchString(c.Language) {
-		bad("WOLT_MCP_LANGUAGE is wrong: it must be a short lower-case language code, such as en")
+		bad("YANDEX_MCP_LANGUAGE is wrong: it must be a short lower-case language code, such as en")
 	}
 	c.ClientVersion = str("CLIENT_VERSION", "")
 	if c.ClientVersion != "" && !versionForm.MatchString(c.ClientVersion) {
-		bad("WOLT_MCP_CLIENT_VERSION is wrong: it must be at most 40 letters, digits, dots and hyphens")
+		bad("YANDEX_MCP_CLIENT_VERSION is wrong: it must be at most 40 letters, digits, dots and hyphens")
 	}
 	c.MaxAccounts = number("MAX_ACCOUNTS", 5, 1, 1_000_000)
 	idle := number("IDLE_DAYS", 30, 1, 36500)
 	purge := number("PURGE_DAYS", 90, 1, 36500)
 	if purge <= idle {
-		bad("WOLT_MCP_PURGE_DAYS is wrong: it must be more than WOLT_MCP_IDLE_DAYS")
+		bad("YANDEX_MCP_PURGE_DAYS is wrong: it must be more than YANDEX_MCP_IDLE_DAYS")
 	}
 	c.IdleAfter = time.Duration(idle) * 24 * time.Hour
 	c.PurgeAfter = time.Duration(purge) * 24 * time.Hour
 
-	dataDir, keyFile := "/data", "/run/secrets/wolt_mcp_key"
+	dataDir, keyFile := "/data", "/run/secrets/yandex_mcp_key"
 	if mode == Local {
 		base, err := userConfigDir()
 		if err != nil || base == "" {
 			if get("DATA_DIR") == "" || get("KEY_FILE") == "" {
-				bad("the user config folder cannot be found: set WOLT_MCP_DATA_DIR and WOLT_MCP_KEY_FILE")
+				bad("the user config folder cannot be found: set YANDEX_MCP_DATA_DIR and YANDEX_MCP_KEY_FILE")
 			}
 		}
-		dataDir = filepath.Join(base, "wolt-mcp")
+		dataDir = filepath.Join(base, "yandex-mcp")
 		// Beside the data folder, never inside it: a copy or backup of the data must not carry the key.
-		keyFile = filepath.Join(base, "wolt-mcp-key", "key")
+		keyFile = filepath.Join(base, "yandex-mcp-key", "key")
 	}
 	c.DataDir = str("DATA_DIR", dataDir)
 	c.KeyFile = str("KEY_FILE", keyFile)
 	// A key given where its file's path belongs would be shown, and used to name files, as a path.
 	if v := get("KEY_FILE"); looksLikeKey(v) {
 		if _, err := os.Stat(v); err != nil {
-			bad("WOLT_MCP_KEY_FILE is wrong: it must be the path of a file holding the key, not the key itself")
+			bad("YANDEX_MCP_KEY_FILE is wrong: it must be the path of a file holding the key, not the key itself")
 		}
 	}
 	if inside(c.DataDir, c.KeyFile) {
-		bad("WOLT_MCP_KEY_FILE is wrong: it must be outside WOLT_MCP_DATA_DIR, so a copy of the data never carries the key")
+		bad("YANDEX_MCP_KEY_FILE is wrong: it must be outside YANDEX_MCP_DATA_DIR, so a copy of the data never carries the key")
 	}
 	c.Listen = str("LISTEN", ":8080")
 	c.HealthListen = str("HEALTH_LISTEN", "127.0.0.1:8081")
@@ -157,7 +157,7 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 	case "on":
 		c.Ordering = true
 	default:
-		bad("WOLT_MCP_ORDERING is wrong: it must be on or off")
+		bad("YANDEX_MCP_ORDERING is wrong: it must be on or off")
 	}
 
 	c.QuoteTTL = time.Duration(number("QUOTE_SECONDS", 300, 30, 900)) * time.Second

@@ -12,14 +12,14 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/order"
-	pages "github.com/rossetv/wolt-mcp/internal/site"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/order"
+	pages "github.com/rossetv/yandex-mcp/internal/site"
 )
 
 const (
-	// callsAtOnce is how many requests or tool calls one person may have in progress; the rate to Wolt is shared by everyone.
+	// callsAtOnce is how many requests or tool calls one person may have in progress; the rate to Yandex Eats is shared by everyone.
 	callsAtOnce = 4
 	// callsInLine is how many of one person's requests may be here at all, in progress or waiting with their bodies in memory.
 	callsInLine = 20

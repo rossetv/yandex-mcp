@@ -1,12 +1,12 @@
 // Package shop changes baskets and prices them: the merge of requested lines into a basket, the
-// lock that keeps two changes to one basket from losing each other, and Wolt's exact bill.
+// lock that keeps two changes to one basket from losing each other, and Yandex Eats' exact bill.
 package shop
 
 import (
 	"encoding/json"
 	"slices"
 
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 // The most one line may ask for. Anything above is refused, so no price can overflow.
@@ -58,7 +58,7 @@ func (r Result) Changed() bool {
 // Merge applies the requested lines to the basket's current lines and returns the lines to write
 // and one outcome per request. A set leaves one line of the item, but an item with a line with chosen
 // options is only ever removed, never set. Lines not named are returned exactly as they are. Prices come only
-// from items, Wolt's own data for the store. One bad request never stops the others.
+// from items, Yandex Eats' own data for the store. One bad request never stops the others.
 func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([]wolt.WriteLine, []Outcome) {
 	lines := make([]wolt.WriteLine, len(current))
 	for i, c := range current {
@@ -71,7 +71,7 @@ func Merge(current []wolt.BasketItem, items map[string]wolt.Item, req []Line) ([
 		switch {
 		case r.Quantity < 0 || r.Grams < 0:
 		case r.Quantity == 0 && r.Grams == 0:
-			// Removing needs no catalogue entry: a line Wolt no longer sells can still go.
+			// Removing needs no catalogue entry: a line Yandex Eats no longer sells can still go.
 			before := len(lines)
 			lines = slices.DeleteFunc(lines, func(l wolt.WriteLine) bool { return l.ID == r.ItemID })
 			res = NotFound

@@ -1,4 +1,4 @@
-// Package mcp lets each person's Claude search Wolt stores and build baskets in that person's own Wolt
+// Package mcp lets each person's Claude search Yandex Eats stores and build baskets in that person's own Yandex
 // account, and, only where ordering is on, place an order they agreed to. Each call runs as the account of
 // whoever the Access proof (or, in local mode, the one local account) names.
 package mcp
@@ -21,11 +21,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/images"
-	"github.com/rossetv/wolt-mcp/internal/order"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/images"
+	"github.com/rossetv/yandex-mcp/internal/order"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -53,7 +53,7 @@ type Deps struct {
 	Pictures Pictures        // the one shared picture fetcher
 	Check    *access.Checker // web mode
 	Site     string          // the site's address, told to people who must link
-	Language string          // Wolt's language for links
+	Language string          // Yandex Eats' language for links
 	Ordering bool            // the ordering tools exist only when this is on
 	// OrderingHeld gives an *accounts.HeldError while ordering cannot be turned on for the account. It reads every record.
 	OrderingHeld func(accountID string) error
@@ -83,7 +83,7 @@ func groups(ordering bool, order func(*registry)) []func(*registry) {
 
 // newServer builds the one server every caller shares, so it holds nothing about any of them.
 func newServer(d *Deps, cache *sdk.SchemaCache, gs []func(*registry)) *sdk.Server {
-	s := sdk.NewServer(&sdk.Implementation{Name: "wolt", Title: "Wolt", Version: "1"},
+	s := sdk.NewServer(&sdk.Implementation{Name: "yandex", Title: "Yandex Eats", Version: "1"},
 		&sdk.ServerOptions{Instructions: instructions, SchemaCache: cache,
 			// The tool list never changes while the server runs, so no change notices are offered.
 			Capabilities: &sdk.ServerCapabilities{Tools: &sdk.ToolCapabilities{}}})
@@ -222,13 +222,13 @@ func RunStdio(ctx context.Context, d *Deps) error {
 	return serve(context.WithValue(ctx, callerKey{}, accounts.LocalID), s, &sdk.StdioTransport{})
 }
 
-// Call is what a tool gets: who is asking, and the way to reach Wolt for them.
+// Call is what a tool gets: who is asking, and the way to reach Yandex Eats for them.
 type Call struct {
 	ID string
 	d  *Deps
 }
 
-// Session runs fn with the caller's Wolt access token.
+// Session runs fn with the caller's Yandex access token.
 func (c *Call) Session(ctx context.Context, fn func(ctx context.Context, token string) error) error {
 	return c.d.Accounts.WithSession(ctx, c.ID, fn)
 }
@@ -312,7 +312,7 @@ func answer(said string, out any, failed bool) *sdk.CallToolResult {
 	return res
 }
 
-// logged writes one line for each call, with nothing that came from the person or Wolt.
+// logged writes one line for each call, with nothing that came from the person or Yandex Eats.
 func logged(log *slog.Logger, tools map[string]bool) sdk.Middleware {
 	return func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, req sdk.Request) (res sdk.Result, err error) {
@@ -355,7 +355,7 @@ type explainedError interface {
 	Cause() string
 }
 
-// causeClass names what failed in the program's own words, or by type: an error's text may hold Wolt's words or a person's data.
+// causeClass names what failed in the program's own words, or by type: an error's text may hold Yandex Eats' words or a person's data.
 func causeClass(err error) string {
 	var at *order.StepError
 	if errors.As(err, &at) {

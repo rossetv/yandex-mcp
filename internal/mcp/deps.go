@@ -3,10 +3,10 @@ package mcp
 import (
 	"context"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/order"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/order"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 // Accounts is what the tools need of the account store. It never creates a record. *accounts.Sessions gives
@@ -14,8 +14,8 @@ import (
 //
 // Every method gives accounts.ErrNotLinked or accounts.ErrExpired when the person has no usable link.
 type Accounts interface {
-	// WithSession runs fn with a working Wolt access token, refreshing it when needed and once more if
-	// Wolt refuses it.
+	// WithSession runs fn with a working Yandex access token, refreshing it when needed and once more if
+	// Yandex Eats refuses it.
 	WithSession(ctx context.Context, id string, fn func(ctx context.Context, token string) error) error
 	// Settings gives the account's saved choices.
 	Settings(ctx context.Context, id string) (accounts.Settings, error)
@@ -27,7 +27,7 @@ type Accounts interface {
 	ChooseCard(ctx context.Context, id, cardID string) error
 }
 
-// Shop changes and prices baskets; main wires shop.Update and shop.Quote over the shared Wolt client.
+// Shop changes and prices baskets; main wires shop.Update and shop.Quote over the shared Yandex Eats client.
 type Shop interface {
 	// Update applies the requested lines to the person's basket at the venue.
 	Update(ctx context.Context, tok, account string, v shop.Venue, req []shop.Line) (wolt.Basket, []shop.Outcome, error)

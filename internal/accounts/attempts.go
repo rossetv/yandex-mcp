@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 // AttemptState is how far an order attempt got.
@@ -27,7 +27,7 @@ type Attempt struct {
 	// StoreName is the store's name as the person saw it, for telling them which order is unsettled.
 	StoreName string     `json:"store_name,omitempty"`
 	Total     wolt.Money `json:"total"`
-	BasketID  string     `json:"basket_id,omitempty"` // the Wolt basket the order was made from
+	BasketID  string     `json:"basket_id,omitempty"` // the Yandex Eats basket the order was made from
 	// BasketPending is set on a placed attempt while its basket is not known to be gone.
 	BasketPending bool         `json:"basket_pending,omitempty"`
 	State         AttemptState `json:"state"`
@@ -35,7 +35,7 @@ type Attempt struct {
 	FinishedAt    time.Time    `json:"finished_at,omitzero"`
 	OrderID       string       `json:"order_id,omitempty"`
 	Outcome       string       `json:"outcome,omitempty"`
-	// Login is LoginKey of the Wolt login that the order was made with: what Wolt answers under another
+	// Login is LoginKey of the Yandex login that the order was made with: what Yandex Eats answers under another
 	// one says nothing of this attempt. Empty when it was not known.
 	Login string `json:"login,omitempty"`
 	// Evidence is what an unclear outcome was settled on, in the caller's words.
@@ -95,7 +95,7 @@ func AttemptKey(code string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// LoginKey is the hex SHA-256 of Wolt's id of a login, or "" for none; the id itself is never stored.
+// LoginKey is the hex SHA-256 of Yandex Eats' id of a login, or "" for none; the id itself is never stored.
 func LoginKey(userID string) string {
 	if userID == "" {
 		return ""
@@ -105,7 +105,7 @@ func LoginKey(userID string) string {
 }
 
 // DeviceID is the device id that orders of the login with this key are sent with: the pasted one when
-// there is one, else one made on first use. A new one for each order would look to Wolt's fraud check
+// there is one, else one made on first use. A new one for each order would look to Yandex Eats' fraud check
 // like one card used from many devices.
 func DeviceID(rec *Record, login string) string {
 	if rec.Pasted != nil {

@@ -4,10 +4,10 @@ Pull requests are welcome. For a large change, open a draft that describes it be
 
 ## Run it
 
-You need Go 1.27.5, and nothing real: `make dev` uses a fake Wolt and a fake sign-in.
+You need Go 1.27.5, and nothing real: `make dev` uses a fake Yandex Eats and a fake sign-in.
 
 ```sh
-git clone https://github.com/rossetv/wolt-mcp.git && cd wolt-mcp
+git clone https://github.com/rossetv/yandex-mcp.git && cd yandex-mcp
 make dev                        # open http://127.0.0.1:8080
 go run ./cmd/dev -ordering      # the same, with the ordering tools
 ```
@@ -16,7 +16,7 @@ go run ./cmd/dev -ordering      # the same, with the ordering tools
 
 Everything is in `internal/`:
 
-<p align="center"><img src="docs/code-map.svg" alt="access checks the sign-in; mcp or site answers; order, shop, images and accounts do the work; wolt sends requests to Wolt and vault encrypts records on disk." width="830"></p>
+<p align="center"><img src="docs/code-map.svg" alt="access checks the sign-in; mcp or site answers; order, shop, images and accounts do the work; wolt sends requests to Yandex Eats and vault encrypts records on disk." width="830"></p>
 
 ## Send it
 

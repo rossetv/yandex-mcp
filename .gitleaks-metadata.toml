@@ -1,4 +1,4 @@
-title = "wolt-mcp commit metadata"
+title = "yandex-mcp commit metadata"
 
 [extend]
 # Inherits the default rules and every custom rule and allowlist from .gitleaks.toml.

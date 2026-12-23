@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -33,8 +33,8 @@ const (
 type updAccounts struct {
 	accountsFake
 	tok   string
-	twice bool // run the callback a second time, as a session does after Wolt refuses the token
-	retry bool // run it again only when Wolt refused the token
+	twice bool // run the callback a second time, as a session does after Yandex Eats refuses the token
+	retry bool // run it again only when Yandex Eats refused the token
 }
 
 func (a *updAccounts) WithSession(ctx context.Context, _ string, fn func(context.Context, string) error) error {
@@ -120,7 +120,7 @@ func words(o updateOut) map[string]string {
 
 func TestUpdateSaysToCheckTheHistoryWhileOrderingIsHeld(t *testing.T) {
 	t.Parallel()
-	const want = "check the Wolt order history before paying or ordering again."
+	const want = "check the Yandex Eats order history before paying or ordering again."
 	c := updEnv(t, &updAccounts{})
 	c.d.OrderingHeld = func(string) error {
 		return &accounts.HeldError{Until: time.Date(2026, 12, 23, 9, 30, 0, 0, time.UTC)}
@@ -151,7 +151,7 @@ func TestUpdateSaysOneWordForEachLineAndOneBadLineStopsNoOther(t *testing.T) {
 	)
 	w := words(o)
 	want := map[string]string{
-		updMilk: "added", updJuice: "unavailable", updSalad: "needs options (add it in the Wolt app)",
+		updMilk: "added", updJuice: "unavailable", updSalad: "needs options (add it in the Yandex Eats app)",
 		"ffffffffffffffffffffffff": "not found", updRye: "invalid amount", updApple: "invalid amount",
 	}
 	for id, x := range want {

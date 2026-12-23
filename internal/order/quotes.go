@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -49,18 +49,18 @@ type Quote struct {
 	Account         string
 	StoreID         string
 	StoreName       string
-	Bill            shop.Bill // the priced basket; Bill.Checkout is Wolt's preview, with its id and validation
+	Bill            shop.Bill // the priced basket; Bill.Checkout is Yandex Eats' preview, with its id and validation
 	Total           wolt.Money
 	Card            wolt.Card
 	CardLabel       string
 	Address         wolt.Address
 	AddressName     string
 	Expected        string
-	Acknowledgments []string            // in Wolt's words
-	Items           []wolt.PurchaseItem // the order's lines, with the restrictions Wolt gave them
+	Acknowledgments []string            // in Yandex Eats' words
+	Items           []wolt.PurchaseItem // the order's lines, with the restrictions Yandex Eats gave them
 	DeliveryPrice   int64
 	BagFee          *int64 // nil when the bill has none
-	PreEstimate     string // the delivery estimate Wolt showed, such as "30-40"
+	PreEstimate     string // the delivery estimate Yandex Eats showed, such as "30-40"
 	Expires         time.Time
 	Fingerprint     string
 	// Earlier names an order that this call settled as placed at the store, or that was placed there
@@ -69,12 +69,12 @@ type Quote struct {
 	// placed holds the keys of the attempts at the store that the record showed as placed before the
 	// order was priced: an order it does not name went through without the person knowing of it.
 	placed []string
-	// login is the accounts.LoginKey of the Wolt login it was priced under; empty when not known.
+	// login is the accounts.LoginKey of the Yandex login it was priced under; empty when not known.
 	login string
 }
 
 // Fingerprint summarises what a person is agreeing to: the lines, every fee and total, the card
-// and the address (its id, name, position and the Wolt login it is saved in), and the notices and restrictions that are ticked on the person's behalf. Two equal fingerprints mean the order is as it was shown.
+// and the address (its id, name, position and the Yandex login it is saved in), and the notices and restrictions that are ticked on the person's behalf. Two equal fingerprints mean the order is as it was shown.
 func Fingerprint(b shop.Bill, cardID string, addr wolt.Address, acks []string) string {
 	h := sha256.New()
 	enc := json.NewEncoder(h)

@@ -13,9 +13,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -23,10 +23,10 @@ const (
 	DefaultSendTimeout = 60 * time.Second
 	// attemptsKeptFor is how long finished attempts stay on the record.
 	attemptsKeptFor = 7 * 24 * time.Hour
-	// clockSkew allows for this server's clock running ahead of Wolt's when the history is read for
+	// clockSkew allows for this server's clock running ahead of Yandex Eats' when the history is read for
 	// an order made after an attempt started.
 	clockSkew = 10 * time.Minute
-	// ownClockSkew is the same allowance when an order Wolt named is dated against the attempt: the
+	// ownClockSkew is the same allowance when an order Yandex Eats named is dated against the attempt: the
 	// attempt's own order is sent after its start is recorded, and a wide margin would take an
 	// earlier order for it.
 	ownClockSkew = time.Minute
@@ -35,7 +35,7 @@ const (
 	// maxEvidence caps, in characters, what is kept of the evidence an outcome was settled on.
 	maxEvidence = 200
 	// notOrderedAfter is how long after an attempt started that it may be recorded as not ordered:
-	// Wolt can take a while to list a new order, so an earlier look at the history proves nothing.
+	// Yandex Eats can take a while to list a new order, so an earlier look at the history proves nothing.
 	notOrderedAfter = 10 * time.Minute
 	// historyChecked is how many of the latest orders are read for one made after an attempt started.
 	historyChecked = 50
@@ -48,8 +48,8 @@ const (
 
 // Placement statuses.
 const (
-	StatusPlaced   = "placed"    // Wolt confirmed the order
-	StatusNeedsApp = "needs_app" // nothing was ordered, or not by this server: finish it in the Wolt app
+	StatusPlaced   = "placed"    // Yandex Eats confirmed the order
+	StatusNeedsApp = "needs_app" // nothing was ordered, or not by this server: finish it in the Yandex Eats app
 	StatusUnknown  = "unknown"   // the order may exist: ordering at the store is blocked until it is settled
 )
 
@@ -62,15 +62,15 @@ var liveStatuses = map[string]bool{
 // Result is what happened to an order. It is kept so the same code later gets the same answer.
 type Result struct {
 	Status string
-	// OrderID is empty unless it is shaped like a Wolt id.
+	// OrderID is empty unless it is shaped like a Yandex Eats id.
 	OrderID string
 	Charged wolt.Money
-	// Agreed is the total the person agreed to, set instead of Charged when what Wolt charged is not known.
+	// Agreed is the total the person agreed to, set instead of Charged when what Yandex Eats charged is not known.
 	Agreed wolt.Money
 	ETA    string
-	// Tracking is the Wolt page that follows the order.
+	// Tracking is the Yandex Eats page that follows the order.
 	Tracking string
-	// Reason is in Wolt's words when Wolt gave any.
+	// Reason is in Yandex Eats' words when Yandex Eats gave any.
 	Reason string
 	// Notes are what the person should be told besides.
 	Notes []string
@@ -85,7 +85,7 @@ type Result struct {
 
 type personCheckedKey struct{}
 
-// WithPersonChecked marks a Resolve call as made after the person looked in the Wolt app themselves.
+// WithPersonChecked marks a Resolve call as made after the person looked in the Yandex Eats app themselves.
 func WithPersonChecked(ctx context.Context) context.Context {
 	return context.WithValue(ctx, personCheckedKey{}, true)
 }
@@ -96,7 +96,7 @@ func PersonChecked(ctx context.Context) bool {
 	return v
 }
 
-// Purchaser is what Placer needs of Wolt; *wolt.Client gives all of it.
+// Purchaser is what Placer needs of Yandex Eats; *wolt.Client gives all of it.
 type Purchaser interface {
 	Purchase(ctx context.Context, tok string, r wolt.PurchaseRequest) wolt.Outcome
 	OrderByID(ctx context.Context, tok, id string) (*wolt.Tracking, error)
@@ -124,7 +124,7 @@ type Placer struct {
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// Stop is closed when the server begins to stop: no order is begun after that, and one begun that
-	// has not left for Wolt is not sent.
+	// has not left for Yandex Eats is not sent.
 	Stop <-chan struct{}
 	// OrderingOff is set on a server without the ordering tools, so that Unclear, which needs only
 	// Attempts and is all that is used there, names none of them.
@@ -170,7 +170,7 @@ const onlyIfAnother = "Tell the person. Only if they truly want another order, c
 // basketOrdered refuses an order from a basket that an order was already placed from.
 func basketOrdered(verb string) *Refusal {
 	return &Refusal{Verb: verb, final: true, Reason: "an order was already placed from this basket",
-		Advice: "That order is placed; clear that basket in the Wolt app."}
+		Advice: "That order is placed; clear that basket in the Yandex Eats app."}
 }
 
 // preview is the quote as the basket stands now, refused when an order was placed from that basket.
@@ -194,20 +194,20 @@ const (
 	findOut = howToFindOut + "Tell the person what you found, then call resolve_order with it. " + unsettled
 	// findOutOff is the same on a server without the ordering tools.
 	findOutOff = "This warning stays until ordering is turned on for this server and the outcome is recorded; once the person has looked " +
-		"in the Wolt app, go by what they found there. " + howToFindOut + "Tell the person what you found. " + unsettled
+		"in the Yandex Eats app, go by what they found there. " + howToFindOut + "Tell the person what you found. " + unsettled
 
 	// LowerTotal goes wherever an order is to be recognised by its total.
-	LowerTotal = "If items were sold by weight, the total found can be lower than the one agreed, which included what Wolt held for them. "
+	LowerTotal = "If items were sold by weight, the total found can be lower than the one agreed, which included what Yandex Eats held for them. "
 	// FinalCharge goes with what a placed order was charged.
-	FinalCharge = "If items are sold by weight, this total includes what Wolt holds in case they weigh more, and the final charge follows the weight " +
+	FinalCharge = "If items are sold by weight, this total includes what Yandex Eats holds in case they weigh more, and the final charge follows the weight " +
 		"delivered. Substitutions can change it too. "
 
 	howToFindOut = "Find out whether it went through before ordering here again: check order_history first, and any other tools " +
-		"you have, such as an order confirmation or receipt email from Wolt, or a card transaction for about that total around " +
-		"that time. " + LowerTotal + "An order missing from order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. "
-	unsettled = "If nothing settles it, ask the person to look in the Wolt app."
-	// whoseHistory goes with an attempt that knows its login, where Wolt is not asked which one is linked.
-	whoseHistory = " order_history shows only the orders of the Wolt login linked now: if the person has linked another one since, " +
+		"you have, such as an order confirmation or receipt email from Yandex Eats, or a card transaction for about that total around " +
+		"that time. " + LowerTotal + "An order missing from order_history is not proof that nothing was ordered: Yandex Eats can take a while to list a new one. "
+	unsettled = "If nothing settles it, ask the person to look in the Yandex Eats app."
+	// whoseHistory goes with an attempt that knows its login, where Yandex Eats is not asked which one is linked.
+	whoseHistory = " order_history shows only the orders of the Yandex login linked now: if the person has linked another one since, " +
 		"the one that made that order has to be linked for it."
 )
 
@@ -268,7 +268,7 @@ func placedHere(a accounts.Attempt) string {
 }
 
 // notAgain ends placedHere where nothing was ordered: the basket may hold what was just bought.
-const notAgain = "do not order the same things again, here or in the Wolt app, unless the person wants a second order."
+const notAgain = "do not order the same things again, here or in the Yandex Eats app, unless the person wants a second order."
 
 // lastPlaced is justPlacedAt on the record as it is now.
 func (p *Placer) lastPlaced(account, storeID string) (accounts.Attempt, bool) {
@@ -325,7 +325,7 @@ func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[
 	settle, leftover := findOut, "do not order it again. "+basketWayOut
 	if p.OrderingOff {
 		settle = findOutOff
-		leftover = "it may still hold those things. Before it is paid for in the Wolt app, look at order_history with the person and take out what was already ordered."
+		leftover = "it may still hold those things. Before it is paid for in the Yandex Eats app, look at order_history with the person and take out what was already ordered."
 	}
 	out := map[string]string{}
 	for _, a := range rec.Attempts {
@@ -356,14 +356,14 @@ func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[
 func mayHaveGone(a accounts.Attempt) string {
 	id := ""
 	if checked(a.OrderID) != "" {
-		id = ": Wolt named it order " + a.OrderID
+		id = ": Yandex Eats named it order " + a.OrderID
 	}
 	return fmt.Sprintf("an earlier order at this store, started %s for %s, may have gone through%s",
 		a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total), id)
 }
 
 // Place orders what the code was prepared for, if the store and total are the ones shown and the
-// order is still exactly as shown. The request to Wolt is sent at most once per code, never retried,
+// order is still exactly as shown. The request to Yandex Eats is sent at most once per code, never retried,
 // and finishes even if ctx is cancelled. A code already used is answered from its attempt on the
 // record, even after a restart. A refusal is a *Refusal or one of the Err values of Quotes. When the
 // call first recorded an earlier code's order at the store as placed, or its basket as gone, it sends
@@ -462,7 +462,7 @@ func (p *Placer) Place(ctx context.Context, account, code, storeID string, total
 		return Result{}, ref
 	}
 	taken.Record(sent)
-	// Wolt can give the ordered basket a new id, which the store's other codes would still match.
+	// Yandex Eats can give the ordered basket a new id, which the store's other codes would still match.
 	if sent.Status == StatusPlaced {
 		qs.DropStore(account, storeID)
 	}
@@ -489,7 +489,7 @@ func usedAnswer(prior any) (Result, error) {
 // it may have been changed since; not
 // ordered, it is failed and ordering at the store opens again. That is refused while the order may
 // still be being sent; for ten minutes from the start of the attempt, unless ctx is marked with
-// WithPersonChecked, which skips that wait only, and not when Wolt does not know the order it named; while the order Wolt named for the attempt stands,
+// WithPersonChecked, which skips that wait only, and not when Yandex Eats does not know the order it named; while the order Yandex Eats named for the attempt stands,
 // and is not dated well before it, or cannot be looked up; and unless the history reaches back to the attempt and shows no order
 // there made since. Not ordered needs evidence. The store's unused codes are dropped. evidence is kept,
 // shortened, on the attempt.
@@ -508,24 +508,24 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 	}
 	if open == nil {
 		return Result{}, &Refusal{Verb: VerbResolve, Reason: "this server has no order of unclear outcome on record at this store, so there is nothing to record",
-			Advice: "If an order may have gone through, check order_history and the Wolt app before ordering here again: Wolt can take a while to list a new order."}
+			Advice: "If an order may have gone through, check order_history and the Yandex Eats app before ordering here again: Yandex Eats can take a while to list a new order."}
 	}
 	ev := cleanEvidence(evidence)
 
 	if !ordered {
 		if ev == "" {
 			return Result{}, &Refusal{Verb: VerbResolve, Reason: "no evidence was given that nothing was ordered",
-				Advice: "Say what shows it, such as what the person saw in the Wolt app, and call resolve_order again."}
+				Advice: "Say what shows it, such as what the person saw in the Yandex Eats app, and call resolve_order again."}
 		}
 		sent := open.StartedAt.Add(p.sendTimeout() + sendGrace)
 		if wait := sent.Sub(p.now()); wait > 0 {
 			return Result{}, stillSending(ctx, *open, sent, wait)
 		}
 		if until := open.StartedAt.Add(notOrderedAfter); !PersonChecked(ctx) && p.now().Before(until) {
-			return Result{}, &Refusal{Verb: VerbResolve, Reason: "that order was started less than 10 minutes ago, and Wolt may not list a new order yet, " +
+			return Result{}, &Refusal{Verb: VerbResolve, Reason: "that order was started less than 10 minutes ago, and Yandex Eats may not list a new order yet, " +
 				"so an order missing from order_history proves nothing",
 				Advice: "Look again, and call resolve_order with not_ordered no earlier than " + until.UTC().Format("15:04 UTC") +
-					", or now if the person has looked in the Wolt app themselves (person_checked_app). Call it with ordered at any time, once you know the order went through."}
+					", or now if the person has looked in the Yandex Eats app themselves (person_checked_app). Call it with ordered at any time, once you know the order went through."}
 		}
 		if err := p.namedOrderGone(ctx, account, *open); err != nil {
 			return Result{}, err
@@ -556,11 +556,11 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 		res.Notes = append(res.Notes, basketKept)
 	case errors.Is(err, errOtherLogin):
 		res.BasketLeft = true
-		res.Notes = append(res.Notes, "It was made with another Wolt login than the one linked now, so its basket was not looked at and may still be there: "+
+		res.Notes = append(res.Notes, "It was made with another Yandex login than the one linked now, so its basket was not looked at and may still be there: "+
 			"do not pay for that one. Once that login is linked again, ordering at this store stays blocked for it until that basket is gone.")
 	case err != nil:
 		res.BasketLeft = true
-		res.Notes = append(res.Notes, "The basket at this store could not be cleared; it can be cleared in the Wolt app. Ordering at this store stays blocked until it is gone.")
+		res.Notes = append(res.Notes, "The basket at this store could not be cleared; it can be cleared in the Yandex Eats app. Ordering at this store stays blocked until it is gone.")
 	}
 	if end.removed {
 		res.Notes = append(res.Notes, "The basket it was made from was removed.")
@@ -573,7 +573,7 @@ func (p *Placer) Resolve(ctx context.Context, account, storeID string, ordered b
 
 // gate settles what it can of the earlier attempts at the store and refuses while any may still
 // stand for an order: one whose outcome is not known, or a placed one whose basket is still there,
-// unless that basket is another Wolt login's.
+// unless that basket is another Yandex login's.
 // It never sends an order. It gives the placed attempt that it settled, if it did: one it recorded as
 // placed or whose basket was pending, and whose basket is now gone. The store's unused codes are then
 // dropped. The caller holds shop.Lock for the store.
@@ -633,7 +633,7 @@ func earlierPlaced(a settledAttempt) string {
 	return said
 }
 
-// anotherBasket goes with an order whose basket is gone while another is at its store: Wolt may have
+// anotherBasket goes with an order whose basket is gone while another is at its store: Yandex Eats may have
 // given the same basket a new id.
 const anotherBasket = "Another basket is at this store now and may still hold the same things: take out what was already ordered before ordering or paying for it."
 
@@ -649,9 +649,9 @@ const basketKept = "The basket it was made from is still there and was, or may h
 // basketLeft refuses while the basket of a placed order is still there; err is why it was not removed.
 func basketLeft(verb string, a accounts.Attempt, err error) error {
 	if errors.Is(err, errLoginUntold) {
-		return &Refusal{Verb: verb, Reason: named("order", a.OrderID) + " is placed, and it cannot be told whether the Wolt login linked now is the one " +
+		return &Refusal{Verb: verb, Reason: named("order", a.OrderID) + " is placed, and it cannot be told whether the Yandex login linked now is the one " +
 			"that made it, so whether its basket at this store is gone is not known",
-			Advice: "Ask the person to make sure that the Wolt login that made that order is linked and has a delivery address saved, then try again."}
+			Advice: "Ask the person to make sure that the Yandex login that made that order is linked and has a delivery address saved, then try again."}
 	}
 	reason := named("order", a.OrderID) + " is placed and its basket at this store is still there"
 	if errors.Is(err, errBasketChanged) {
@@ -660,13 +660,13 @@ func basketLeft(verb string, a accounts.Attempt, err error) error {
 	var at *StepError
 	var st *wolt.StatusError
 	if errors.As(err, &at) && errors.As(err, &st) {
-		reason += fmt.Sprintf(", as Wolt refused the request for %s (status %d)", at.Step, st.Status)
+		reason += fmt.Sprintf(", as Yandex Eats refused the request for %s (status %d)", at.Step, st.Status)
 	}
 	return &Refusal{Verb: verb, Reason: reason,
-		Advice: "Ask the person to clear that basket in the Wolt app, then try again."}
+		Advice: "Ask the person to clear that basket in the Yandex Eats app, then try again."}
 }
 
-// settleOpen settles an attempt whose outcome is not known, by the order Wolt named for it and
+// settleOpen settles an attempt whose outcome is not known, by the order Yandex Eats named for it and
 // nothing else, unless another attempt holds that id or the order's details do not date it to this attempt. That order going ahead makes the attempt placed; rejected or cancelled makes it
 // failed. Anything else refuses. It gives the attempt when it made it placed and removed its basket.
 func (p *Placer) settleOpen(ctx context.Context, account string, a accounts.Attempt, verb string) (*settledAttempt, error) {
@@ -767,12 +767,12 @@ func stillSending(ctx context.Context, a accounts.Attempt, sent time.Time, wait 
 	// Leading with the earlier time would invite setting person_checked_app when nobody looked.
 	if !PersonChecked(ctx) {
 		advice = fmt.Sprintf("Look again, then call resolve_order again no earlier than %s. Earlier, from %s, only if the person has looked in "+
-			"the Wolt app themselves (person_checked_app).", a.StartedAt.Add(notOrderedAfter).UTC().Format(clock), sent.UTC().Format(clock))
+			"the Yandex Eats app themselves (person_checked_app).", a.StartedAt.Add(notOrderedAfter).UTC().Format(clock), sent.UTC().Format(clock))
 	}
-	return &Refusal{Verb: VerbResolve, Reason: "that order may still be on its way to Wolt", Advice: advice}
+	return &Refusal{Verb: VerbResolve, Reason: "that order may still be on its way to Yandex Eats", Advice: advice}
 }
 
-// namedOrderGone refuses while the order Wolt named for the attempt stands at its store, or when
+// namedOrderGone refuses while the order Yandex Eats named for the attempt stands at its store, or when
 // that cannot be told: a new order can be missing from the history, and for a while from its details.
 // One that its details date well before the attempt is another order, and does not count.
 func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.Attempt) error {
@@ -795,18 +795,18 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 		if !p.now().Before(until) {
 			return nil
 		}
-		return &Refusal{Verb: VerbResolve, Reason: "Wolt does not show " + named("order", a.OrderID) + ", which it named for the unclear order, " +
+		return &Refusal{Verb: VerbResolve, Reason: "Yandex Eats does not show " + named("order", a.OrderID) + ", which it named for the unclear order, " +
 			"and a brand new order may not be readable yet",
 			Advice: "Call resolve_order with not_ordered again no earlier than " + until.UTC().Format("15:04:05 UTC") +
 				", or with ordered once you know the order went through."}
 	case err != nil || t == nil || t.OrderID != a.OrderID:
-		return &Refusal{Verb: VerbResolve, Reason: named("order", a.OrderID) + ", which Wolt named for the unclear order, could not be looked up",
+		return &Refusal{Verb: VerbResolve, Reason: named("order", a.OrderID) + ", which Yandex Eats named for the unclear order, could not be looked up",
 			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
 	case madeWellBefore(t, a):
-		// Sent after its start was recorded, the unclear order cannot be this one: Wolt named an earlier one.
+		// Sent after its start was recorded, the unclear order cannot be this one: Yandex Eats named an earlier one.
 		return nil
 	case (t.StoreID == a.Store || t.StoreID == "") && !wolt.NotOrdered(t.StatusCode):
-		reason := "Wolt has " + named("order", a.OrderID) + ", which it named for the unclear order"
+		reason := "Yandex Eats has " + named("order", a.OrderID) + ", which it named for the unclear order"
 		if datedToAttempt(t, a) {
 			return &Refusal{Verb: VerbResolve, Reason: reason,
 				Advice: "Check it with track_order, and call resolve_order with ordered: that never sends anything."}
@@ -817,10 +817,10 @@ func (p *Placer) namedOrderGone(ctx context.Context, account string, a accounts.
 			reason += ", but it was made shortly before the unclear order was started, so it may be another order"
 		}
 		return &Refusal{Verb: VerbResolve, Reason: reason,
-			Advice: "Check it with track_order, and ask the person to look in the Wolt app. If it is the unclear order, or you cannot tell, " +
+			Advice: "Check it with track_order, and ask the person to look in the Yandex Eats app. If it is the unclear order, or you cannot tell, " +
 				"call resolve_order with ordered: that never sends anything. If it is certainly another order and they find no other, " +
-				"do not record this one as ordered: it cannot be recorded as not ordered while Wolt shows that order as neither rejected " +
-				"nor cancelled, so this server keeps ordering at this store blocked, and the person can order in the Wolt app."}
+				"do not record this one as ordered: it cannot be recorded as not ordered while Yandex Eats shows that order as neither rejected " +
+				"nor cancelled, so this server keeps ordering at this store blocked, and the person can order in the Yandex Eats app."}
 	}
 	return nil
 }
@@ -838,7 +838,7 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 		return unreadable(VerbResolve, err)
 	}
 	// An order that a placed attempt at this store has on record is that attempt's, not this one's.
-	// An id on an attempt elsewhere, or one not placed, is only what Wolt named, which proves nothing.
+	// An id on an attempt elsewhere, or one not placed, is only what Yandex Eats named, which proves nothing.
 	others := map[string]bool{}
 	for _, o := range rec.Attempts {
 		if o.Key != a.Key && o.Store == a.Store && o.State == accounts.AttemptPlaced && o.OrderID != "" {
@@ -846,7 +846,7 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 		}
 	}
 	later, short := "", false
-	// untold is an order at the store that cannot be placed in time, and lacking says what Wolt keeps back.
+	// untold is an order at the store that cannot be placed in time, and lacking says what Yandex Eats keeps back.
 	untold, lacking := "", ""
 	// where says of the order named what the history and its details tell of its store.
 	where := ""
@@ -975,26 +975,26 @@ func (p *Placer) noLaterOrder(ctx context.Context, account string, a accounts.At
 		return &Refusal{Verb: VerbResolve, Reason: fmt.Sprintf(
 			"the order history lists %s%s without %s, so it cannot be told whether it was made since the unclear order was started",
 			named("order", untold), where, lacking),
-			Advice: "Ask the person to look in the Wolt app. If the unclear order is there, or you cannot tell, call resolve_order with ordered: " +
+			Advice: "Ask the person to look in the Yandex Eats app. If the unclear order is there, or you cannot tell, call resolve_order with ordered: " +
 				"that never sends anything, and ordering here opens again once the basket at this store is gone. If they find no such order, " +
 				"do not record it as ordered: it cannot be recorded as not ordered here while that order is listed without " + lacking +
-				" and nothing shows that it is older, so this server keeps ordering at this store blocked, and the person can order in the Wolt app."}
+				" and nothing shows that it is older, so this server keeps ordering at this store blocked, and the person can order in the Yandex Eats app."}
 	}
 	if later != "" {
 		return &Refusal{Verb: VerbResolve, Reason: fmt.Sprintf(
 			"the order history shows %s%s placed after, or shortly before, the unclear order was started, so it may be that order", named("order", later), where),
-			Advice: "Check it with track_order. It may be a different order: ask the person, or look for an order email from Wolt or a " +
+			Advice: "Check it with track_order. It may be a different order: ask the person, or look for an order email from Yandex Eats or a " +
 				"card transaction for about that total. " + LowerTotal + "If it is the unclear order, or you cannot tell, call resolve_order with ordered: " +
 				"recording ordered never sends anything, and it is the safe choice when unsure. If it is certainly another order and they find " +
 				"no other, do not record this one as ordered: it still cannot be recorded as not ordered while that order is listed, so this " +
-				"server keeps ordering at this store blocked, and the person can order in the Wolt app."}
+				"server keeps ordering at this store blocked, and the person can order in the Yandex Eats app."}
 	}
 	if short {
-		return &Refusal{Verb: VerbResolve, Reason: "the order history Wolt gave does not go back to when the unclear order was started, so it proves nothing",
-			Advice: "Ask the person to look in the Wolt app. If the order is there, or you cannot tell, call resolve_order with ordered: " +
+		return &Refusal{Verb: VerbResolve, Reason: "the order history Yandex Eats gave does not go back to when the unclear order was started, so it proves nothing",
+			Advice: "Ask the person to look in the Yandex Eats app. If the order is there, or you cannot tell, call resolve_order with ordered: " +
 				"that never sends anything, and ordering here opens again once the basket at this store is gone. If they find no order, " +
 				"do not record it as ordered: it cannot be recorded as not ordered while the history does not reach back, so this server " +
-				"keeps ordering at this store blocked, and the person can order in the Wolt app."}
+				"keeps ordering at this store blocked, and the person can order in the Yandex Eats app."}
 	}
 	return nil
 }
@@ -1094,11 +1094,11 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 	})
 	if errors.Is(err, errOtherLogin) {
 		p.finish(account, key, accounts.AttemptFailed, "", "another login, nothing sent")
-		return Result{Status: StatusNeedsApp, Reason: "another Wolt login was linked while this order was being placed, so nothing was ordered"}, nil
+		return Result{Status: StatusNeedsApp, Reason: "another Yandex login was linked while this order was being placed, so nothing was ordered"}, nil
 	}
 	if !sent {
 		p.finish(account, key, accounts.AttemptFailed, "", "no session, nothing sent")
-		return Result{Status: StatusNeedsApp, Reason: "Wolt could not be reached with the sign-in, so nothing was ordered"}, nil
+		return Result{Status: StatusNeedsApp, Reason: "Yandex Eats could not be reached with the sign-in, so nothing was ordered"}, nil
 	}
 	if err != nil && out.Kind == 0 {
 		out = wolt.Outcome{Kind: wolt.OutcomeUnknown}
@@ -1121,11 +1121,11 @@ func (p *Placer) send(ctx context.Context, account, code string, q Quote, seen a
 			return paymentFailed(out.Reason, *f), nil
 		}
 		return Result{Status: StatusNeedsApp, Reason: out.Reason, Notes: []string{
-			"Nothing was ordered. Finish this order in the Wolt app."}}, nil
+			"Nothing was ordered. Finish this order in the Yandex Eats app."}}, nil
 	}
 }
 
-// failedPayment is the order that Wolt made of a refused one and could not take the payment for; nil when
+// failedPayment is the order that Yandex Eats made of a refused one and could not take the payment for; nil when
 // there is none, or it cannot be told.
 func (p *Placer) failedPayment(ctx context.Context, account string, q Quote, started time.Time) *wolt.FailedOrder {
 	var found []wolt.FailedOrder
@@ -1143,7 +1143,7 @@ func (p *Placer) failedPayment(ctx context.Context, account string, q Quote, sta
 	return &found[0]
 }
 
-// paymentFailed is the answer for an order that Wolt made and could not take the payment for.
+// paymentFailed is the answer for an order that Yandex Eats made and could not take the payment for.
 func paymentFailed(why string, f wolt.FailedOrder) Result {
 	switch {
 	case why == "":
@@ -1151,9 +1151,9 @@ func paymentFailed(why string, f wolt.FailedOrder) Result {
 	case f.Reason != "" && f.Reason != why:
 		why += ": " + f.Reason
 	}
-	note := "Wolt made this order"
+	note := "Yandex Eats made this order"
 	if f.Number != "" {
-		note = "Wolt made this order, number " + f.Number + ","
+		note = "Yandex Eats made this order, number " + f.Number + ","
 	}
 	note += " but the payment failed"
 	if f.Provider != "" {
@@ -1161,15 +1161,15 @@ func paymentFailed(why string, f wolt.FailedOrder) Result {
 	}
 	return Result{Status: StatusNeedsApp, Reason: why, Notes: []string{note + ". Nothing was ordered.",
 		"Tell the person this, and do not simply try again: every try is another payment attempt with the same card. " +
-			"They can finish the order in the Wolt app, and if it fails there too, ask Wolt's support about that order."}}
+			"They can finish the order in the Yandex Eats app, and if it fails there too, ask Yandex Eats' support about that order."}}
 }
 
 // settledAsPlaced answers a send that ended unclear for an order already recorded as placed.
 func (p *Placer) settledAsPlaced(a accounts.Attempt) Result {
 	id := checked(a.OrderID)
 	return Result{Status: StatusPlaced, OrderID: id, Agreed: a.Total, Tracking: wolt.OrderLink(p.lang(), id), Notes: []string{
-		"This order was recorded as placed while it was being sent. Do not place it again. Cancelling and refunds are done in the Wolt app.",
-		"Wolt's answer to this call was unclear: ask the person to look in the Wolt app that the order is there and needs nothing more, such as a card confirmation.",
+		"This order was recorded as placed while it was being sent. Do not place it again. Cancelling and refunds are done in the Yandex Eats app.",
+		"Yandex Eats' answer to this call was unclear: ask the person to look in the Yandex Eats app that the order is there and needs nothing more, such as a card confirmation.",
 		agreedTotalNote(a.Total)}, BasketLeft: a.BasketPending}
 }
 
@@ -1192,27 +1192,27 @@ func overWhenSeen(r, seen *accounts.Record, storeID, login string) bool {
 	return true
 }
 
-// agreedTotalNote goes with an answer for which what Wolt charged is not known; the record does not keep it.
+// agreedTotalNote goes with an answer for which what Yandex Eats charged is not known; the record does not keep it.
 func agreedTotalNote(total wolt.Money) string {
-	return "The agreed total was " + moneyText(total) + ". Wolt may have charged another amount: the Wolt app or the card statement shows the charge."
+	return "The agreed total was " + moneyText(total) + ". Yandex Eats may have charged another amount: the Yandex Eats app or the card statement shows the charge."
 }
 
 const unknownNote = "The order may or may not have gone through. Do not place it again: ordering at this store stays blocked until it is settled. " +
-	"Find out whether it went through (order_history, and any other tools you have, such as an order email from Wolt or a card " +
+	"Find out whether it went through (order_history, and any other tools you have, such as an order email from Yandex Eats or a card " +
 	"transaction for about this total), tell the person what you found, and call resolve_order with it. " + LowerTotal + "An order missing from " +
-	"order_history is not proof that nothing was ordered: Wolt can take a while to list a new one. " +
-	"Also ask the person to check the Wolt app: it may be waiting for something, such as a card confirmation, and the person finishes it there."
+	"order_history is not proof that nothing was ordered: Yandex Eats can take a while to list a new one. " +
+	"Also ask the person to check the Yandex Eats app: it may be waiting for something, such as a card confirmation, and the person finishes it there."
 
 func (p *Placer) session(ctx context.Context, account string, fn func(context.Context, string) error) error {
 	return p.Preparer.Accounts.WithSession(ctx, account, fn)
 }
 
 var (
-	errOtherLogin  = errors.New("order: the Wolt login linked now is not the one that made the order")
-	errLoginUntold = errors.New("order: it cannot be told which Wolt login is linked now")
+	errOtherLogin  = errors.New("order: the Yandex login linked now is not the one that made the order")
+	errLoginUntold = errors.New("order: it cannot be told which Yandex login is linked now")
 )
 
-// sameLogin fails unless tok is for the Wolt login with this key. An empty key, as records from before
+// sameLogin fails unless tok is for the Yandex login with this key. An empty key, as records from before
 // logins were kept have, passes.
 func (p *Placer) sameLogin(ctx context.Context, account, tok, login string) error {
 	if login == "" {
@@ -1230,8 +1230,8 @@ func (p *Placer) sameLogin(ctx context.Context, account, tok, login string) erro
 	return nil
 }
 
-// sessionOf is session for asking Wolt about an attempt: under another login than the one that made
-// it, Wolt's answers prove nothing, so fn does not run. The check is on the very token fn gets, as
+// sessionOf is session for asking Yandex Eats about an attempt: under another login than the one that made
+// it, Yandex Eats' answers prove nothing, so fn does not run. The check is on the very token fn gets, as
 // another login can be linked at any time.
 func (p *Placer) sessionOf(ctx context.Context, account string, a accounts.Attempt, fn func(context.Context, string) error) error {
 	return p.session(ctx, account, func(ctx context.Context, tok string) error {
@@ -1248,12 +1248,12 @@ func wrongLogin(verb, reason string, err error) error {
 	const settled = "check order_history and call resolve_order. Once you know that the order went through, resolve_order with ordered works under any login."
 	switch {
 	case errors.Is(err, errOtherLogin):
-		return &Refusal{Verb: verb, Reason: reason + ", and it was made with another Wolt login than the one linked now, whose orders prove nothing about it",
-			Advice: "Do not order the same things here again. Ask the person to link the Wolt login that made that order, then " + settled +
-				" If that login cannot be linked again and nobody can tell, this server keeps ordering at this store blocked, and the person can order in the Wolt app."}
+		return &Refusal{Verb: verb, Reason: reason + ", and it was made with another Yandex login than the one linked now, whose orders prove nothing about it",
+			Advice: "Do not order the same things here again. Ask the person to link the Yandex login that made that order, then " + settled +
+				" If that login cannot be linked again and nobody can tell, this server keeps ordering at this store blocked, and the person can order in the Yandex Eats app."}
 	case errors.Is(err, errLoginUntold):
-		return &Refusal{Verb: verb, Reason: reason + ", and it cannot be told whether the Wolt login linked now is the one that made it",
-			Advice: "Do not order the same things here again. Ask the person to make sure that the Wolt login that made that order is linked " +
+		return &Refusal{Verb: verb, Reason: reason + ", and it cannot be told whether the Yandex login linked now is the one that made it",
+			Advice: "Do not order the same things here again. Ask the person to make sure that the Yandex login that made that order is linked " +
 				"and has a delivery address saved, then " + settled}
 	}
 	return nil
@@ -1285,9 +1285,9 @@ func (p *Placer) placed(ctx context.Context, account string, q Quote, a accounts
 	if res.ETA == "" {
 		res.ETA = q.Expected
 	}
-	res.Notes = []string{FinalCharge + "Cancelling and refunds are done in the Wolt app."}
+	res.Notes = []string{FinalCharge + "Cancelling and refunds are done in the Yandex Eats app."}
 	if c := out.Charged; c.Currency == q.Total.Currency && c.Amount > q.Total.Amount {
-		res.Notes = append([]string{fmt.Sprintf("Wolt charged %s, which is more than the agreed total of %s. Tell the person.",
+		res.Notes = append([]string{fmt.Sprintf("Yandex Eats charged %s, which is more than the agreed total of %s. Tell the person.",
 			moneyText(c), moneyText(q.Total))}, res.Notes...)
 	}
 	if res.Agreed.Amount != 0 {
@@ -1302,7 +1302,7 @@ func (p *Placer) placed(ctx context.Context, account string, q Quote, a accounts
 		res.Notes = append(res.Notes, basketKept)
 	case err != nil:
 		res.BasketLeft = true
-		res.Notes = append(res.Notes, "The order is placed, but the basket could not be removed; it can be cleared in the Wolt app. "+
+		res.Notes = append(res.Notes, "The order is placed, but the basket could not be removed; it can be cleared in the Yandex Eats app. "+
 			"Ordering at this store stays blocked until it is gone.")
 	}
 	if end.another {
@@ -1318,8 +1318,8 @@ var errBasketChanged = errors.New("order: the basket was, or may have been, chan
 // itself, another when a basket with another id is there.
 type basketEnd struct{ removed, another bool }
 
-// unchangedSince vouches for a basket that Wolt says was last changed well before the attempt. What the
-// person added while the order was priced, or while this server's clock ran ahead of Wolt's, can bear a
+// unchangedSince vouches for a basket that Yandex Eats says was last changed well before the attempt. What the
+// person added while the order was priced, or while this server's clock ran ahead of Yandex Eats', can bear a
 // time shortly before its start.
 func unchangedSince(a accounts.Attempt) func(wolt.Basket) bool {
 	return func(b wolt.Basket) bool {
@@ -1334,7 +1334,7 @@ type itemCount struct {
 }
 
 // lineCounts is how many lines there are of each item, amount and options, in whatever order they come.
-// Options are told apart as Wolt wrote them: the same ones written another way only keep a basket.
+// Options are told apart as Yandex Eats wrote them: the same ones written another way only keep a basket.
 func lineCounts(items []wolt.BasketItem) map[itemCount]int {
 	n := map[itemCount]int{}
 	for _, l := range items {
@@ -1370,7 +1370,7 @@ func holdsDetails(b wolt.Basket, items []wolt.OrderItem) bool {
 	return holdsLines(b, lines)
 }
 
-// removeBasket removes the basket a placed attempt was made from, if Wolt still lists it, and then
+// removeBasket removes the basket a placed attempt was made from, if Yandex Eats still lists it, and then
 // records that it is gone. One that onlyOrdered does not vouch for, as holding nothing but what was
 // ordered, stays, as errBasketChanged. Another login's baskets do not show that it is gone.
 func (p *Placer) removeBasket(ctx context.Context, account string, a accounts.Attempt, onlyOrdered func(wolt.Basket) bool) (basketEnd, error) {
@@ -1420,11 +1420,11 @@ func (p *Placer) fromAttempt(a accounts.Attempt) Result {
 	switch a.State {
 	case accounts.AttemptPlaced:
 		return Result{Status: StatusPlaced, OrderID: id, Agreed: a.Total, Tracking: wolt.OrderLink(p.lang(), id), Notes: []string{
-			"This code was used already: the order was placed then, and nothing new was sent. Cancelling and refunds are done in the Wolt app.",
+			"This code was used already: the order was placed then, and nothing new was sent. Cancelling and refunds are done in the Yandex Eats app.",
 			agreedTotalNote(a.Total)}, BasketLeft: a.BasketPending, Reused: true}
 	case accounts.AttemptFailed:
 		return Result{Status: StatusNeedsApp, Reason: a.Outcome, Notes: []string{
-			"This code was used already, and nothing was ordered with it. Prepare the order again, or finish it in the Wolt app."}, Reused: true}
+			"This code was used already, and nothing was ordered with it. Prepare the order again, or finish it in the Yandex Eats app."}, Reused: true}
 	}
 	return Result{Status: StatusUnknown, OrderID: id, Notes: []string{unknownNote}, Reused: true}
 }
@@ -1463,7 +1463,7 @@ func (p *Placer) finish(account, key string, state accounts.AttemptState, orderI
 	return kept
 }
 
-// checked is id when it is shaped like a Wolt id, else "".
+// checked is id when it is shaped like a Yandex Eats id, else "".
 func checked(id string) string {
 	if wolt.CheckID(id) != nil {
 		return ""

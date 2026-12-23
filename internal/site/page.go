@@ -11,41 +11,41 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const forgotDevice = " The device id you pasted was forgotten: paste it again if orders should still carry it."
 
 // notices are the only messages the page shows after an action; the query holds a code, never text.
 var notices = map[string]string{
-	"browser_saved":      "This browser is now the one Wolt sees.",
+	"browser_saved":      "This browser is now the one Yandex Eats sees.",
 	"browser_unreadable": "This browser's details could not be read, so nothing changed.",
 	"device_saved":       "Orders now carry the device id of your browser.",
 	"device_bad":         "That is not a ravelinDeviceId cookie value, so nothing was saved.",
 	"device_forgotten":   "Orders carry an id made on this server again.",
-	"device_unlinked":    "Nothing was saved: your Wolt account is not linked.",
-	"bad_link":           "That is not a Wolt sign-in link. Copy the link from the email exactly as it is, without opening it.",
-	"bad_cookie":         "That is not a Wolt cookie value. Copy the value of the __wrtoken cookie exactly as it is.",
-	"link_refused":       "Wolt refused that sign-in. Get a new sign-in link, or copy the cookie again, and try again.",
-	"link_unchecked":     "Your Wolt account is linked, but Wolt could not be reached to check it. Reload in a moment.",
-	"linked":             "Your Wolt account is linked.",
-	"unlinked":           "Your Wolt account is unlinked.",
+	"device_unlinked":    "Nothing was saved: your Yandex account is not linked.",
+	"bad_link":           "That is not a Yandex sign-in link. Copy the link from the email exactly as it is, without opening it.",
+	"bad_cookie":         "That is not a Yandex cookie value. Copy the value of the __wrtoken cookie exactly as it is.",
+	"link_refused":       "Yandex Eats refused that sign-in. Get a new sign-in link, or copy the cookie again, and try again.",
+	"link_unchecked":     "Your Yandex account is linked, but Yandex Eats could not be reached to check it. Reload in a moment.",
+	"linked":             "Your Yandex account is linked.",
+	"unlinked":           "Your Yandex account is unlinked.",
 	"saved":              "Saved.",
 	"bad_limit":          "That limit was not saved. Write the currency as its three-letter code, such as EUR, and an amount above zero such as 25.50 or 25,50, with no spaces, thousands separators or currency sign.",
-	"wolt_failed":        "Wolt did not answer. Try again in a moment.",
-	"wolt_refused":       "Wolt refused that request, so nothing was changed.",
-	"wolt_busy":          "Wolt is limiting requests right now. Wait a minute and try again.",
+	"yandex_failed":      "Yandex Eats did not answer. Try again in a moment.",
+	"yandex_refused":     "Yandex Eats refused that request, so nothing was changed.",
+	"yandex_busy":        "Yandex Eats is limiting requests right now. Wait a minute and try again.",
 	"not_saved":          "That was not saved: this server could not write it. Try again in a moment.",
-	"expired":            "Your Wolt sign-in has expired. Link your account again.",
-	"not_linked":         "No Wolt account is linked. Link one first.",
-	"wolt_slow":          "Wolt is slow right now. Reload in a moment to see the rest.",
+	"expired":            "Your Yandex sign-in has expired. Link your account again.",
+	"not_linked":         "No Yandex account is linked. Link one first.",
+	"yandex_slow":        "Yandex Eats is slow right now. Reload in a moment to see the rest.",
 	"needs_limit":        "Set a limit first: ordering stays refused until you do.",
 	"needs_choice":       "Pick one of the saved options.",
-	"order_held":         "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Wolt order history first.",
+	"order_held":         "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Yandex Eats order history first.",
 
-	"linked_forgot":         "Your Wolt account is linked." + forgotDevice,
-	"link_unchecked_forgot": "Your Wolt account is linked, but Wolt could not be reached to check it. Reload in a moment." + forgotDevice,
+	"linked_forgot":         "Your Yandex account is linked." + forgotDevice,
+	"link_unchecked_forgot": "Your Yandex account is linked, but Yandex Eats could not be reached to check it. Reload in a moment." + forgotDevice,
 }
 
 // noticeFor gives the message of a code from the address bar, if it is still true of the page: the address
@@ -76,12 +76,12 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 		fits = !linked
 	case "linked_forgot", "link_unchecked_forgot":
 		fits = linked && rec.Pasted == nil
-	case "wolt_failed", "wolt_refused", "wolt_busy", "not_saved":
+	case "yandex_failed", "yandex_refused", "yandex_busy", "not_saved":
 		fits = true
 	}
-	// Saved as linked but with nothing to sign in with: every call to Wolt fails, and only linking again mends it.
+	// Saved as linked but with nothing to sign in with: every call to Yandex Eats fails, and only linking again mends it.
 	if code == "not_linked" && linked && (rec.Session == nil || rec.Session.Refresh == "") {
-		return "Your Wolt sign-in can no longer be used. Unlink your account below, then link it again."
+		return "Your Yandex sign-in can no longer be used. Unlink your account below, then link it again."
 	}
 	if !fits {
 		return ""
@@ -158,11 +158,11 @@ type view struct {
 	AddressName  string // the saved choice, shown when the list is not
 	AddressError bool
 	AddressUnset bool // nothing in the list can be shown as chosen
-	AddressGone  bool // the chosen address is no longer saved at Wolt
+	AddressGone  bool // the chosen address is no longer saved at Yandex Eats
 	NoAddress    bool
 	Cards        []option
-	DefaultCard  bool     // Wolt has a default card that can pay, so it can be offered
-	CardDefault  bool     // no card is chosen: Wolt's default card is used
+	DefaultCard  bool     // Yandex Eats has a default card that can pay, so it can be offered
+	CardDefault  bool     // no card is chosen: Yandex Eats' default card is used
 	CardUnset    bool     // nothing in the list can be shown as chosen
 	CardGone     bool     // the chosen card cannot pay any more
 	NoCard       bool     // no saved card can pay
@@ -192,7 +192,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := s.view(r.Context(), id, rec)
-	// The sign-in may have ended while Wolt was being asked.
+	// The sign-in may have ended while Yandex Eats was being asked.
 	if rec.State == accounts.Linked {
 		if now, err := s.accounts.Get(id); err == nil && now.State != accounts.Linked {
 			rec = now
@@ -217,7 +217,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, v)
 }
 
-// view is the page for a record, with what Wolt has to say about it. Its notice is only about loading it.
+// view is the page for a record, with what Yandex Eats has to say about it. Its notice is only about loading it.
 func (s *Site) view(ctx context.Context, id string, rec accounts.Record) view {
 	v := view{State: string(rec.State), URL: s.cfg.URL + "/mcp"}
 	switch rec.State {
@@ -226,7 +226,7 @@ func (s *Site) view(ctx context.Context, id string, rec accounts.Record) view {
 		defer cancel()
 		s.linked(ctx, &v, id, rec)
 		if ctx.Err() != nil {
-			v.Notice = notices["wolt_slow"]
+			v.Notice = notices["yandex_slow"]
 		}
 	case accounts.Expired:
 	default:
@@ -285,7 +285,7 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	case err != nil:
 		v.CardsError = true
 	default:
-		// As ordering reads it: a card pays only when enabled, and Wolt's default only when it is one of those.
+		// As ordering reads it: a card pays only when enabled, and Yandex Eats' default only when it is one of those.
 		found := false
 		for _, c := range usable(cards) {
 			chosen := c.ID == set.CardID
@@ -300,7 +300,7 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	}
 }
 
-// browserLine is the rest of what Wolt is told of a browser, under its user agent.
+// browserLine is the rest of what Yandex Eats is told of a browser, under its user agent.
 func browserLine(b accounts.Browser, configured string, at time.Time) string {
 	line := fmt.Sprintf("Screen %d × %d", b.ScreenWidth, b.ScreenHeight)
 	if lang := wolt.OrderLanguage(b.Language, configured); lang != "" {

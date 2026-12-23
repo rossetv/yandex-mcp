@@ -1,9 +1,9 @@
-// Package site serves the one page where a person links their Wolt account and sets how Claude may use it.
+// Package site serves the one page where a person links their Yandex account and sets how Claude may use it.
 //
 // The page only reads. Each form on it posts to a handler another file adds with Site.Handle; the paths and
 // field names are fixed here:
 //
-//	POST /link     field "link"      the sign-in link pasted from the Wolt email, and the five browser fields
+//	POST /link     field "link"      the sign-in link pasted from the Yandex email, and the five browser fields
 //	POST /cookie   field "cookie"    the value of the __wrtoken cookie, and the five browser fields
 //	POST /unlink   no fields
 //	POST /browser  the five browser fields
@@ -31,9 +31,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 //go:embed templates/*.html
@@ -42,7 +42,7 @@ var templateFiles embed.FS
 //go:embed static
 var staticFiles embed.FS
 
-// ErrNoBasket is what Choices.Cards answers when Wolt lists cards only for a basket and the person has none.
+// ErrNoBasket is what Choices.Cards answers when Yandex Eats lists cards only for a basket and the person has none.
 var ErrNoBasket = errors.New("site: no basket to list cards for")
 
 // Accounts is the account store as the page uses it.
@@ -62,7 +62,7 @@ type Identifier interface {
 	AccountID(email string) string
 }
 
-// Choices is what the page asks Wolt for, as the signed-in person.
+// Choices is what the page asks Yandex Eats for, as the signed-in person.
 type Choices interface {
 	Addresses(ctx context.Context, id string) ([]wolt.Address, error)
 	// Cards fails with ErrNoBasket when the person has no basket to list cards for.
@@ -71,9 +71,9 @@ type Choices interface {
 
 // Config is what the site needs to know about the server.
 type Config struct {
-	URL      string // such as https://wolt.example.test, no slash at the end
+	URL      string // such as https://yandex.example.test, no slash at the end
 	Ordering bool   // whether ordering can be turned on at all
-	Language string // the language Wolt is asked in, such as en
+	Language string // the language Yandex Eats is asked in, such as en
 }
 
 // Site is safe for concurrent use.
@@ -85,7 +85,7 @@ type Site struct {
 	choices  Choices
 	log      *slog.Logger
 	now      func() time.Time
-	budget   time.Duration // the most a page may spend waiting on Wolt, under the proxy's own limit
+	budget   time.Duration // the most a page may spend waiting on Yandex Eats, under the proxy's own limit
 	tmpl     *template.Template
 	mux      *http.ServeMux
 }

@@ -8,19 +8,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const secondUser = "5d2f6b7c8091a2b3c4d5e6f7"
 
-// twoLogins is a world whose person has two Wolt logins, each with baskets and orders of its own. The
+// twoLogins is a world whose person has two Yandex logins, each with baskets and orders of its own. The
 // first is linked.
 type twoLogins struct {
 	*world
-	other      *devwolt.Server // the second login's Wolt
+	other      *devwolt.Server // the second login's Yandex Eats
 	one, two   string          // an access token of each
 	anotherOne string          // another access token of the first login, as linking it again gives
 }
@@ -47,7 +47,7 @@ func newTwoLogins(t *testing.T) *twoLogins {
 	}
 	l.one, l.anotherOne = l.acc.tok, refresh()
 	signIn = true
-	// The stand-ins count their tokens, baskets and orders alike, and Wolt never gives one id twice.
+	// The stand-ins count their tokens, baskets and orders alike, and Yandex Eats never gives one id twice.
 	for range 5 {
 		l.two = refresh()
 		l.fake.AddOrder(cornerID, map[string]int{beer: 1}, devwolt.StatusDelivered, noon.Add(-30*24*time.Hour))
@@ -101,7 +101,7 @@ func (l *twoLogins) forgetLogin() {
 	}
 }
 
-// nameless is a Wolt whose addresses do not say whose they are, or that does not give them.
+// nameless is a Yandex Eats whose addresses do not say whose they are, or that does not give them.
 type nameless struct {
 	Wolt
 	err error
@@ -179,7 +179,7 @@ func TestTheSameBasketIsRefusedWhicheverLoginListsIt(t *testing.T) {
 
 func TestAnUnclearOrderIsSettledOnlyUnderTheLoginThatMadeIt(t *testing.T) {
 	t.Parallel()
-	for name, named := range map[string]bool{"named by Wolt": true, "not named": false} {
+	for name, named := range map[string]bool{"named by Yandex Eats": true, "not named": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			l := newTwoLogins(t)
@@ -188,9 +188,9 @@ func TestAnUnclearOrderIsSettledOnlyUnderTheLoginThatMadeIt(t *testing.T) {
 
 			l.link(l.two)
 			l.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8})
-			refusedAs(t, l.prepareErr(), VerbPrepare, "may have gone through", "another Wolt login", "link the Wolt login that made")
+			refusedAs(t, l.prepareErr(), VerbPrepare, "may have gone through", "another Yandex login", "link the Yandex login that made")
 			_, err := l.resolve(false)
-			refusedAs(t, err, VerbResolve, "another Wolt login", "link the Wolt login that made")
+			refusedAs(t, err, VerbResolve, "another Yandex login", "link the Yandex login that made")
 			if a := l.acc.attempts(); len(a) != 1 || a[0].State != accounts.AttemptUnknown {
 				t.Fatalf("attempts = %+v", a)
 			}
@@ -217,7 +217,7 @@ func TestRecordingAnOrderUnderAnotherLoginLeavesItsBasketPending(t *testing.T) {
 	l.link(l.two)
 	l.fill(t, northside, shop.Line{ItemID: milk, Quantity: 8})
 	res, err := l.resolve(true)
-	if err != nil || res.Status != StatusPlaced || !res.BasketLeft || !strings.Contains(strings.Join(res.Notes, " "), "another Wolt login") {
+	if err != nil || res.Status != StatusPlaced || !res.BasketLeft || !strings.Contains(strings.Join(res.Notes, " "), "another Yandex login") {
 		t.Fatalf("result = %+v, %v", res, err)
 	}
 	if a := l.acc.attempts()[0]; a.State != accounts.AttemptPlaced || !a.BasketPending || !l.basketLeft(t, northside) {
@@ -232,7 +232,7 @@ func TestRecordingAnOrderUnderAnotherLoginLeavesItsBasketPending(t *testing.T) {
 
 func TestALoginThatCannotBeToldSettlesNothing(t *testing.T) {
 	t.Parallel()
-	for name, fails := range map[string]error{"Wolt does not say whose": nil, "Wolt does not answer": &wolt.TransientError{Reason: "status 503"}} {
+	for name, fails := range map[string]error{"Yandex Eats does not say whose": nil, "Yandex Eats does not answer": &wolt.TransientError{Reason: "status 503"}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			forget := func(l *twoLogins) {
@@ -310,7 +310,7 @@ func TestLinkingAnotherLoginDuringAPlaceDoesNotMixTheTwo(t *testing.T) {
 		q := l.milkOrder(t)
 		l.p.Attempts = &aroundSend{AttemptStore: l.acc, onUpdate: func() { l.link(l.two) }}
 		res, err := l.place(q)
-		if err != nil || res.Status != StatusNeedsApp || !strings.Contains(res.Reason, "another Wolt login") {
+		if err != nil || res.Status != StatusNeedsApp || !strings.Contains(res.Reason, "another Yandex login") {
 			t.Fatalf("result = %+v, %v", res, err)
 		}
 		if n := len(l.fake.Purchases()) + len(l.other.Purchases()); n != 0 {
@@ -369,7 +369,7 @@ func TestTheWarningOnAnUnclearOrderSaysWhoseHistoryToRead(t *testing.T) {
 			{Store: "not known", State: accounts.AttemptUnknown, StartedAt: noon},
 		}}}}
 		got, err := p.Unclear(context.Background(), "acct", "known", "not known")
-		if err != nil || !strings.Contains(got["known"], "the Wolt login linked now") || strings.Contains(got["not known"], "login") ||
+		if err != nil || !strings.Contains(got["known"], "the Yandex login linked now") || strings.Contains(got["not known"], "login") ||
 			strings.Contains(got["known"], "somebody") {
 			t.Errorf("ordering off %v: %q, %v", off, got, err)
 		}

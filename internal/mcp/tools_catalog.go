@@ -13,8 +13,8 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/rossetv/wolt-mcp/internal/images"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/images"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -117,8 +117,8 @@ type itemImagesOut struct {
 }
 
 func registerCatalog(r *registry) {
-	readTool(r, "find_stores", "Find Wolt stores that deliver to the person's chosen address, by kind or name. "+
-		"The query may be empty. Gives each store's id (the store field other tools take), whether it is open, delivery time and fee, rating and a link that opens it in the Wolt app.",
+	readTool(r, "find_stores", "Find Yandex Eats stores that deliver to the person's chosen address, by kind or name. "+
+		"The query may be empty. Gives each store's id (the store field other tools take), whether it is open, delivery time and fee, rating and a link that opens it in the Yandex Eats app.",
 		findStores)
 	readTool(r, "search_items", "Search one store for several items at once (a whole shopping list, up to 25 searches). "+
 		"Takes the store field from find_stores. Gives each item's id, price, previous price, price per kg or litre, stock, most you can buy, whether it is sold by weight (in steps of grams_per_step; with sold_by_piece, that is the weight of one piece) and whether it needs options chosen.",
@@ -140,7 +140,7 @@ func address(ctx context.Context, c *Call) (wolt.Address, error) {
 	if len(ch.Addresses) > 0 {
 		return ch.Addresses[0], nil
 	}
-	return wolt.Address{}, refuse("No delivery address is saved on the Wolt account. Ask the person to add one in Wolt and choose it %s.", chooseHow(c.d.Site, "address"))
+	return wolt.Address{}, refuse("No delivery address is saved on the Yandex account. Ask the person to add one in Yandex Eats and choose it %s.", chooseHow(c.d.Site, "address"))
 }
 
 func findStores(ctx context.Context, c *Call, in findStoresIn) (any, string, error) {
@@ -221,7 +221,7 @@ func collecting(ctx context.Context) (context.Context, context.CancelFunc) {
 
 func outOfTime(ctx context.Context) bool { return errors.Is(ctx.Err(), context.DeadlineExceeded) }
 
-// closingTime is Wolt's closing time in RFC 3339, or "" when it is not a time.
+// closingTime is Yandex Eats' closing time in RFC 3339, or "" when it is not a time.
 func closingTime(s string) string {
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {
@@ -232,7 +232,7 @@ func closingTime(s string) string {
 
 const noStoreNamed = "No store with that name; use one from find_stores."
 
-// noSuchStore turns Wolt's 404 for a store into a sentence that says what to do.
+// noSuchStore turns Yandex Eats' 404 for a store into a sentence that says what to do.
 func noSuchStore(err error) error {
 	var st *wolt.StatusError
 	if errors.As(err, &st) && st.Status == http.StatusNotFound {

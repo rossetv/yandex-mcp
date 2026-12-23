@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 func (f *fakeAccounts) Unlink(id string) error {
@@ -81,9 +81,9 @@ func (g rig) post(t *testing.T, email, path string, form url.Values) *httptest.R
 // postFrom is post from a browser that sends these headers.
 func (g rig) postFrom(t *testing.T, email, path string, form url.Values, header http.Header) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest("POST", "https://wolt.example.test"+path, strings.NewReader(form.Encode()))
+	req := httptest.NewRequest("POST", "https://yandex.example.test"+path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", "https://wolt.example.test")
+	req.Header.Set("Origin", "https://yandex.example.test")
 	proof, err := pretend.Proof(email, access.Site)
 	if err != nil {
 		t.Fatal(err)
@@ -108,9 +108,9 @@ const alex = "idalexexample.com"
 func TestLinkingSendsThePastedValueAndSaysSo(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, false, fakeChoices{}, 5)
-	wantNotice(t, g.post(t, "alex@example.com", "/link", url.Values{"link": {" https://wolt.example.test/x?t=abc "}}), "linked")
+	wantNotice(t, g.post(t, "alex@example.com", "/link", url.Values{"link": {" https://yandex.example.test/x?t=abc "}}), "linked")
 	wantNotice(t, g.post(t, "alex@example.com", "/cookie", url.Values{"cookie": {"cookiesecret"}}), "linked")
-	if got := strings.Join(g.lk.calls, "|"); got != "link:"+alex+":https://wolt.example.test/x?t=abc|cookie:"+alex+":cookiesecret" {
+	if got := strings.Join(g.lk.calls, "|"); got != "link:"+alex+":https://yandex.example.test/x?t=abc|cookie:"+alex+":cookiesecret" {
 		t.Errorf("calls %s", got)
 	}
 }
@@ -122,7 +122,7 @@ func TestLinkNoticesSayWhatWentWrong(t *testing.T) {
 		fmt.Errorf("x: %w", accounts.ErrBadCookie):     "bad_cookie",
 		fmt.Errorf("x: %w", accounts.ErrLinkRefused):   "link_refused",
 		fmt.Errorf("x: %w", accounts.ErrLinkUnchecked): "link_unchecked",
-		errString("Wolt did not answer"):               "wolt_failed",
+		errString("Yandex Eats did not answer"):        "yandex_failed",
 	} {
 		g := newRig(t, false, fakeChoices{}, 5)
 		g.lk.err = err
@@ -135,7 +135,7 @@ func TestLinkingAgainSaysThePastedDeviceIDWasForgottenOnlyWhenALinkDroppedOne(t 
 	t.Parallel()
 	const forgot = "The device id you pasted was forgotten: paste it again if orders should still carry it."
 	for _, path := range []string{"/link", "/cookie"} {
-		for said, err := range map[string]error{"Your Wolt account is linked.": nil, "could not be reached to check it": accounts.ErrLinkUnchecked} {
+		for said, err := range map[string]error{"Your Yandex account is linked.": nil, "could not be reached to check it": accounts.ErrLinkUnchecked} {
 			g := deviceRig(t, &accounts.PastedDevice{ID: deviceID, SavedAt: noon})
 			g.lk.err = err
 			to := g.post(t, "alex@example.com", path, nil).Header().Get("Location")
@@ -164,7 +164,7 @@ func TestAFailedLinkNeverEchoesOrLogsWhatWasPasted(t *testing.T) {
 			w := g.post(t, "alex@example.com", f.path, url.Values{f.field: {secret}})
 			want := "link_refused"
 			if name == "down" {
-				want = "wolt_failed"
+				want = "yandex_failed"
 			}
 			wantNotice(t, w, want)
 			if strings.Contains(w.Body.String()+w.Header().Get("Location"), secret) {
@@ -210,7 +210,7 @@ func TestChoosingAnAddressAndACard(t *testing.T) {
 	g.lk.err = accounts.ErrNeedBasket
 	wantNotice(t, g.post(t, "alex@example.com", "/card", url.Values{"card_id": {"c1"}}), "needs_choice")
 	g.lk.err = wolt.ErrUnauthorized
-	wantNotice(t, g.post(t, "alex@example.com", "/address", url.Values{"address_id": {"a1"}}), "wolt_refused")
+	wantNotice(t, g.post(t, "alex@example.com", "/address", url.Values{"address_id": {"a1"}}), "yandex_refused")
 }
 
 func TestOrderingOnWithoutALimitIsSavedButSaysItIsRefused(t *testing.T) {
@@ -308,9 +308,9 @@ func TestOnePersonCannotChangeAnothersSettings(t *testing.T) {
 func TestActionsNeedAnAccessProof(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, false, fakeChoices{}, 5)
-	req := httptest.NewRequest("POST", "https://wolt.example.test/link", strings.NewReader("link=x"))
+	req := httptest.NewRequest("POST", "https://yandex.example.test/link", strings.NewReader("link=x"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", "https://wolt.example.test")
+	req.Header.Set("Origin", "https://yandex.example.test")
 	w := httptest.NewRecorder()
 	g.h.ServeHTTP(w, req)
 	if w.Code != http.StatusUnauthorized || len(g.lk.calls) != 0 {
@@ -324,7 +324,7 @@ func TestAHeldAccountIsToldWhyOrderingStaysOffAndWhenItCanBeTurnedOn(t *testing.
 	g.accs.held = &accounts.HeldError{Until: time.Date(2026, 3, 2, 9, 30, 0, 0, time.UTC)}
 	g.accs.writeErr = g.accs.held
 	wantNotice(t, g.post(t, "alex@example.com", "/ordering", url.Values{"ordering": {"on"}}), "order_held")
-	req := httptest.NewRequest("GET", "https://wolt.example.test/?notice=order_held", nil)
+	req := httptest.NewRequest("GET", "https://yandex.example.test/?notice=order_held", nil)
 	proof, err := pretend.Proof("alex@example.com", access.Site)
 	if err != nil {
 		t.Fatal(err)
@@ -447,7 +447,7 @@ func TestUsingThisBrowserReplacesOnlyTheRecordedBrowser(t *testing.T) {
 	if strings.Contains(g.log.String(), "Mozilla") {
 		t.Errorf("the log holds the user agent:\n%s", g.log)
 	}
-	has(t, g.visit(t, "/?notice=browser_saved"), true, "This browser is now the one Wolt sees.")
+	has(t, g.visit(t, "/?notice=browser_saved"), true, "This browser is now the one Yandex Eats sees.")
 }
 
 func TestABrowserThatCannotBeReadOrSavedChangesNothingAndSaysSo(t *testing.T) {
@@ -509,7 +509,7 @@ func TestSavingADeviceIDStoresItAndTouchesNothingElse(t *testing.T) {
 func TestWhatIsNotADeviceIDIsRefusedWithoutBeingRepeatedAndThePartStaysOpen(t *testing.T) {
 	t.Parallel()
 	g := deviceRig(t, nil)
-	w := g.post(t, "alex@example.com", "/device", saveDevice("https://wolt.example.test/me/magic_login?token=SECRETVALUE"))
+	w := g.post(t, "alex@example.com", "/device", saveDevice("https://yandex.example.test/me/magic_login?token=SECRETVALUE"))
 	wantNotice(t, w, "device_bad")
 	if p := g.accs.recs[alex].Pasted; p != nil {
 		t.Errorf("saved %+v", p)
@@ -560,7 +560,7 @@ func TestADeviceIDIsNotSavedOnAnAccountThatIsNotLinkedButCanStillBeForgotten(t *
 		rec := g.accs.recs[alex]
 		rec.State = state
 		g.accs.recs[alex] = rec
-		has(t, g.after(t, "/device", saveDevice(deviceID)), true, "Nothing was saved: your Wolt account is not linked.")
+		has(t, g.after(t, "/device", saveDevice(deviceID)), true, "Nothing was saved: your Yandex account is not linked.")
 		if p := g.accs.recs[alex].Pasted; p != nil {
 			t.Errorf("%s: saved %+v", name, p)
 		}

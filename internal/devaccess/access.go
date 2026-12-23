@@ -17,7 +17,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/access"
 )
 
 const (

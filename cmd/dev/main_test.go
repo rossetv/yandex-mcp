@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/vault"
 )
 
 func start(t *testing.T) *httptest.Server {

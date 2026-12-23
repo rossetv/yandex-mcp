@@ -21,31 +21,31 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/config"
-	"github.com/rossetv/wolt-mcp/internal/devaccess"
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/vault"
-	"github.com/rossetv/wolt-mcp/internal/wire"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/config"
+	"github.com/rossetv/yandex-mcp/internal/devaccess"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/wire"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-// localEnv points the local mode at a fresh folder and a pretend Wolt.
+// localEnv points the local mode at a fresh folder and a pretend Yandex Eats.
 func localEnv(t *testing.T) string {
 	t.Helper()
 	dir, _ := localWolt(t)
 	return dir
 }
 
-// localWolt is localEnv that also gives the pretend Wolt.
+// localWolt is localEnv that also gives the pretend Yandex Eats.
 func localWolt(t *testing.T) (string, *devwolt.Server) {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("WOLT_MCP_DATA_DIR", dir)
-	t.Setenv("WOLT_MCP_KEY_FILE", filepath.Join(t.TempDir(), "key")) // beside the data, never inside it
+	t.Setenv("YANDEX_MCP_DATA_DIR", dir)
+	t.Setenv("YANDEX_MCP_KEY_FILE", filepath.Join(t.TempDir(), "key")) // beside the data, never inside it
 	pretend := devwolt.New(devwolt.Options{})
 	fake := httptest.NewServer(pretend)
 	t.Cleanup(fake.Close)
@@ -68,7 +68,7 @@ func TestLinkReadsStandardInputAndMakesTheKeyFile(t *testing.T) {
 	if !strings.Contains(out.String(), "linked") {
 		t.Fatalf("got %q", out.String())
 	}
-	st, err := os.Stat(os.Getenv("WOLT_MCP_KEY_FILE"))
+	st, err := os.Stat(os.Getenv("YANDEX_MCP_KEY_FILE"))
 	if err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("key file: %v %v", st, err)
 	}
@@ -86,7 +86,7 @@ func TestLinkSaysWhichWoltAccountToLinkBeforeItReadsTheLink(t *testing.T) {
 	localEnv(t)
 	var out bytes.Buffer
 	_ = run(t.Context(), []string{"link"}, strings.NewReader(" \n"), &out, quiet)
-	if !strings.Contains(out.String(), "Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it.") {
+	if !strings.Contains(out.String(), "Link the Yandex account you already order with. Yandex Eats treats a second account as a duplicate and can ban you for it.") {
 		t.Fatalf("got %q", out.String())
 	}
 }
@@ -115,14 +115,14 @@ func TestStdioRefusesWithoutAKeyFile(t *testing.T) {
 
 func TestEveryProblemWithTheSettingsIsListed(t *testing.T) {
 	for _, k := range []string{"SITE_URL", "ACCESS_TEAM", "ACCESS_AUD_SITE", "ACCESS_AUD_MCP"} {
-		t.Setenv("WOLT_MCP_"+k, "")
+		t.Setenv("YANDEX_MCP_"+k, "")
 	}
 	err := run(t.Context(), nil, nil, io.Discard, quiet)
 	if err == nil {
 		t.Fatal("expected an error")
 	}
 	for _, name := range []string{"SITE_URL", "ACCESS_TEAM", "ACCESS_AUD_SITE", "ACCESS_AUD_MCP"} {
-		if !strings.Contains(err.Error(), "WOLT_MCP_"+name) {
+		if !strings.Contains(err.Error(), "YANDEX_MCP_"+name) {
 			t.Errorf("missing %s in %v", name, err)
 		}
 	}
@@ -160,7 +160,7 @@ func TestHealthURLReachesTheLoopbackWhateverTheListenerSays(t *testing.T) {
 	}
 }
 
-// linkLocal links the local account to the pretend Wolt.
+// linkLocal links the local account to the pretend Yandex Eats.
 func linkLocal(t *testing.T) {
 	t.Helper()
 	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
@@ -212,10 +212,10 @@ func TestOnlyStdioWritesTheLocalOrderingSetting(t *testing.T) {
 		if !on {
 			value, other = other, value
 		}
-		t.Setenv("WOLT_MCP_ORDERING", value)
+		t.Setenv("YANDEX_MCP_ORDERING", value)
 		linkLocal(t)
 		serveNobody(t)
-		t.Setenv("WOLT_MCP_ORDERING", other)
+		t.Setenv("YANDEX_MCP_ORDERING", other)
 		others()
 		if got := stored(); got != on {
 			t.Errorf("stdio said %s, then other commands said %s: stored %v", value, other, got)
@@ -225,7 +225,7 @@ func TestOnlyStdioWritesTheLocalOrderingSetting(t *testing.T) {
 
 func TestALinkKeepsWhatStdioSaidWhileItWasAtWolt(t *testing.T) {
 	_, pretend := localWolt(t)
-	t.Setenv("WOLT_MCP_ORDERING", "on")
+	t.Setenv("YANDEX_MCP_ORDERING", "on")
 	linkLocal(t)
 	serveNobody(t)
 	pretend.Delay(200 * time.Millisecond)
@@ -234,7 +234,7 @@ func TestALinkKeepsWhatStdioSaidWhileItWasAtWolt(t *testing.T) {
 	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
 	go func() { linked <- run(t.Context(), []string{"link"}, in, io.Discard, quiet) }()
 	renewal(t, pretend, asked)
-	t.Setenv("WOLT_MCP_ORDERING", "off")
+	t.Setenv("YANDEX_MCP_ORDERING", "off")
 	serveNobody(t)
 	if err := <-linked; err != nil {
 		t.Fatal(err)
@@ -287,7 +287,7 @@ func TestASavedAccountTheKeyCannotOpenIsRefusedAndLeftAlone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := localEnv(t)
 			linkLocal(t)
-			key := os.Getenv("WOLT_MCP_KEY_FILE")
+			key := os.Getenv("YANDEX_MCP_KEY_FILE")
 			spoil(t, key)
 			before := snapshot(t, dir)
 			keyBefore, _ := os.ReadFile(key)
@@ -302,7 +302,7 @@ func TestASavedAccountTheKeyCannotOpenIsRefusedAndLeftAlone(t *testing.T) {
 				if name == "no key" {
 					want = "is missing"
 				}
-				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "check the Wolt app") {
+				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "check the Yandex Eats app") {
 					t.Errorf("%v: got %v", args, err)
 				}
 			}
@@ -322,21 +322,21 @@ func TestAHeldAccountStopsStdioFromStartingAndSaysWhatToDo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "accounts", accounts.LocalID+".json.unreadable"), []byte("damaged"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("WOLT_MCP_ORDERING", "on")
+	t.Setenv("YANDEX_MCP_ORDERING", "on")
 	err := run(t.Context(), []string{"stdio"}, nil, io.Discard, quiet)
 	var held *accounts.HeldError
 	if !errors.As(err, &held) {
 		t.Fatalf("got %v", err)
 	}
-	for _, want := range []string{"did not start", "WOLT_MCP_ORDERING is on", "could not be read", "Wolt order history",
-		held.UntilText(), "baskets", "WOLT_MCP_ORDERING off"} {
+	for _, want := range []string{"did not start", "YANDEX_MCP_ORDERING is on", "could not be read", "Yandex Eats order history",
+		held.UntilText(), "baskets", "YANDEX_MCP_ORDERING off"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q does not say %q", err, want)
 		}
 	}
 }
 
-// renewal waits until the pretend Wolt is asked for new tokens.
+// renewal waits until the pretend Yandex Eats is asked for new tokens.
 func renewal(t *testing.T, pretend *devwolt.Server, after int) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); len(pretend.Calls()) <= after; time.Sleep(time.Millisecond) {
@@ -384,15 +384,15 @@ func TestALocalCommandStoresARenewalUnderWayBeforeItEnds(t *testing.T) {
 	}
 }
 
-// webApp is the web server's parts over a fresh folder and a pretend Wolt.
+// webApp is the web server's parts over a fresh folder and a pretend Yandex Eats.
 func webApp(t *testing.T) (*wire.App, *devwolt.Server) {
 	t.Helper()
 	dir, pretend := localWolt(t)
-	key := os.Getenv("WOLT_MCP_KEY_FILE")
+	key := os.Getenv("YANDEX_MCP_KEY_FILE")
 	if err := vault.GenerateKeyFile(key); err != nil {
 		t.Fatal(err)
 	}
-	app, err := wire.New(config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: "example.cloudflareaccess.com",
+	app, err := wire.New(config.Config{Mode: config.Web, Site: "https://yandex.example.test", Team: "example.cloudflareaccess.com",
 		AudienceSite: strings.Repeat("a", 64), AudienceMCP: strings.Repeat("c", 64), Language: "en", MaxAccounts: 5,
 		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key}, wire.Options{Log: quiet, Wolt: woltOptions})
 	if err != nil {
@@ -486,7 +486,7 @@ func TestAStopDoesNotWaitPastItsDeadlineForTheSweep(t *testing.T) {
 func TestAKeyFileInsideTheDataFolderIsRefusedAndNoKeyIsMade(t *testing.T) {
 	dir := localEnv(t)
 	inside := filepath.Join(dir, "key")
-	t.Setenv("WOLT_MCP_KEY_FILE", inside)
+	t.Setenv("YANDEX_MCP_KEY_FILE", inside)
 	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
 	if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err == nil {
 		t.Fatal("a key beside the accounts was accepted")
@@ -566,7 +566,7 @@ func TestOnlyAMissingKeyFileSendsAPersonToLink(t *testing.T) {
 	if err := run(t.Context(), []string{"stdio"}, nil, io.Discard, quiet); err == nil || !strings.Contains(err.Error(), "link first") {
 		t.Fatalf("no key file: got %v", err)
 	}
-	if err := os.WriteFile(os.Getenv("WOLT_MCP_KEY_FILE"), []byte("not a key"), 0o600); err != nil {
+	if err := os.WriteFile(os.Getenv("YANDEX_MCP_KEY_FILE"), []byte("not a key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	err := run(t.Context(), []string{"stdio"}, nil, io.Discard, quiet)
@@ -576,10 +576,10 @@ func TestOnlyAMissingKeyFileSendsAPersonToLink(t *testing.T) {
 }
 
 func TestAListenAddressThatCannotBeUsedNamesItsSetting(t *testing.T) {
-	for _, setting := range []string{"WOLT_MCP_LISTEN", "WOLT_MCP_HEALTH_LISTEN"} {
+	for _, setting := range []string{"YANDEX_MCP_LISTEN", "YANDEX_MCP_HEALTH_LISTEN"} {
 		t.Run(setting, func(t *testing.T) {
 			webEnv(t)
-			if err := vault.GenerateKeyFile(os.Getenv("WOLT_MCP_KEY_FILE")); err != nil {
+			if err := vault.GenerateKeyFile(os.Getenv("YANDEX_MCP_KEY_FILE")); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv(setting, "127.0.0.1:no-such-port")
@@ -595,12 +595,12 @@ func TestAListenAddressThatCannotBeUsedNamesItsSetting(t *testing.T) {
 func webEnv(t *testing.T) {
 	t.Helper()
 	localEnv(t)
-	t.Setenv("WOLT_MCP_SITE_URL", "https://wolt.example.test")
-	t.Setenv("WOLT_MCP_ACCESS_TEAM", "example.cloudflareaccess.com")
-	t.Setenv("WOLT_MCP_ACCESS_AUD_SITE", strings.Repeat("a", 64))
-	t.Setenv("WOLT_MCP_ACCESS_AUD_MCP", strings.Repeat("c", 64))
-	t.Setenv("WOLT_MCP_LISTEN", "127.0.0.1:0")
-	t.Setenv("WOLT_MCP_HEALTH_LISTEN", "127.0.0.1:0")
+	t.Setenv("YANDEX_MCP_SITE_URL", "https://yandex.example.test")
+	t.Setenv("YANDEX_MCP_ACCESS_TEAM", "example.cloudflareaccess.com")
+	t.Setenv("YANDEX_MCP_ACCESS_AUD_SITE", strings.Repeat("a", 64))
+	t.Setenv("YANDEX_MCP_ACCESS_AUD_MCP", strings.Repeat("c", 64))
+	t.Setenv("YANDEX_MCP_LISTEN", "127.0.0.1:0")
+	t.Setenv("YANDEX_MCP_HEALTH_LISTEN", "127.0.0.1:0")
 }
 
 func TestAWebServerWithNoKeyFileSaysWhichAndWhatToDo(t *testing.T) {
@@ -609,7 +609,7 @@ func TestAWebServerWithNoKeyFileSaysWhichAndWhatToDo(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	for _, want := range []string{os.Getenv("WOLT_MCP_KEY_FILE"), "WOLT_MCP_KEY_FILE", "put back", "cannot read saved accounts", "unfinished order"} {
+	for _, want := range []string{os.Getenv("YANDEX_MCP_KEY_FILE"), "YANDEX_MCP_KEY_FILE", "put back", "cannot read saved accounts", "unfinished order"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q does not say %q", err, want)
 		}
@@ -624,7 +624,7 @@ func TestLinkChecksTheDataFolderBeforeItAsksForTheSignInValue(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	var out bytes.Buffer
 	err := run(t.Context(), []string{"link"}, strings.NewReader("pasted"), &out, quiet)
-	if err == nil || !strings.Contains(err.Error(), "WOLT_MCP_DATA_DIR") || out.Len() != 0 {
+	if err == nil || !strings.Contains(err.Error(), "YANDEX_MCP_DATA_DIR") || out.Len() != 0 {
 		t.Fatalf("got %v after asking %q", err, out.String())
 	}
 }
@@ -644,8 +644,8 @@ func TestAStopWhileLinkAsksWoltIsAnsweredAndDoesNotCutTheExchange(t *testing.T) 
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	waiting := strings.Index(said.String(), "Waiting for Wolt")
-	stopping := strings.Index(said.String(), "stop when Wolt has answered")
+	waiting := strings.Index(said.String(), "Waiting for Yandex Eats")
+	stopping := strings.Index(said.String(), "stop when Yandex Eats has answered")
 	if waiting < 0 || stopping < waiting || !strings.HasSuffix(said.String(), "linked\n") {
 		t.Fatalf("said %q", said.String())
 	}
@@ -808,7 +808,7 @@ func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
 func TestAnOrderBeingPricedWhenTheServerIsStoppedIsNotSent(t *testing.T) {
 	_, pretend := localWolt(t)
 	woltOptions = append(woltOptions, wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now)))
-	t.Setenv("WOLT_MCP_ORDERING", "on")
+	t.Setenv("YANDEX_MCP_ORDERING", "on")
 	linkLocal(t)
 	if err := run(t.Context(), []string{"set", "limit", "100", "EUR"}, nil, io.Discard, quiet); err != nil {
 		t.Fatal(err)
@@ -904,7 +904,7 @@ func stopWithACallUnderWay(t *testing.T, limit time.Duration, twice, fails bool)
 	}
 	defer func() { _ = call.Close() }()
 	// The body never comes, so the call stays under way.
-	if _, err := io.WriteString(call, "POST /mcp HTTP/1.1\r\nHost: wolt.example.test\r\nContent-Length: 100\r\n"+
+	if _, err := io.WriteString(call, "POST /mcp HTTP/1.1\r\nHost: yandex.example.test\r\nContent-Length: 100\r\n"+
 		access.Header+": "+proof+"\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,7 @@ test:
 	$(OFFLINE) go test -p 4 ./...
 
 build:
-	CGO_ENABLED=0 go build -trimpath -o bin/wolt-mcp ./cmd/wolt-mcp
+	CGO_ENABLED=0 go build -trimpath -o bin/yandex-mcp ./cmd/yandex-mcp
 
 dev:
 	go run ./cmd/dev

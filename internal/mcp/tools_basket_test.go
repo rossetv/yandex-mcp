@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -73,7 +73,7 @@ func newBasketEnv(t *testing.T, noBill bool) basketEnv {
 	return newBasketEnvVia(t, noBill, nil)
 }
 
-// newBasketEnvVia is newBasketEnv with a hook in front of the dev Wolt server.
+// newBasketEnvVia is newBasketEnv with a hook in front of the dev Yandex Eats server.
 func newBasketEnvVia(t *testing.T, noBill bool, hook func(http.Handler) http.Handler) basketEnv {
 	t.Helper()
 	var h http.Handler = devwolt.New(devwolt.Options{})
@@ -176,7 +176,7 @@ func TestViewBasketsWithoutAWoltBillSaysFeesAreInTheAppAndKeepsTheRest(t *testin
 		t.Fatal(err)
 	}
 	b := out.(viewOut).Baskets[0]
-	if b.Priced || b.Total != nil || len(b.Bill) != 0 || !strings.Contains(b.Message, "Wolt app") {
+	if b.Priced || b.Total != nil || len(b.Bill) != 0 || !strings.Contains(b.Message, "Yandex Eats app") {
 		t.Errorf("basket = %+v", b)
 	}
 	if len(b.Lines) != 1 || b.Subtotal.Amount != "1.49" || b.Link == "" {
@@ -396,7 +396,7 @@ func TestViewBasketsSaysWhyTheFeesAreMissing(t *testing.T) {
 func TestViewBasketsNamesTheLineTheStoreNoLongerSells(t *testing.T) {
 	t.Parallel()
 	const gone = "ffffffffffffffffffffffff"
-	// Wolt's basket may still call a line available when the store no longer lists its item.
+	// Yandex Eats' basket may still call a line available when the store no longer lists its item.
 	e := newBasketEnvVia(t, false, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rec := httptest.NewRecorder()
@@ -523,7 +523,7 @@ func TestViewBasketsLeavesAStoreThatHangsUnpricedAndPricesTheRest(t *testing.T) 
 	}
 }
 
-// refusing answers requests whose path holds part with that status and Wolt's words.
+// refusing answers requests whose path holds part with that status and Yandex Eats' words.
 func refusing(part string, status int) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

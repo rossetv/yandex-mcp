@@ -18,10 +18,10 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/images"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/images"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -33,7 +33,7 @@ const (
 	catSalad = "8d1a791cf21e2e59e70053d3"
 )
 
-// Pictures are fed from a table instead of Wolt's image servers: the rye bread picture is big, the milk one
+// Pictures are fed from a table instead of Yandex Eats' image servers: the rye bread picture is big, the milk one
 // would not fit beside it, the apple one is small.
 func init() {
 	sizes := map[string]int{catRye: 700 << 10, catMilk: 600 << 10, catApple: 10 << 10}
@@ -60,12 +60,12 @@ func (t tablePictures) Fetch(_ context.Context, u string) (images.Image, error) 
 
 var testPictures Pictures
 
-// addrAccounts is the account fake with saved addresses and a real Wolt token.
+// addrAccounts is the account fake with saved addresses and a real Yandex token.
 type addrAccounts struct {
 	accountsFake
 	tok   string
 	have  accounts.AddressChoices
-	twice bool // run the callback a second time, as a session does after Wolt refuses the token
+	twice bool // run the callback a second time, as a session does after Yandex Eats refuses the token
 }
 
 func (a *addrAccounts) WithSession(ctx context.Context, id string, fn func(context.Context, string) error) error {
@@ -94,7 +94,7 @@ func catalogClient(t *testing.T, acc *addrAccounts) *sdk.ClientSession {
 	return catalogClientVia(t, acc, nil)
 }
 
-// catalogClientVia is catalogClient with a hook in front of the dev Wolt server.
+// catalogClientVia is catalogClient with a hook in front of the dev Yandex Eats server.
 func catalogClientVia(t *testing.T, acc *addrAccounts, hook func(http.Handler) http.Handler) *sdk.ClientSession {
 	t.Helper()
 	d := catalogDeps(t, acc, hook)
@@ -117,7 +117,7 @@ func catalogClientVia(t *testing.T, acc *addrAccounts, hook func(http.Handler) h
 	return cs
 }
 
-// catalogDeps wires the catalogue tools to a dev Wolt server behind hook.
+// catalogDeps wires the catalogue tools to a dev Yandex Eats server behind hook.
 func catalogDeps(t *testing.T, acc *addrAccounts, hook func(http.Handler) http.Handler) *Deps {
 	t.Helper()
 	var h http.Handler = devwolt.New(devwolt.Options{})
@@ -469,7 +469,7 @@ func TestSearchItemsStopsStartingSearchesOnceTheTokenIsRefused(t *testing.T) {
 		t.Error("a refused token was not reported")
 	}
 	if n := hits.Load(); n > searchesAtOnce+1 {
-		t.Errorf("%d searches reached Wolt after the first refusal", n)
+		t.Errorf("%d searches reached Yandex Eats after the first refusal", n)
 	}
 }
 
@@ -807,7 +807,7 @@ func TestGetItemImagesWaitsItsTurnAndIsLoggedLikeTheOtherTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Every place is taken, and the id is one that needs no request to Wolt.
+	// Every place is taken, and the id is one that needs no request to Yandex Eats.
 	res, _, text := run(t, cs, "get_item_images", map[string]any{"store": "northside-market", "item_ids": []string{"x"}})
 	_ = cs.Close()
 	_ = ss.Wait()

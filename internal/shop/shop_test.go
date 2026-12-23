@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -37,7 +37,7 @@ func newEnv(t *testing.T) env {
 	return newEnvVia(t, nil)
 }
 
-// newEnvVia is newEnv with a hook in front of the dev Wolt server.
+// newEnvVia is newEnv with a hook in front of the dev Yandex Eats server.
 func newEnvVia(t *testing.T, hook func(http.Handler) http.Handler) env {
 	t.Helper()
 	fake := devwolt.New(devwolt.Options{})

@@ -1,4 +1,4 @@
-// Package images fetches item pictures from Wolt's image servers and
+// Package images fetches item pictures from Yandex Eats' image servers and
 // downscales them so they are small enough to hand to Claude.
 package images
 
@@ -109,7 +109,7 @@ func New(o Options) *Fetcher {
 // Allowed is ValidateURL as a method, so a Fetcher can be passed where only the address check is wanted too.
 func (f *Fetcher) Allowed(raw string) error { return ValidateURL(raw) }
 
-// ValidateURL reports whether raw points at one of Wolt's image servers.
+// ValidateURL reports whether raw points at one of Yandex Eats' image servers.
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {

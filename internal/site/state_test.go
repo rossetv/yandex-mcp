@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 func (g rig) visit(t *testing.T, path string) string {
 	t.Helper()
-	req := httptest.NewRequest("GET", "https://wolt.example.test"+path, nil)
+	req := httptest.NewRequest("GET", "https://yandex.example.test"+path, nil)
 	proof, err := pretend.Proof("alex@example.com", access.Site)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func TestASavedCardThatCannotPayIsSaidSoAndNoDefaultIsShownInItsPlace(t *testing
 		body := linkedRig(t, true, fakeChoices{cards: cards}, set).visit(t, "/")
 		has(t, body, true, "Visa ·· 0000 can&#39;t be used", `<option value="" disabled selected>Choose a card</option>`)
 		if strings.Contains(body, `<option value="" selected>`) {
-			t.Errorf("%s: Wolt's default card is shown as chosen", name)
+			t.Errorf("%s: Yandex Eats' default card is shown as chosen", name)
 		}
 	}
 	noDefault := linkedRig(t, true, fakeChoices{cards: []wolt.Card{{ID: "c1", Enabled: true}}}, accounts.Settings{}).visit(t, "/")
@@ -185,7 +185,7 @@ func TestWoltLimitingASignInIsNotCalledSilence(t *testing.T) {
 	for _, err := range []error{signIn, call} {
 		g := newRig(t, false, fakeChoices{}, 5)
 		g.lk.err = err
-		wantNotice(t, g.post(t, "alex@example.com", "/link", url.Values{"link": {"x"}}), "wolt_busy")
+		wantNotice(t, g.post(t, "alex@example.com", "/link", url.Values{"link": {"x"}}), "yandex_busy")
 	}
 }
 
@@ -216,7 +216,7 @@ func TestASignInThatExpiresWhileThePageLoadsIsShownAsExpired(t *testing.T) {
 func TestANoticeFromTheAddressBarShowsOnlyWhenItIsStillTrue(t *testing.T) {
 	t.Parallel()
 	unlinked := newRig(t, true, fakeChoices{}, 5)
-	for _, code := range []string{"linked", "saved", "needs_limit", "expired", "link_unchecked", "wolt_slow"} {
+	for _, code := range []string{"linked", "saved", "needs_limit", "expired", "link_unchecked", "yandex_slow"} {
 		has(t, unlinked.visit(t, "/?notice="+code), false, `class="notice"`)
 	}
 	linked := linkedRig(t, true, fakeChoices{}, accounts.Settings{Limit: &wolt.Money{Amount: 1, Currency: "EUR"}})
@@ -237,7 +237,7 @@ func TestTheCookieFormStaysOpenAfterAnyFailureOfIt(t *testing.T) {
 	has(t, g.after(t, "/link", url.Values{"link": {"x"}}), false, "<details open>")
 }
 
-// A browser treats the empty value of Wolt's default card as nothing chosen, and would not send a required list.
+// A browser treats the empty value of Yandex Eats' default card as nothing chosen, and would not send a required list.
 func TestTheCardListIsRequiredOnlyWhileNothingInItIsChosen(t *testing.T) {
 	t.Parallel()
 	ch := fakeChoices{cards: []wolt.Card{{ID: "c1", Enabled: true, Default: true}}}
@@ -253,7 +253,7 @@ func TestARefusalByWoltIsNotCalledSilence(t *testing.T) {
 	for _, err := range []error{&wolt.StatusError{Status: http.StatusUnprocessableEntity}, wolt.ErrUnauthorized} {
 		g.lk.err = err
 		body := g.after(t, "/address", url.Values{"address_id": {"a1"}})
-		has(t, body, true, "Wolt refused")
+		has(t, body, true, "Yandex Eats refused")
 		has(t, body, false, "did not answer")
 	}
 }
@@ -272,7 +272,7 @@ func TestAnAccountSavedAsLinkedWithoutASessionIsToldToLinkAgain(t *testing.T) {
 		g := newRig(t, false, fakeChoices{}, 5)
 		g.accs.recs[alex] = accounts.Record{State: accounts.Linked, Session: session, LastUsed: noon}
 		g.lk.err = accounts.ErrNotLinked
-		has(t, g.after(t, "/address", url.Values{"address_id": {"a1"}}), true, `class="notice"`, "link it again", "Unlink Wolt account")
+		has(t, g.after(t, "/address", url.Values{"address_id": {"a1"}}), true, `class="notice"`, "link it again", "Unlink Yandex account")
 	}
 }
 
@@ -289,7 +289,7 @@ func TestTheBrowserSectionShowsWhatWoltSeesBetweenTheAddressAndTheConnector(t *t
 	b := sentBrowser()
 	b.RecordedAt = noon
 	body := recordedRig(t, &b).visit(t, "/")
-	has(t, html.UnescapeString(body), true, "Wolt sees Claude as this browser:", `<div class="field">`+chrome+`</div>`,
+	has(t, html.UnescapeString(body), true, "Yandex Eats sees Claude as this browser:", `<div class="field">`+chrome+`</div>`,
 		"Screen 2560 × 1440 · language en-GB · time zone UTC+1 · recorded 5 Jan 2026",
 		`<button class="btn" type="submit">Use the browser I'm in now</button>`)
 	has(t, body, false, "No browser is recorded yet")
@@ -305,9 +305,9 @@ func TestTheBrowserSectionShowsWhatWoltSeesBetweenTheAddressAndTheConnector(t *t
 func TestWithNoBrowserRecordedThePageSaysWoltSeesAStandardOne(t *testing.T) {
 	t.Parallel()
 	body := recordedRig(t, nil).visit(t, "/")
-	has(t, body, true, "No browser is recorded yet, so Wolt sees a standard one.",
+	has(t, body, true, "No browser is recorded yet, so Yandex Eats sees a standard one.",
 		`<button class="btn p" type="submit">Use the browser I&#39;m in now</button>`, `action="/browser"`)
-	has(t, body, false, "Wolt sees Claude as this browser")
+	has(t, body, false, "Yandex Eats sees Claude as this browser")
 }
 
 func TestTheBrowserLineNamesTheConfiguredLanguageWhenTheBrowsersIsNotSent(t *testing.T) {
@@ -347,7 +347,7 @@ func TestThePageSaysWhenThePersonIsInAnotherBrowserThanTheRecordedOne(t *testing
 		"another":       {&accounts.Browser{UserAgent: chrome}, chrome + " newer", true},
 		"none recorded": {nil, chrome, false},
 	} {
-		req := httptest.NewRequest("GET", "https://wolt.example.test/", nil)
+		req := httptest.NewRequest("GET", "https://yandex.example.test/", nil)
 		req.Header.Set("User-Agent", tt.now)
 		proof, err := pretend.Proof("alex@example.com", access.Site)
 		if err != nil {
@@ -390,8 +390,8 @@ func TestThePageAPersonLinksFromWarnsAgainstASecondAccountAndThatACookieIsUsedUp
 		body := html.UnescapeString(g.visit(t, "/"))
 		steps, cookie, ok := strings.Cut(body, "</summary>")
 		_, afterPrefer, preferred := strings.Cut(cookie, "Prefer the sign-in link: it gives this server a sign-in of its own.</p>")
-		if !ok || !strings.Contains(steps, "Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it.") ||
-			!preferred || !strings.Contains(afterPrefer, "This uses up that browser's sign-in. Close Wolt there and do not open it again in that browser, or Wolt may end this link.") ||
+		if !ok || !strings.Contains(steps, "Link the Yandex account you already order with. Yandex Eats treats a second account as a duplicate and can ban you for it.") ||
+			!preferred || !strings.Contains(afterPrefer, "This uses up that browser's sign-in. Close Yandex Eats there and do not open it again in that browser, or Yandex Eats may end this link.") ||
 			strings.Contains(body, "shared with this server") {
 			t.Errorf("%s:\n%s", name, body)
 		}
@@ -419,7 +419,7 @@ func TestWithoutASavedDeviceIDTheFoldedPartOffersToPasteOne(t *testing.T) {
 		}
 		has(t, part, true, "Optional: paste the <code>ravelinDeviceId</code> cookie", `action="/device"`,
 			`<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="rjs-…">`,
-			"Paste it only from a browser where you use this same Wolt account.", `name="do" value="save">Save device id</button>`)
+			"Paste it only from a browser where you use this same Yandex account.", `name="do" value="save">Save device id</button>`)
 		has(t, body, false, "Forget device id")
 	}
 }

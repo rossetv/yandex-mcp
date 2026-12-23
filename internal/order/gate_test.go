@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const simAccount = "acc"
 
-// maxHistoryLag is the longest Wolt takes to list a new order in the history, in the model. It is
+// maxHistoryLag is the longest Yandex Eats takes to list a new order in the history, in the model. It is
 // shorter than the wait before an order may be recorded as not made, which is what makes that wait
 // enough.
 const maxHistoryLag = notOrderedAfter - time.Minute
@@ -60,8 +60,8 @@ type shopSim struct {
 	next       string            // what the next purchase does
 	failEnd    bool              // the write that ends the next purchase's attempt fails
 	unsure     bool              // the latest purchase may have made an order the record does not show
-	blind      bool              // ... and the record cannot find it out by Wolt's id either
-	pending    string            // the order Wolt named for the latest purchase
+	blind      bool              // ... and the record cannot find it out by Yandex Eats' id either
+	pending    string            // the order Yandex Eats named for the latest purchase
 	last       string            // the order the latest purchase really made
 	addDuring  bool              // the person adds to the basket while the next purchase is sent
 	lastBasket map[string]string // by login, the id of the basket the store had last
@@ -75,14 +75,14 @@ type basketKey struct {
 type orderRec struct {
 	store  string
 	at     time.Time
-	lag    time.Duration // how long Wolt takes to list it in the history
+	lag    time.Duration // how long Yandex Eats takes to list it in the history
 	status string
 	basket basketKey // zero for an order not made by a purchase of ours
 	login  string
 	hidden string // what its details lack: "all" of them, or their "date"
 }
 
-// sim is Wolt and the account store in memory, scripted step by step, with a model of what Wolt
+// sim is Yandex Eats and the account store in memory, scripted step by step, with a model of what Yandex Eats
 // really holds, so that it can say when an order went out that should not have, or when an order
 // was recorded as not made that was. It is safe for one goroutine per store.
 type sim struct {
@@ -94,7 +94,7 @@ type sim struct {
 	p   *Placer
 	alt *Placer // another process on the same record, with codes of its own
 
-	// login is the Wolt login linked now, whose access token is its name. Each has its own baskets, by
+	// login is the Yandex login linked now, whose access token is its name. Each has its own baskets, by
 	// whose, and its own orders.
 	login string
 	whose map[string]string
@@ -298,16 +298,16 @@ func (s *sim) Purchase(_ context.Context, tok string, r wolt.PurchaseRequest) wo
 	case "lost": // it went through and the answer was lost
 		made()
 		out = wolt.Outcome{Kind: wolt.OutcomeUnknown}
-	case "cut": // it never reached Wolt
+	case "cut": // it never reached Yandex Eats
 		out = wolt.Outcome{Kind: wolt.OutcomeUnknown}
 	case "named":
 		st.pending = made()
 		out = wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: st.pending}
-	case "named-not": // Wolt named an order that does not exist
+	case "named-not": // Yandex Eats named an order that does not exist
 		s.seq++
 		st.pending = fmt.Sprintf("%024x", s.seq)
 		out = wolt.Outcome{Kind: wolt.OutcomeUnknown, OrderID: st.pending}
-	case "named-earlier": // it went through, and Wolt named an earlier order at this store
+	case "named-earlier": // it went through, and Yandex Eats named an earlier order at this store
 		out = wolt.Outcome{Kind: wolt.OutcomeUnknown}
 		for _, id := range s.order {
 			if o := s.orders[id]; o.store == st.id && o.login == tok {
@@ -315,7 +315,7 @@ func (s *sim) Purchase(_ context.Context, tok string, r wolt.PurchaseRequest) wo
 			}
 		}
 		made()
-	case "named-other": // it went through, and Wolt named an order at the other store
+	case "named-other": // it went through, and Yandex Eats named an order at the other store
 		made()
 		other := s.otherShop(st)
 		if len(s.order) > 0 {
@@ -358,7 +358,7 @@ func (s *sim) OrderByID(_ context.Context, tok, id string) (*wolt.Tracking, erro
 	if o.hidden == "date" {
 		return &wolt.Tracking{OrderID: id, StoreID: o.store, StatusCode: o.status}, nil
 	}
-	// An order Wolt named, found at its own store, settles the attempt.
+	// An order Yandex Eats named, found at its own store, settles the attempt.
 	for _, st := range s.shops {
 		if st.pending == id && st.id == o.store && !st.blind {
 			st.unsure = false
@@ -506,7 +506,7 @@ func (s *sim) step(ctx context.Context, op string, st *shopSim, codes *[]Quote, 
 		}
 		s.mu.Unlock()
 		s.pass(time.Second)
-	case "new": // Wolt gives the basket another id, with the same things in it
+	case "new": // Yandex Eats gives the basket another id, with the same things in it
 		s.mu.Lock()
 		s.drop(st)
 		s.mu.Unlock()
@@ -522,7 +522,7 @@ func (s *sim) step(ctx context.Context, op string, st *shopSim, codes *[]Quote, 
 		s.mu.Unlock()
 	case "resolve":
 		ordered := arg == "ordered"
-		_, err := s.p.Resolve(ctx, simAccount, st.id, ordered, "an email from Wolt")
+		_, err := s.p.Resolve(ctx, simAccount, st.id, ordered, "an email from Yandex Eats")
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if err != nil {

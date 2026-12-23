@@ -8,30 +8,30 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/order"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/order"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 func registerBasket(r *registry) {
 	readTool(r, "view_baskets",
-		"Show the person's open Wolt baskets, or one store's: each line, Wolt's exact bill for delivery to the chosen address, "+
-			"Wolt's notes, how much more would spare the small order fee, and a link that opens the store in the Wolt app. "+
-			"A basket under that amount can still be ordered: Wolt adds the fee to the bill. "+
+		"Show the person's open Yandex Eats baskets, or one store's: each line, Yandex Eats' exact bill for delivery to the chosen address, "+
+			"Yandex Eats' notes, how much more would spare the small order fee, and a link that opens the store in the Yandex Eats app. "+
+			"A basket under that amount can still be ordered: Yandex Eats adds the fee to the bill. "+
 			"The person pays in the app.", viewBaskets)
 	writeTool(r, "clear_baskets",
-		"Empty and remove the person's Wolt basket at one or more stores, or all of them. "+
+		"Empty and remove the person's Yandex Eats basket at one or more stores, or all of them. "+
 			"Ask the person before using it.", true, clearBaskets)
 }
 
-// maxPriced bounds how many baskets one view_baskets call asks Wolt to price, so the call fits its time.
+// maxPriced bounds how many baskets one view_baskets call asks Yandex Eats to price, so the call fits its time.
 var maxPriced = 5
 
 // quoteTime bounds each basket's pricing, so that maxPriced slow ones still end inside the call.
 var quoteTime = 5 * time.Second
 
-const noFees = "Wolt did not give the fees for this basket; they are shown in the Wolt app."
+const noFees = "Yandex Eats did not give the fees for this basket; they are shown in the Yandex Eats app."
 
 type viewIn struct {
 	Store string `json:"store,omitempty" jsonschema:"the store field from find_stores; leave out for every open basket"`
@@ -49,30 +49,30 @@ type lineView struct {
 type rowView struct {
 	Amount    Money     `json:"amount"`
 	Original  *Money    `json:"original_amount,omitempty"`
-	Untrusted Untrusted `json:"untrusted"` // Wolt's label
+	Untrusted Untrusted `json:"untrusted"` // Yandex Eats' label
 }
 
-// basketView is one basket as Claude sees it; the bill parts are empty when Wolt gave no bill.
+// basketView is one basket as Claude sees it; the bill parts are empty when Yandex Eats gave no bill.
 type basketView struct {
 	StoreID  string      `json:"store_id"`
 	Slug     string      `json:"slug"`
-	Link     string      `json:"open_in_wolt"`
+	Link     string      `json:"open_in_yandex"`
 	Lines    []lineView  `json:"lines"`
 	Subtotal Money       `json:"items_subtotal,omitzero"`
 	Priced   bool        `json:"priced"`
 	Bill     []rowView   `json:"bill,omitempty"`
 	Total    *Money      `json:"total,omitempty"`
-	Notes    []Untrusted `json:"notes,omitempty"` // Wolt's notes, such as a small order fee
-	// Wolt adds a small order fee to a basket under SmallOrderBelow; Short is what would spare it, zero when none is added.
+	Notes    []Untrusted `json:"notes,omitempty"` // Yandex Eats' notes, such as a small order fee
+	// Yandex Eats adds a small order fee to a basket under SmallOrderBelow; Short is what would spare it, zero when none is added.
 	SmallOrderBelow *Money    `json:"small_order_fee_below,omitempty"`
 	Short           *Money    `json:"add_to_avoid_small_order_fee,omitempty"`
 	Message         string    `json:"message,omitempty"`
 	Untrusted       Untrusted `json:"untrusted"`         // the store's name
 	Warning         string    `json:"warning,omitempty"` // an earlier order stands in the way of paying
-	basketID        string    // Wolt's id of the basket
+	basketID        string    // Yandex Eats' id of the basket
 }
 
-// renderBill shows a priced basket the way view_baskets does; lang is Wolt's language for the link.
+// renderBill shows a priced basket the way view_baskets does; lang is Yandex Eats' language for the link.
 func renderBill(lang string, b shop.Bill) (basketView, error) {
 	bk := b.Basket
 	v := basketView{basketID: bk.ID, StoreID: bk.VenueID, Slug: bk.Slug, Priced: b.Priced, Lines: []lineView{},
@@ -102,7 +102,7 @@ func renderBill(lang string, b shop.Bill) (basketView, error) {
 	}
 	if !known {
 		v.Priced = false
-		v.Message = "Amounts are not shown: the currency of this basket is unknown here. The Wolt app shows them."
+		v.Message = "Amounts are not shown: the currency of this basket is unknown here. The Yandex Eats app shows them."
 		if b.Err != nil {
 			v.unpriced(b)
 		}
@@ -179,7 +179,7 @@ type basketStep struct{ error }
 
 func (e basketStep) Unwrap() error { return e.error }
 
-// atStep names what Wolt was asked for when a request failed, for the person and the log. Only a
+// atStep names what Yandex Eats was asked for when a request failed, for the person and the log. Only a
 // definite refusal is called one.
 func atStep(step string, err error) error {
 	at := basketStep{&order.StepError{Step: step, Err: err}}
@@ -187,9 +187,9 @@ func atStep(step string, err error) error {
 	if !errors.As(err, &st) {
 		return at
 	}
-	said := fmt.Sprintf("Wolt refused the request for %s (status %d).", step, st.Status)
+	said := fmt.Sprintf("Yandex Eats refused the request for %s (status %d).", step, st.Status)
 	if woltReason(at) != "" {
-		said += " Wolt's own reason is in the untrusted part."
+		said += " Yandex Eats' own reason is in the untrusted part."
 	}
 	return errors.Join(refuse("%s", said), at)
 }
@@ -202,22 +202,22 @@ func billFailure(b shop.Bill) *order.StepError {
 	return &order.StepError{Step: "the bill", Err: b.Err}
 }
 
-// unpriced says which request left the basket without a bill, with Wolt's own words kept apart from ours.
+// unpriced says which request left the basket without a bill, with Yandex Eats' own words kept apart from ours.
 func (v *basketView) unpriced(b shop.Bill) {
 	at := billFailure(b)
 	lacks := "fees"
 	if b.Basket.Currency == "" {
 		lacks = "prices"
 	}
-	said := "Wolt did not answer properly when asked for " + at.Step
+	said := "Yandex Eats did not answer properly when asked for " + at.Step
 	var st *wolt.StatusError
 	if errors.As(at, &st) {
-		said = fmt.Sprintf("Wolt refused the request for %s (status %d)", at.Step, st.Status)
+		said = fmt.Sprintf("Yandex Eats refused the request for %s (status %d)", at.Step, st.Status)
 	}
-	v.Message = said + ", so the " + lacks + " of this basket could not be read; the Wolt app shows them."
+	v.Message = said + ", so the " + lacks + " of this basket could not be read; the Yandex Eats app shows them."
 	if why := woltReason(at); why != "" {
 		v.Untrusted.Text = why
-		v.Message += " Wolt's own reason is in the untrusted part."
+		v.Message += " Yandex Eats' own reason is in the untrusted part."
 	}
 }
 
@@ -228,7 +228,7 @@ func logUnpriced(d *Deps, b shop.Bill) {
 	}
 }
 
-// plainBasket reports whether Wolt's store id and slug for a basket are of the shape other tools take.
+// plainBasket reports whether Yandex Eats' store id and slug for a basket are of the shape other tools take.
 func plainBasket(b wolt.Basket) bool {
 	return wolt.CheckID(b.VenueID) == nil && wolt.CheckSlug(b.Slug) == nil
 }
@@ -313,7 +313,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 			}
 			switch {
 			case slow && bill.Basket.Currency == "":
-				v.Message = "Wolt did not answer in time, so the prices of this basket could not be read; the Wolt app shows them."
+				v.Message = "Yandex Eats did not answer in time, so the prices of this basket could not be read; the Yandex Eats app shows them."
 			case slow:
 				v.Message = noFees
 			case short:
@@ -323,7 +323,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 				skipped++
 				v.Message = "Not priced here, to keep the answer short; ask for this store alone to see its bill."
 			case priceable && !haveAddr && len(b.Items) > 0:
-				v.Message = "There is no saved delivery address, so the fees are not worked out; add one in the Wolt app."
+				v.Message = "There is no saved delivery address, so the fees are not worked out; add one in the Yandex Eats app."
 			}
 			out.Baskets = append(out.Baskets, v)
 		}
@@ -341,7 +341,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	case n == 0:
 		return out, "There are no open baskets.", nil
 	default:
-		said := fmt.Sprintf("%d open basket(s). Wolt's own bill rows and notes are under each; the person pays in the Wolt app.", n)
+		said := fmt.Sprintf("%d open basket(s). Yandex Eats' own bill rows and notes are under each; the person pays in the Yandex Eats app.", n)
 		// Next to the words about paying, so the two are read together.
 		said += markUnclear(ctx, c, out.Baskets)
 		said += markHeld(ctx, c, out.Baskets)
@@ -369,8 +369,8 @@ func markUnclear(ctx context.Context, c *Call, baskets []basketView) string {
 	warnings, err := d.Orders.Unclear(ctx, c.ID, ids...)
 	if err != nil {
 		d.Log.Warn("mcp earlier orders unread", "cause", causeClass(err))
-		const unchecked = "Whether this basket was already ordered, or an earlier order at this store is unclear, could not be checked: look in the Wolt order history before " +
-			"paying for this basket in the Wolt app or ordering it again."
+		const unchecked = "Whether this basket was already ordered, or an earlier order at this store is unclear, could not be checked: look in the Yandex Eats order history before " +
+			"paying for this basket in the Yandex Eats app or ordering it again."
 		for i := range baskets {
 			baskets[i].Warning = unchecked
 		}
@@ -384,7 +384,7 @@ func markUnclear(ctx context.Context, c *Call, baskets []basketView) string {
 			warns = append(warns, w)
 		}
 		if w := warnings[b.StoreID]; w != "" {
-			warns = append(warns, w+" Do this before paying for this basket in the Wolt app or ordering it again.")
+			warns = append(warns, w+" Do this before paying for this basket in the Yandex Eats app or ordering it again.")
 		}
 		if len(warns) > 0 {
 			baskets[i].Warning = strings.Join(warns, " ")
@@ -421,7 +421,7 @@ func heldWords(c *Call) string {
 		return ""
 	}
 	words := "An earlier record on this server could not be read, so an order made here before may have gone through: " +
-		"check the Wolt order history before paying or ordering again."
+		"check the Yandex Eats order history before paying or ordering again."
 	if !d.Ordering {
 		return words
 	}
@@ -445,7 +445,7 @@ type clearedView struct {
 type clearOut struct {
 	Cleared  []clearedView `json:"cleared"`
 	NoBasket []string      `json:"no_basket_at,omitempty"`   // named stores that had no open basket
-	Unknown  []string      `json:"unknown_stores,omitempty"` // named stores that Wolt does not know
+	Unknown  []string      `json:"unknown_stores,omitempty"` // named stores that Yandex Eats does not know
 	Left     []Untrusted   `json:"left,omitempty"`           // names of stores whose basket appeared while clearing and was not cleared
 }
 
@@ -528,7 +528,7 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 		}
 	}
 	if len(out.Unknown) > 0 {
-		note += " Wolt knows no store by a name in unknown_stores. " + noStoreNamed
+		note += " Yandex Eats knows no store by a name in unknown_stores. " + noStoreNamed
 	}
 	if len(out.Cleared) == 0 && len(out.Unknown) > 0 && len(out.Unknown) == len(out.NoBasket) {
 		return out, "Nothing was cleared." + note, nil
@@ -539,7 +539,7 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 	return out, fmt.Sprintf("Cleared %d basket(s); the names are in the answer.", len(out.Cleared)) + note, nil
 }
 
-// unknownStore reports whether Wolt knows no store by this name. An id, or a lookup that fails
+// unknownStore reports whether Yandex Eats knows no store by this name. An id, or a lookup that fails
 // some other way, says nothing.
 func unknownStore(ctx context.Context, c *Call, store string, addr wolt.Address) bool {
 	if wolt.CheckID(store) == nil {

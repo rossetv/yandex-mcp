@@ -13,22 +13,22 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/config"
-	"github.com/rossetv/wolt-mcp/internal/images"
-	"github.com/rossetv/wolt-mcp/internal/mcp"
-	"github.com/rossetv/wolt-mcp/internal/order"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/site"
-	"github.com/rossetv/wolt-mcp/internal/vault"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/config"
+	"github.com/rossetv/yandex-mcp/internal/images"
+	"github.com/rossetv/yandex-mcp/internal/mcp"
+	"github.com/rossetv/yandex-mcp/internal/order"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/site"
+	"github.com/rossetv/yandex-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 // Options are what a program adds to the settings.
 type Options struct {
 	Log *slog.Logger
-	// Wolt options come after the ones New sets, so they win: use them to point the hosts at a pretend Wolt.
+	// Yandex Eats options come after the ones New sets, so they win: use them to point the hosts at a pretend Yandex Eats.
 	Wolt []wolt.Option
 	// Stop is closed when the server begins to stop, after which no order is begun.
 	Stop <-chan struct{}
@@ -61,7 +61,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 		return nil, err
 	}
 	if err := writable(cfg.DataDir); err != nil {
-		return nil, fmt.Errorf("the data folder that WOLT_MCP_DATA_DIR names cannot be written: %w", err)
+		return nil, fmt.Errorf("the data folder that YANDEX_MCP_DATA_DIR names cannot be written: %w", err)
 	}
 	opts := []wolt.Option{wolt.WithLanguage(cfg.Language), wolt.WithClientVersion(cfg.ClientVersion)}
 	if cfg.Ordering {
@@ -107,7 +107,7 @@ func New(cfg config.Config, o Options) (*App, error) {
 		}
 		a.Deps.Orders = newOrders(cfg, acc, client, store, o.Stop)
 	} else {
-		// Without a way to Wolt, all this can do is warn of the orders on record: nothing can be priced or sent.
+		// Without a way to Yandex Eats, all this can do is warn of the orders on record: nothing can be priced or sent.
 		a.Deps.Orders = orders{Placer: &order.Placer{Attempts: store, OrderingOff: true}}
 	}
 	if cfg.Mode == config.Web {
@@ -169,7 +169,7 @@ func (a *App) Health() http.Handler {
 	return mux
 }
 
-// Run keeps the Wolt sessions alive until ctx ends, and returns when it has.
+// Run keeps the Yandex sessions alive until ctx ends, and returns when it has.
 func (a *App) Run(ctx context.Context) { a.Sessions.Run(ctx) }
 
 // settingsOver adds the two methods *accounts.Sessions lacks to what mcp.Accounts asks.

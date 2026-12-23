@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/order"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/order"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 func TestAmountsKeepTheirCurrencysDecimals(t *testing.T) {
@@ -54,9 +54,9 @@ func TestAStoreWithOddPartsStillGetsALinkThatStaysOnWolt(t *testing.T) {
 
 func TestSignedOutAnswersSayWhetherTheLinkIsMissingOrExpired(t *testing.T) {
 	t.Parallel()
-	const site = "https://wolt.example.test"
+	const site = "https://yandex.example.test"
 	for err, want := range map[error]string{
-		accounts.ErrNotLinked: "Link your Wolt account at",
+		accounts.ErrNotLinked: "Link your Yandex account at",
 		accounts.ErrExpired:   "sign-in has expired",
 		wolt.ErrSignedOut:     "not linked, or its sign-in expired",
 	} {
@@ -69,18 +69,18 @@ func TestSignedOutAnswersSayWhetherTheLinkIsMissingOrExpired(t *testing.T) {
 func TestLocalModeAnswersPointToCommandsAndNotToASite(t *testing.T) {
 	t.Parallel()
 	for _, err := range []error{accounts.ErrNotLinked, accounts.ErrExpired, wolt.ErrSignedOut} {
-		if got := problemText(err, ""); !strings.Contains(got, "wolt-mcp link") || strings.Contains(got, " at ") {
+		if got := problemText(err, ""); !strings.Contains(got, "yandex-mcp link") || strings.Contains(got, " at ") {
 			t.Errorf("%v: %q", err, got)
 		}
 	}
 	ref := orderRefusal(&order.Refusal{Reason: "ordering is turned off for this person", Setting: order.SettingOrdering}, "")
-	if got := problemText(ref, ""); !strings.Contains(got, "WOLT_MCP_ORDERING=on") || strings.Contains(got, "site") {
+	if got := problemText(ref, ""); !strings.Contains(got, "YANDEX_MCP_ORDERING=on") || strings.Contains(got, "site") {
 		t.Errorf("ordering off: %q", got)
 	}
 	for _, tc := range []struct{ setting, site, want string }{
-		{order.SettingAddress, "", "wolt-mcp set address"},
-		{order.SettingCard, "", "wolt-mcp set card"},
-		{order.SettingAddress, "https://wolt.example.test", "account page at https://wolt.example.test"},
+		{order.SettingAddress, "", "yandex-mcp set address"},
+		{order.SettingCard, "", "yandex-mcp set card"},
+		{order.SettingAddress, "https://yandex.example.test", "account page at https://yandex.example.test"},
 	} {
 		got := problemText(orderRefusal(&order.Refusal{Reason: "none is chosen", Setting: tc.setting}, tc.site), tc.site)
 		if !strings.Contains(got, tc.want) {
@@ -90,7 +90,7 @@ func TestLocalModeAnswersPointToCommandsAndNotToASite(t *testing.T) {
 	d := newDeps(t, &limitAccounts{limit: &wolt.Money{Amount: 1, Currency: "EUR"}})
 	d.Site = ""
 	if _, said, err := setOrderLimit(t.Context(), &Call{ID: "a", d: d}, limitIn{Amount: "25"}); err != nil ||
-		!strings.Contains(said, "WOLT_MCP_ORDERING=on") || strings.Contains(said, "site") {
+		!strings.Contains(said, "YANDEX_MCP_ORDERING=on") || strings.Contains(said, "site") {
 		t.Errorf("limit: %q, %v", said, err)
 	}
 }
@@ -113,8 +113,8 @@ func TestARecordThatCannotBeReadSaysWhatToDo(t *testing.T) {
 func TestAnAnswerOfAnUnexpectedShapeNamesTheStep(t *testing.T) {
 	t.Parallel()
 	err := &order.StepError{Step: "the bill", Err: errors.New("json: cannot unmarshal")}
-	got := problemText(err, "https://wolt.example.test")
-	if !strings.Contains(got, "the bill") || !claimsOnlyThisCall(got) || strings.Contains(got, "json") || strings.Contains(got, "Wolt app") {
+	got := problemText(err, "https://yandex.example.test")
+	if !strings.Contains(got, "the bill") || !claimsOnlyThisCall(got) || strings.Contains(got, "json") || strings.Contains(got, "Yandex Eats app") {
 		t.Errorf("said %q", got)
 	}
 }
@@ -133,7 +133,7 @@ func TestLocalModeSaysWhichCommandChoosesAnAddress(t *testing.T) {
 	d := newDeps(t, &basketAccounts{})
 	d.Site = ""
 	_, err := address(t.Context(), &Call{ID: "a", d: d})
-	if err == nil || !strings.Contains(err.Error(), "wolt-mcp set address") {
+	if err == nil || !strings.Contains(err.Error(), "yandex-mcp set address") {
 		t.Errorf("err = %v", err)
 	}
 }

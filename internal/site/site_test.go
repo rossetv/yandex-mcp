@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/devaccess"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/devaccess"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const team = "example.cloudflareaccess.com"
@@ -96,7 +96,7 @@ func newRig(t *testing.T, ordering bool, ch Choices, max int) rig {
 	t.Helper()
 	accs := &fakeAccounts{recs: map[string]accounts.Record{}, max: max}
 	var logs strings.Builder
-	s, err := New(Config{URL: "https://wolt.example.test", Ordering: ordering, Language: "en"}, access.New(team, audiences), fakeIDs{}, accs, ch,
+	s, err := New(Config{URL: "https://yandex.example.test", Ordering: ordering, Language: "en"}, access.New(team, audiences), fakeIDs{}, accs, ch,
 		slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func newRig(t *testing.T, ordering bool, ch Choices, max int) rig {
 
 func (g rig) get(t *testing.T, email string, part access.Part) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest("GET", "https://wolt.example.test/", nil)
+	req := httptest.NewRequest("GET", "https://yandex.example.test/", nil)
 	if email != "" {
 		proof, err := pretend.Proof(email, part)
 		if err != nil {
@@ -143,7 +143,7 @@ func TestFirstVisitCreatesTheAccountAndShowsTheLinkSteps(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("status %d", w.Code)
 	}
-	contains(t, w, "Signed in as alex@example.com", "Link your Wolt account", "Not linked", "Link account", "__wrtoken", `name="link"`, `name="cookie"`)
+	contains(t, w, "Signed in as alex@example.com", "Link your Yandex account", "Not linked", "Link account", "__wrtoken", `name="link"`, `name="cookie"`)
 	if len(g.accs.recs) != 1 {
 		t.Errorf("accounts made: %d", len(g.accs.recs))
 	}
@@ -209,7 +209,7 @@ func TestEveryStateOfThePageHoldsTheOneScriptAndNoInlineOne(t *testing.T) {
 func TestTheScriptIsServedAsAScript(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, false, fakeChoices{}, 5)
-	req := httptest.NewRequest("GET", "https://wolt.example.test/static/browser.js", nil)
+	req := httptest.NewRequest("GET", "https://yandex.example.test/static/browser.js", nil)
 	proof, err := pretend.Proof("alex@example.com", access.Site)
 	if err != nil {
 		t.Fatal(err)
@@ -235,7 +235,7 @@ func TestBothLinkFormsCarryTheFieldsTheScriptFills(t *testing.T) {
 func TestAPostFromAnotherSiteIsRefusedAndOneFromThisSiteIsNot(t *testing.T) {
 	t.Parallel()
 	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})
-	req := httptest.NewRequest("POST", "https://wolt.example.test/unlink", nil)
+	req := httptest.NewRequest("POST", "https://yandex.example.test/unlink", nil)
 	req.Header.Set("Origin", "https://evil.example.test")
 	proof, err := pretend.Proof("alex@example.com", access.Site)
 	if err != nil {
@@ -268,7 +268,7 @@ func TestExpiredPageSaysBasketsAreUntouchedAndOffersLinkAgain(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, false, fakeChoices{}, 5)
 	g.accs.recs["idalexexample.com"] = accounts.Record{State: accounts.Expired}
-	contains(t, g.get(t, "alex@example.com", access.Site), "Sign-in expired", "Your baskets on Wolt are untouched", "Link again", "ask for a sign-in email", `name="link"`)
+	contains(t, g.get(t, "alex@example.com", access.Site), "Sign-in expired", "Your baskets on Yandex Eats are untouched", "Link again", "ask for a sign-in email", `name="link"`)
 }
 
 func TestPasteFieldsAreNotOfferedToTheBrowsersPasswordManager(t *testing.T) {
@@ -285,7 +285,7 @@ func TestEveryPathNeedsTheProofIncludingStaticFilesAndMissingPaths(t *testing.T)
 	g := newRig(t, false, fakeChoices{}, 5)
 	for _, path := range []string{"/static/site.css", "/nothing-here", "/link"} {
 		w := httptest.NewRecorder()
-		g.h.ServeHTTP(w, httptest.NewRequest("GET", "https://wolt.example.test"+path, nil))
+		g.h.ServeHTTP(w, httptest.NewRequest("GET", "https://yandex.example.test"+path, nil))
 		if w.Code != http.StatusUnauthorized {
 			t.Errorf("%s without a proof: status %d", path, w.Code)
 		}
@@ -296,9 +296,9 @@ func TestCardListOffersWoltsDefaultCardAndSelectsItWhenNoneIsChosen(t *testing.T
 	t.Parallel()
 	ch := fakeChoices{cards: []wolt.Card{{ID: "c1", Scheme: "visa", Last4: "1234", Enabled: true, Default: true}}}
 	none := linkedRig(t, true, ch, accounts.Settings{}).get(t, "alex@example.com", access.Site)
-	contains(t, none, `<option value="" selected>Wolt's default card</option>`)
+	contains(t, none, `<option value="" selected>Yandex Eats' default card</option>`)
 	chosen := linkedRig(t, true, ch, accounts.Settings{CardID: "c1"}).get(t, "alex@example.com", access.Site)
-	contains(t, chosen, `<option value="">Wolt's default card</option>`, `value="c1" selected`)
+	contains(t, chosen, `<option value="">Yandex Eats' default card</option>`, `value="c1" selected`)
 }
 
 func TestTheOnlySavedAddressIsShownAsTheChosenOne(t *testing.T) {
@@ -328,7 +328,7 @@ func TestAStoreBlockedByAnUnclearOrderIsShownWithHowToSettleIt(t *testing.T) {
 
 func TestWhileALostRecordStandsAndOrderingIsOffThePageSaysToCheckTheHistory(t *testing.T) {
 	t.Parallel()
-	const line = "Check your Wolt order history"
+	const line = "Check your Yandex Eats order history"
 	for _, c := range []struct{ lost, on, want bool }{{true, false, true}, {true, true, false}, {false, false, false}} {
 		g := linkedRig(t, true, fakeChoices{}, accounts.Settings{Ordering: c.on})
 		g.accs.lost = c.lost
@@ -352,15 +352,15 @@ func TestLinkedPageShowsUseConnectorUrlAndChoices(t *testing.T) {
 	}
 	g := linkedRig(t, true, ch, accounts.Settings{AddressID: "a2", Ordering: true, Limit: &wolt.Money{Amount: 2550, Currency: "EUR"}})
 	w := g.get(t, "alex@example.com", access.Site)
-	contains(t, w, "last used 2 hours ago", "Deliver to", `value="a2" selected`, "Visa ·· 1234", "https://wolt.example.test/mcp",
-		"Unlink Wolt account", `value="25.50"`, `value="off"`, "Settings → Connectors")
+	contains(t, w, "last used 2 hours ago", "Deliver to", `value="a2" selected`, "Visa ·· 1234", "https://yandex.example.test/mcp",
+		"Unlink Yandex account", `value="25.50"`, `value="off"`, "Settings → Connectors")
 }
 
 func TestOrderingControlsAppearOnlyWhenOrderingIsOn(t *testing.T) {
 	t.Parallel()
 	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})
 	w := g.get(t, "alex@example.com", access.Site)
-	contains(t, w, "Unlink Wolt account")
+	contains(t, w, "Unlink Yandex account")
 	for _, s := range []string{`action="/ordering"`, `action="/limit"`, `action="/card"`} {
 		if strings.Contains(w.Body.String(), s) {
 			t.Errorf("ordering is off but the page has %s", s)
@@ -392,12 +392,12 @@ func TestPageEscapesWhatWoltCalledAnAddress(t *testing.T) {
 func TestNoticeShowsOnlyKnownCodesAndNeverEchoesTheQuery(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, false, fakeChoices{}, 5)
-	req := httptest.NewRequest("GET", "https://wolt.example.test/?notice=link_refused&link=SECRETVALUE", nil)
+	req := httptest.NewRequest("GET", "https://yandex.example.test/?notice=link_refused&link=SECRETVALUE", nil)
 	proof, _ := pretend.Proof("alex@example.com", access.Site)
 	req.Header.Set(access.Header, proof)
 	w := httptest.NewRecorder()
 	g.h.ServeHTTP(w, req)
-	contains(t, w, "Wolt refused that sign-in")
+	contains(t, w, "Yandex Eats refused that sign-in")
 	if strings.Contains(w.Body.String(), "SECRETVALUE") || strings.Contains(g.log.String(), "SECRETVALUE") {
 		t.Error("a pasted value came back")
 	}
@@ -428,7 +428,7 @@ func (stuckChoices) Addresses(ctx context.Context, _ string) ([]wolt.Address, er
 func TestASlowWoltStillGivesAPageWithANotice(t *testing.T) {
 	t.Parallel()
 	accs := &fakeAccounts{recs: map[string]accounts.Record{}, max: 5}
-	s, err := New(Config{URL: "https://wolt.example.test"}, access.New(team, audiences), fakeIDs{}, accs, stuckChoices{},
+	s, err := New(Config{URL: "https://yandex.example.test"}, access.New(team, audiences), fakeIDs{}, accs, stuckChoices{},
 		slog.New(slog.NewTextHandler(&strings.Builder{}, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -440,7 +440,7 @@ func TestASlowWoltStillGivesAPageWithANotice(t *testing.T) {
 	}
 	accs.recs["idalexexample.com"] = accounts.Record{ID: "idalexexample.com", State: accounts.Linked, LastUsed: noon}
 	g := rig{h: h, accs: accs}
-	has(t, g.visit(t, "/?notice=saved"), true, notices["saved"], notices["wolt_slow"])
+	has(t, g.visit(t, "/?notice=saved"), true, notices["saved"], notices["yandex_slow"])
 }
 
 func TestABlockedStoreIsNamedWhenTheAttemptKeptItsName(t *testing.T) {
@@ -477,10 +477,10 @@ func TestTheCookieFormIsOpenAfterABadCookieAndFoldedOtherwise(t *testing.T) {
 		g.h.ServeHTTP(w, req)
 		return w.Body.String()
 	}
-	if !strings.Contains(body("https://wolt.example.test/?notice=bad_cookie"), "<details open>") {
+	if !strings.Contains(body("https://yandex.example.test/?notice=bad_cookie"), "<details open>") {
 		t.Error("the cookie form stayed folded after a bad cookie")
 	}
-	if strings.Contains(body("https://wolt.example.test/"), "<details open>") {
+	if strings.Contains(body("https://yandex.example.test/"), "<details open>") {
 		t.Error("the cookie form was open without a reason")
 	}
 }

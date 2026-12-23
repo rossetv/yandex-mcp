@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -79,11 +79,11 @@ type world struct {
 	now  time.Time
 	// beforeSend runs inside Purchase, just before the request is made.
 	beforeSend func()
-	// answer, when set, replaces Wolt's answer to the order request (after the request is sent).
+	// answer, when set, replaces Yandex Eats' answer to the order request (after the request is sent).
 	answer *wolt.Outcome
 	// lose makes an order request that went through answer unknown, keeping the order id.
 	lose bool
-	// deleteFails makes every basket removal fail; deleteRefused is what Wolt refuses it with.
+	// deleteFails makes every basket removal fail; deleteRefused is what Yandex Eats refuses it with.
 	deleteFails   bool
 	deleteRefused error
 	// lookupFails makes every look-up of an order's details fail.
@@ -161,7 +161,7 @@ func newWorld(t *testing.T) *world {
 	return newWorldVia(t, func(h http.Handler) http.Handler { return h })
 }
 
-// newWorldVia is newWorld with a hook in front of the dev Wolt server.
+// newWorldVia is newWorld with a hook in front of the dev Yandex Eats server.
 func newWorldVia(t *testing.T, hook func(http.Handler) http.Handler) *world {
 	t.Helper()
 	fake := devwolt.New(devwolt.Options{})
@@ -204,7 +204,7 @@ func (w *world) fill(t *testing.T, store string, lines ...shop.Line) {
 	w.fake.SetBasketTime(store, w.now.Add(-time.Hour))
 }
 
-// addRye is the person adding an item in the Wolt app, now.
+// addRye is the person adding an item in the Yandex Eats app, now.
 func (w *world) addRye(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
@@ -391,8 +391,8 @@ func TestACardConfirmationIsLeftToTheAppAndNotRetried(t *testing.T) {
 		if err != nil || res.Status != status || res.Reason == "" {
 			t.Fatalf("mode %d: %+v, %v", mode, res, err)
 		}
-		if mode == devwolt.PurchaseCardConfirmation && !strings.Contains(strings.Join(res.Notes, " "), "check the Wolt app") {
-			t.Fatalf("an unknown order does not send the person to the Wolt app: %v", res.Notes)
+		if mode == devwolt.PurchaseCardConfirmation && !strings.Contains(strings.Join(res.Notes, " "), "check the Yandex Eats app") {
+			t.Fatalf("an unknown order does not send the person to the Yandex Eats app: %v", res.Notes)
 		}
 		if again, _ := w.place(q); again.Status != status {
 			t.Fatalf("mode %d: again = %+v", mode, again)
@@ -782,7 +782,7 @@ func (w *world) restart() {
 }
 
 func (w *world) resolve(ordered bool) (Result, error) {
-	return w.p.Resolve(context.Background(), "acct", northside, ordered, "a receipt email from Wolt")
+	return w.p.Resolve(context.Background(), "acct", northside, ordered, "a receipt email from Yandex Eats")
 }
 
 func refusedAs(t *testing.T, err error, verb string, words ...string) {
@@ -821,7 +821,7 @@ func TestAnOrderOfUnknownOutcomeBlocksTheStoreUntilItIsResolved(t *testing.T) {
 	if _, err := w.resolve(false); err != nil {
 		t.Fatal(err)
 	}
-	if a := w.acc.attempts(); a[0].State != accounts.AttemptFailed || a[0].Evidence != "a receipt email from Wolt" {
+	if a := w.acc.attempts(); a[0].State != accounts.AttemptFailed || a[0].Evidence != "a receipt email from Yandex Eats" {
 		t.Fatalf("attempts = %+v", a)
 	}
 	if res, err := w.place(w.prepare(t, northside)); err != nil || res.Status != StatusPlaced {
@@ -860,13 +860,13 @@ func TestResolvingAsNotOrderedLooksAtTheHistoryForALaterLiveOrder(t *testing.T) 
 		status  string
 		refused bool
 	}{
-		"a live order after the attempt started":    {noon.Add(time.Minute), devwolt.StatusReceived, true},
-		"an order long before it":                   {noon.Add(-time.Hour), devwolt.StatusReceived, false},
-		"an order Wolt dates minutes before it":     {noon.Add(-9 * time.Minute), devwolt.StatusReceived, true},
-		"a cancelled order after the attempt":       {noon.Add(time.Minute), "cancelled", false},
-		"a rejected order after the attempt":        {noon.Add(time.Minute), "rejected", false},
-		"an unpaid order after the attempt":         {noon.Add(time.Minute), "deferred_payment_failed", false},
-		"a status that is not one Wolt is known by": {noon.Add(time.Minute), "mystery", true},
+		"a live order after the attempt started":           {noon.Add(time.Minute), devwolt.StatusReceived, true},
+		"an order long before it":                          {noon.Add(-time.Hour), devwolt.StatusReceived, false},
+		"an order Yandex Eats dates minutes before it":     {noon.Add(-9 * time.Minute), devwolt.StatusReceived, true},
+		"a cancelled order after the attempt":              {noon.Add(time.Minute), "cancelled", false},
+		"a rejected order after the attempt":               {noon.Add(time.Minute), "rejected", false},
+		"an unpaid order after the attempt":                {noon.Add(time.Minute), "deferred_payment_failed", false},
+		"a status that is not one Yandex Eats is known by": {noon.Add(time.Minute), "mystery", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -966,7 +966,7 @@ func TestABasketOrderedAtAnotherStoreThatMayStillBeThereRefusesAtPrepare(t *test
 	s.acc.rec.Attempts = append(s.acc.rec.Attempts, accounts.Attempt{Key: "k", Store: other.id, BasketID: s.baskets[0].ID,
 		State: accounts.AttemptPlaced, BasketPending: true, StartedAt: noon, FinishedAt: noon})
 	_, err := s.p.Prepare(context.Background(), "acc", shop.Venue{ID: st.id})
-	refusedAs(t, err, VerbPrepare, "already placed", "clear that basket in the Wolt app")
+	refusedAs(t, err, VerbPrepare, "already placed", "clear that basket in the Yandex Eats app")
 }
 
 func TestResolvingWithNothingUnclearIsRefused(t *testing.T) {
@@ -976,7 +976,7 @@ func TestResolvingWithNothingUnclearIsRefused(t *testing.T) {
 	}
 	for _, ordered := range []bool{true, false} {
 		_, err := w.resolve(ordered)
-		refusedAs(t, err, VerbResolve, "check order_history and the Wolt app before ordering here again")
+		refusedAs(t, err, VerbResolve, "check order_history and the Yandex Eats app before ordering here again")
 	}
 	if a := w.acc.attempts(); len(a) != 1 || a[0].State != accounts.AttemptPlaced {
 		t.Fatalf("attempts = %+v", a)
@@ -1234,7 +1234,7 @@ func TestAnOrderedBasketIsLaterRemovedOnlyWhenWoltSaysItDidNotChange(t *testing.
 		}{
 			"unchanged": {func(*testing.T, *world) {}, false},
 			"added to":  {func(t *testing.T, w *world) { w.addRye(t) }, true},
-			// While the order was priced, or later with this server's clock ahead of Wolt's.
+			// While the order was priced, or later with this server's clock ahead of Yandex Eats'.
 			"added to before the attempt began": {func(t *testing.T, w *world) {
 				w.addRye(t)
 				w.fake.SetBasketTime(northside, noon.Add(-9*time.Minute))
@@ -1299,7 +1299,7 @@ func TestABasketWithMoreWeightOfWhatWasOrderedIsNotTakenForTheOneOrdered(t *test
 	}
 }
 
-// Where Wolt gives a changed basket a new id, only the answer can tell that it was paid for.
+// Where Yandex Eats gives a changed basket a new id, only the answer can tell that it was paid for.
 func TestABasketInThePlaceOfAnOrderedOneIsSaidToHoldWhatWasOrdered(t *testing.T) {
 	t.Parallel()
 	const takeOut = "take out what was already ordered"
@@ -1438,7 +1438,7 @@ func TestThePersonLookingInTheAppSkipsTheWaitButNotTheHistoryCheck(t *testing.T)
 	w.now = noon.Add(time.Minute)
 	ctx := WithPersonChecked(context.Background())
 	live := w.fake.AddOrder(northside, map[string]int{milk: 8}, devwolt.StatusReceived, noon.Add(30*time.Second))
-	_, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app")
+	_, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Yandex Eats app")
 	refusedAs(t, err, VerbResolve, live)
 }
 
@@ -1456,34 +1456,34 @@ func TestThePersonLookingInTheAppOpensTheStoreOnceTheSendIsSurelyOver(t *testing
 	// Without the flag the ten minutes still stand, so that time comes first.
 	_, err := w.resolve(false)
 	refusedAs(t, err, VerbResolve, "no earlier than 12:10:00 UTC", "from 12:01:30 UTC, only if the person has looked")
-	_, err = w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app")
+	_, err = w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Yandex Eats app")
 	refusedAs(t, err, VerbResolve, "still be on its way", "wait 1s", "12:01:30 UTC")
 	if a := w.acc.attempts(); a[0].State != accounts.AttemptUnknown {
 		t.Fatalf("attempts = %+v", a)
 	}
 
 	w.now = over
-	if _, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app"); err != nil {
+	if _, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Yandex Eats app"); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestNotOrderedLooksUpTheOrderWoltNamed(t *testing.T) {
 	for name, tc := range map[string]struct {
-		status      string // empty: Wolt knows no order by that id
+		status      string // empty: Yandex Eats knows no order by that id
 		before      time.Duration
 		undated     bool
 		lookupFails bool
 		refusal     string // empty: recorded as not ordered
 	}{
-		"that order is live":             {status: devwolt.StatusReceived, before: clockSkew, refusal: "call resolve_order with ordered"},
-		"that order is live and undated": {status: devwolt.StatusReceived, before: time.Hour, undated: true, refusal: "without the time it was placed"},
-		"that order is an earlier one":   {status: devwolt.StatusReceived, before: clockSkew + time.Second},
-		"that order cannot be looked up": {status: devwolt.StatusReceived, before: time.Hour, lookupFails: true, refusal: "could not be looked up"},
-		"that order was cancelled":       {status: "cancelled", before: time.Hour},
-		"that order was not paid":        {status: "deferred_payment_failed"},
-		"that order was rejected":        {status: "rejected", before: time.Hour},
-		"Wolt knows no such order":       {},
+		"that order is live":              {status: devwolt.StatusReceived, before: clockSkew, refusal: "call resolve_order with ordered"},
+		"that order is live and undated":  {status: devwolt.StatusReceived, before: time.Hour, undated: true, refusal: "without the time it was placed"},
+		"that order is an earlier one":    {status: devwolt.StatusReceived, before: clockSkew + time.Second},
+		"that order cannot be looked up":  {status: devwolt.StatusReceived, before: time.Hour, lookupFails: true, refusal: "could not be looked up"},
+		"that order was cancelled":        {status: "cancelled", before: time.Hour},
+		"that order was not paid":         {status: "deferred_payment_failed"},
+		"that order was rejected":         {status: "rejected", before: time.Hour},
+		"Yandex Eats knows no such order": {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, checkedApp := range []bool{false, true} {
@@ -1504,7 +1504,7 @@ func TestNotOrderedLooksUpTheOrderWoltNamed(t *testing.T) {
 				if checkedApp {
 					ctx = WithPersonChecked(ctx)
 				}
-				_, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app")
+				_, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Yandex Eats app")
 				want := accounts.AttemptFailed
 				if tc.refusal != "" {
 					refusedAs(t, err, VerbResolve, tc.refusal)
@@ -1529,10 +1529,10 @@ func TestAnOrderWoltNamedButDoesNotKnowYetWaitsTheTenMinutesEvenWhenThePersonLoo
 	}
 	ctx := WithPersonChecked(context.Background())
 	w.now = noon.Add(90 * time.Second)
-	_, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app")
+	_, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Yandex Eats app")
 	refusedAs(t, err, VerbResolve, "may not be readable yet", noon.Add(notOrderedAfter).Format("15:04:05 UTC"))
 	w.now = noon.Add(notOrderedAfter)
-	if _, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Wolt app"); err != nil {
+	if _, err := w.p.Resolve(ctx, "acct", northside, false, "the person saw nothing in the Yandex Eats app"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1748,7 +1748,7 @@ func TestNoOrderIsBegunOnceTheServerIsStoppingAndOneBegunGoesOn(t *testing.T) {
 			t.Fatalf("%d purchases, attempts = %+v", n, a)
 		}
 	})
-	// stopAt stops the server as Wolt gets the request for path, before it is answered.
+	// stopAt stops the server as Yandex Eats gets the request for path, before it is answered.
 	stopAt := func(t *testing.T, path string) *world {
 		stopping := make(chan struct{})
 		w := newWorldVia(t, func(next http.Handler) http.Handler {
@@ -1762,7 +1762,7 @@ func TestNoOrderIsBegunOnceTheServerIsStoppingAndOneBegunGoesOn(t *testing.T) {
 		w.p.Stop = stopping
 		return w
 	}
-	t.Run("while Wolt is asked for consents", func(t *testing.T) {
+	t.Run("while Yandex Eats is asked for consents", func(t *testing.T) {
 		w := stopAt(t, "/v1/post-checkout-config")
 		res, err := w.place(w.milkOrder(t))
 		if err != nil || res.Status != StatusNeedsApp {
@@ -1788,7 +1788,7 @@ func TestNoOrderIsBegunOnceTheServerIsStoppingAndOneBegunGoesOn(t *testing.T) {
 
 func TestAChargeAboveTheAgreedTotalIsSaidWithBothAmounts(t *testing.T) {
 	for name, tc := range map[string]struct {
-		over     int64 // what Wolt charged above the agreed total
+		over     int64 // what Yandex Eats charged above the agreed total
 		currency string
 		said     bool
 	}{
@@ -1953,7 +1953,7 @@ func TestARecordWriteThatFailsIsLoggedWithoutThePathOrTheWholeAccount(t *testing
 
 func TestAnEarlierOrderThatCannotBeSettledOnRecordIsLogged(t *testing.T) {
 	for name, tc := range map[string]struct {
-		status string // of the order Wolt named; "" for none
+		status string // of the order Yandex Eats named; "" for none
 		call   func(*world) error
 	}{
 		"as ordered by the person":     {"", func(w *world) error { _, err := w.resolve(true); return err }},
@@ -1996,7 +1996,7 @@ func TestAHistoryOrderThatCannotBeDatedIsNoProof(t *testing.T) {
 	for name, tc := range map[string]struct {
 		store string // whose orders have no payment time
 		says  string
-		gone  bool // Wolt answers 404 for the details of the order at the store
+		gone  bool // Yandex Eats answers 404 for the details of the order at the store
 	}{
 		"an order at the store":                             {store: northside, says: "without a date"},
 		"the oldest order of a full page":                   {store: cornerID, says: "does not go back"},
@@ -2165,7 +2165,7 @@ func TestAHistoryWhoseDatesDoNotReadProvesNoOrderOld(t *testing.T) {
 
 func TestAChargeThatIsNotKnownIsNotGivenAsTheAgreedTotal(t *testing.T) {
 	for name, use := range map[string]func(*world, Quote) (Result, error){
-		"Wolt names no charge": func(w *world, q Quote) (Result, error) {
+		"Yandex Eats names no charge": func(w *world, q Quote) (Result, error) {
 			w.answer = &wolt.Outcome{Kind: wolt.OutcomeSuccess}
 			return w.place(q)
 		},
@@ -2278,7 +2278,7 @@ func TestSettlingAnOrderDropsTheOtherCodesForTheStore(t *testing.T) {
 	}
 }
 
-// Wolt may give the basket that was ordered a new id: a code made before the order then still matches it.
+// Yandex Eats may give the basket that was ordered a new id: a code made before the order then still matches it.
 func TestACodeMadeBeforeAnOrderWentThroughSendsNoSecondOne(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -2490,7 +2490,7 @@ func TestATengeBasketWithNoCurrencyIsPreparedAndPlaced(t *testing.T) {
 	}
 }
 
-// failingBaskets is Wolt failing to list the baskets after it has listed them once.
+// failingBaskets is Yandex Eats failing to list the baskets after it has listed them once.
 type failingBaskets struct {
 	Wolt
 	listed bool
@@ -2504,7 +2504,7 @@ func (f *failingBaskets) Baskets(ctx context.Context, tok string) ([]wolt.Basket
 	return f.Wolt.Baskets(ctx, tok)
 }
 
-// unclearOrder places an order whose answer is lost though Wolt named it, so the next call settles it.
+// unclearOrder places an order whose answer is lost though Yandex Eats named it, so the next call settles it.
 func (w *world) unclearOrder(t *testing.T, q Quote) string {
 	t.Helper()
 	w.lose = true
@@ -2629,7 +2629,7 @@ func TestEveryRefusalAtAStoreNamesTheOrderJustPlacedThereOnceAndDoesNotSendToThe
 		"a limit in other currency": {limit(100000, "SEK"), "the spending limit is in SEK"},
 		"ordering turned off":       {func(_ *testing.T, w *world) { w.acc.rec.Settings.Ordering = false }, "ordering is turned off"},
 		"no basket":                 {func(t *testing.T, w *world) { w.clear(t, northside) }, "basket"},
-		"Wolt refuses to price it": {func(_ *testing.T, w *world) {
+		"Yandex Eats refuses to price it": {func(_ *testing.T, w *world) {
 			w.fake.FailNext("/order-xp/web/v2/pages/checkout", http.StatusUnprocessableEntity)
 		}, "the bill"},
 	} {
@@ -2661,7 +2661,7 @@ func TestEveryRefusalAtAStoreNamesTheOrderJustPlacedThereOnceAndDoesNotSendToThe
 			})
 		}
 	}
-	t.Run("Wolt refuses the purchase", func(t *testing.T) {
+	t.Run("Yandex Eats refuses the purchase", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t)
 		first, err := w.place(w.milkOrder(t))
@@ -2875,8 +2875,8 @@ func TestUnclearWithOrderingOffNamesNoOrderingTool(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"unclear", "left"} {
-		if !strings.Contains(got[id], "Wolt app") {
-			t.Errorf("%s: %q does not name the Wolt app", id, got[id])
+		if !strings.Contains(got[id], "Yandex Eats app") {
+			t.Errorf("%s: %q does not name the Yandex Eats app", id, got[id])
 		}
 	}
 }
@@ -2991,9 +2991,9 @@ func TestNotOrderedSaysWhenTheNamedOrderMayBeAnother(t *testing.T) {
 		says    []string
 	}{
 		"made shortly before the attempt": {placed: noon.Add(-5 * time.Minute),
-			says: []string{"made shortly before the unclear order was started", "do not record this one as ordered", "order in the Wolt app"}},
+			says: []string{"made shortly before the unclear order was started", "do not record this one as ordered", "order in the Yandex Eats app"}},
 		"without a time": {placed: noon, undated: true,
-			says: []string{"without the time it was placed", "do not record this one as ordered", "order in the Wolt app"}},
+			says: []string{"without the time it was placed", "do not record this one as ordered", "order in the Yandex Eats app"}},
 		"made since the attempt": {placed: noon, says: []string{"call resolve_order with ordered: that never sends anything"}},
 	} {
 		t.Run(name, func(t *testing.T) {

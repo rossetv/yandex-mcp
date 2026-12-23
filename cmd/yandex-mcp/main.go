@@ -1,14 +1,14 @@
-// Command wolt-mcp lets Claude search Wolt stores and build baskets in a person's Wolt account.
+// Command yandex-mcp lets Claude search Yandex Eats stores and build baskets in a person's Yandex account.
 //
-//	wolt-mcp                          serves the site and /mcp for several people behind Cloudflare Access
-//	wolt-mcp health                   asks the running server whether it is well, and exits 0 or 1
-//	wolt-mcp stdio                    serves one local account over standard input and output
-//	wolt-mcp link                     links the local account: reads a sign-in link or the refresh cookie from standard input
-//	wolt-mcp set address [id]         chooses the local account's delivery address, or lists the choices
-//	wolt-mcp set card [id]            chooses the local account's card, or lists the choices
-//	wolt-mcp set limit <amount> <cur> sets the local account's spending limit per order
+//	yandex-mcp                          serves the site and /mcp for several people behind Cloudflare Access
+//	yandex-mcp health                   asks the running server whether it is well, and exits 0 or 1
+//	yandex-mcp stdio                    serves one local account over standard input and output
+//	yandex-mcp link                     links the local account: reads a sign-in link or the refresh cookie from standard input
+//	yandex-mcp set address [id]         chooses the local account's delivery address, or lists the choices
+//	yandex-mcp set card [id]            chooses the local account's card, or lists the choices
+//	yandex-mcp set limit <amount> <cur> sets the local account's spending limit per order
 //
-// Every setting is in the environment, as WOLT_MCP_*.
+// Every setting is in the environment, as YANDEX_MCP_*.
 package main
 
 import (
@@ -28,13 +28,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/config"
-	"github.com/rossetv/wolt-mcp/internal/mcp"
-	"github.com/rossetv/wolt-mcp/internal/site"
-	"github.com/rossetv/wolt-mcp/internal/vault"
-	"github.com/rossetv/wolt-mcp/internal/wire"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/config"
+	"github.com/rossetv/yandex-mcp/internal/mcp"
+	"github.com/rossetv/yandex-mcp/internal/site"
+	"github.com/rossetv/yandex-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/wire"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 // Both count from the stop, and docker stop kills after 10 seconds: requests under way get requestWait
@@ -51,10 +51,10 @@ const softMemoryLimit = 64 << 20
 
 const maxInput = 16 << 10
 
-// woltOptions is empty in the program; tests put a pretend Wolt in its place.
+// woltOptions is empty in the program; tests put a pretend Yandex Eats in its place.
 var woltOptions []wolt.Option
 
-const usage = "wolt-mcp takes no arguments, or one of: health, stdio, link, set address|card [id], set limit <amount> <currency>"
+const usage = "yandex-mcp takes no arguments, or one of: health, stdio, link, set address|card [id], set limit <amount> <currency>"
 
 func main() {
 	// The container shares a small machine: keep the heap soft-capped unless the operator chose a limit.
@@ -68,7 +68,7 @@ func main() {
 	slog.SetDefault(log)
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, log); err != nil {
 		if !errors.Is(err, errSaid) {
-			log.Error("wolt-mcp stopped", "err", err)
+			log.Error("yandex-mcp stopped", "err", err)
 		}
 		stop()
 		os.Exit(1)
@@ -113,7 +113,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *s
 	}
 	switch {
 	case args[0] == "health" && len(args) == 1:
-		return health(ctx, healthURL(os.Getenv("WOLT_MCP_HEALTH_LISTEN")))
+		return health(ctx, healthURL(os.Getenv("YANDEX_MCP_HEALTH_LISTEN")))
 	case args[0] == "stdio" && len(args) == 1:
 		return stopped(ctx, local(ctx, log, func(app *wire.App) error { return stdio(ctx, app) }))
 	case args[0] == "link" && len(args) == 1:
@@ -142,7 +142,7 @@ func setStopped(ctx context.Context, err error, args []string, out io.Writer) er
 	switch {
 	case ctx.Err() == nil:
 	case errors.Is(err, context.Canceled):
-		// Only asking Wolt can be cancelled, and that comes before anything is saved.
+		// Only asking Yandex Eats can be cancelled, and that comes before anything is saved.
 		_, _ = fmt.Fprintln(out, "Stopped. Nothing was changed.")
 		return errSaid
 	case err == nil && len(args) > 1:
@@ -161,17 +161,17 @@ func start(ctx context.Context, log *slog.Logger) error {
 	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions, Stop: ctx.Done()})
 	if err != nil {
 		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
-			return fmt.Errorf("%w: WOLT_MCP_KEY_FILE names that file; %s", err, vault.KeyRemedy)
+			return fmt.Errorf("%w: YANDEX_MCP_KEY_FILE names that file; %s", err, vault.KeyRemedy)
 		}
 		return err
 	}
 	siteLn, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
-		return fmt.Errorf("WOLT_MCP_LISTEN cannot be used: %w", err)
+		return fmt.Errorf("YANDEX_MCP_LISTEN cannot be used: %w", err)
 	}
 	healthLn, err := net.Listen("tcp", cfg.HealthListen)
 	if err != nil {
-		return errors.Join(fmt.Errorf("WOLT_MCP_HEALTH_LISTEN cannot be used: %w", err), siteLn.Close())
+		return errors.Join(fmt.Errorf("YANDEX_MCP_HEALTH_LISTEN cannot be used: %w", err), siteLn.Close())
 	}
 	return serve(ctx, stop, app, siteLn, healthLn)
 }
@@ -239,7 +239,7 @@ func serve(ctx context.Context, stop context.CancelFunc, app *wire.App, siteLn, 
 	return err
 }
 
-// drain waits for sign-ins being renewed to be stored: Wolt may already have retired the old one.
+// drain waits for sign-ins being renewed to be stored: Yandex Eats may already have retired the old one.
 func drain(ctx context.Context, app *wire.App) {
 	if err := app.Sessions.Drain(ctx); err != nil {
 		app.Log.Error("stopping while a sign-in is still being renewed: that account may need linking again", "err", err)
@@ -293,7 +293,7 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions, Stop: ctx.Done()})
 	if err != nil {
 		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
-			return fmt.Errorf("%w: run wolt-mcp link first", err)
+			return fmt.Errorf("%w: run yandex-mcp link first", err)
 		}
 		return err
 	}
@@ -339,7 +339,7 @@ func recordFile(cfg config.Config) string {
 // cannotOpen says why the saved account is unusable and what starting again costs.
 func cannotOpen(cfg config.Config, why string) error {
 	return fmt.Errorf("%s. Moving %s away starts again, but also forgets any order whose outcome is unclear, "+
-		"so you could pay twice: check the Wolt app first", why, recordFile(cfg))
+		"so you could pay twice: check the Yandex Eats app first", why, recordFile(cfg))
 }
 
 // keyLost refuses a missing key file while an account saved with it is still there.
@@ -365,8 +365,8 @@ func stdio(ctx context.Context, app *wire.App) error {
 	}); err != nil {
 		var held *accounts.HeldError
 		if errors.As(err, &held) {
-			return fmt.Errorf("the server did not start, because WOLT_MCP_ORDERING is on and %w. "+
-				"To use baskets now, start it with WOLT_MCP_ORDERING off", err)
+			return fmt.Errorf("the server did not start, because YANDEX_MCP_ORDERING is on and %w. "+
+				"To use baskets now, start it with YANDEX_MCP_ORDERING off", err)
 		}
 		return err
 	}
@@ -414,10 +414,10 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	if err := canOpen(cfg, checked.Store); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(out, "Link the Wolt account you already order with. Wolt treats a second account as a duplicate and can ban you for it."); err != nil {
+	if _, err := fmt.Fprintln(out, "Link the Yandex account you already order with. Yandex Eats treats a second account as a duplicate and can ban you for it."); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(out, "Prefer the sign-in link: it gives this server a sign-in of its own. A pasted cookie uses up that browser's sign-in: close Wolt there and do not open it again in that browser, or Wolt may end this link."); err != nil {
+	if _, err := fmt.Fprintln(out, "Prefer the sign-in link: it gives this server a sign-in of its own. A pasted cookie uses up that browser's sign-in: close Yandex Eats there and do not open it again in that browser, or Yandex Eats may end this link."); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(out, "Paste the sign-in link, or the value of the __wrtoken cookie, then press Enter and Ctrl-D."); err != nil {
@@ -446,14 +446,14 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		if strings.HasPrefix(pasted, "https://") {
 			do = app.Sessions.LinkWithSignInLink
 		}
-		if _, err := fmt.Fprintln(out, "Waiting for Wolt..."); err != nil {
+		if _, err := fmt.Fprintln(out, "Waiting for Yandex Eats..."); err != nil {
 			return err
 		}
 		// The exchange goes on through a stop, so say why the command has not ended yet.
 		told := make(chan struct{})
 		unhook := context.AfterFunc(ctx, func() {
 			defer close(told)
-			_, _ = fmt.Fprintln(out, "The command will stop when Wolt has answered: the sign-in value works once only.")
+			_, _ = fmt.Fprintln(out, "The command will stop when Yandex Eats has answered: the sign-in value works once only.")
 		})
 		err := do(ctx, accounts.LocalID, pasted, nil)
 		if !unhook() {
@@ -462,7 +462,7 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 		msg := "linked"
 		switch {
 		case errors.Is(err, accounts.ErrLinkUnchecked):
-			msg = "linked, but Wolt could not be reached to check it"
+			msg = "linked, but Yandex Eats could not be reached to check it"
 		case err != nil:
 			return err
 		}
@@ -513,7 +513,7 @@ func set(ctx context.Context, app *wire.App, args []string, out io.Writer) error
 			return err
 		}
 		if ch.NeedsBasket {
-			return errors.New("add something to a basket first: Wolt lists cards only for a store")
+			return errors.New("add something to a basket first: Yandex Eats lists cards only for a store")
 		}
 		for _, c := range ch.Cards {
 			mark := " "

@@ -77,7 +77,7 @@ func (e *HeldError) Error() string {
 		when = "from " + e.UntilText()
 	}
 	return "ordering was not turned on: an earlier record on this server could not be read, so an order made here before may have gone through; " +
-		"check the Wolt order history first; ordering can be turned on " + when
+		"check the Yandex Eats order history first; ordering can be turned on " + when
 }
 
 // Cause is what a log line may say.

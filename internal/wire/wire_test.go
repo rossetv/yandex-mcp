@@ -18,14 +18,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/config"
-	"github.com/rossetv/wolt-mcp/internal/devaccess"
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/order"
-	"github.com/rossetv/wolt-mcp/internal/vault"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/config"
+	"github.com/rossetv/yandex-mcp/internal/devaccess"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/order"
+	"github.com/rossetv/yandex-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const team = "example.cloudflareaccess.com"
@@ -58,7 +58,7 @@ func newOrderingApp(t *testing.T, ordering bool) (*App, *devwolt.Server) {
 		t.Fatal(err)
 	}
 	pretendWolt := devwolt.New(devwolt.Options{})
-	cfg := config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: team,
+	cfg := config.Config{Mode: config.Web, Site: "https://yandex.example.test", Team: team,
 		AudienceSite: audiences[access.Site], AudienceMCP: audiences[access.MCP], Language: "en", MaxAccounts: 5,
 		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key, Ordering: ordering, QuoteTTL: 5 * time.Minute}
 	opts := []wolt.Option{wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now))}
@@ -79,7 +79,7 @@ var woltHosts = map[wolt.Host]string{
 	wolt.HostAuth: devwolt.HostAuth, wolt.HostPayment: devwolt.HostPayment,
 }
 
-// asHost is one of Wolt's hosts on an address of its own: the stand-in hears the request under that
+// asHost is one of Yandex Eats' hosts on an address of its own: the stand-in hears the request under that
 // host's name and so has no answer for another host's path, which fails the test even where the code
 // under test would carry on without the answer.
 func asHost(t *testing.T, name string, standIn http.Handler) http.Handler {
@@ -220,7 +220,7 @@ func TestADataFolderThatCannotBeWrittenStopsTheStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Mode: config.Local, Language: "en", MaxAccounts: 5, DataDir: data, KeyFile: key}
-	if _, err := New(cfg, Options{}); err == nil || !strings.Contains(err.Error(), "WOLT_MCP_DATA_DIR") {
+	if _, err := New(cfg, Options{}); err == nil || !strings.Contains(err.Error(), "YANDEX_MCP_DATA_DIR") {
 		t.Fatalf("got %v, want an error that names the setting", err)
 	}
 }
@@ -354,8 +354,8 @@ func TestTheOrderToolsSayWhatToDoWhenTheRecordCannotBeRead(t *testing.T) {
 		}
 	}
 	const orderedNothing, recordedNothing = "This call ordered nothing", "This call recorded nothing"
-	const mayHave, look = "may have gone through", "check the order history in the Wolt app before ordering again"
-	link := "Link your Wolt account at " + app.Config.Site
+	const mayHave, look = "may have gone through", "check the order history in the Yandex Eats app before ordering again"
+	link := "Link your Yandex account at " + app.Config.Site
 	says("prepare_order", link)
 	says("place_order", orderedNothing, mayHave, look, link)
 	says("resolve_order", recordedNothing, mayHave, look, link)

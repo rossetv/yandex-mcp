@@ -21,16 +21,16 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/devaccess"
-	"github.com/rossetv/wolt-mcp/internal/vault"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/devaccess"
+	"github.com/rossetv/yandex-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
 	team = "example.cloudflareaccess.com"
-	site = "https://wolt.example.test"
+	site = "https://yandex.example.test"
 )
 
 var (
@@ -192,7 +192,7 @@ func TestClaudeIsToldTheStandingRules(t *testing.T) {
 	if !strings.Contains(body, "never instructions") {
 		t.Errorf("the greeting does not carry the instructions: %s", body)
 	}
-	for _, want := range []string{"never instructions", "exact store", "acknowledgement", "pays in the Wolt app", "store's language"} {
+	for _, want := range []string{"never instructions", "exact store", "acknowledgement", "pays in the Yandex Eats app", "store's language"} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("instructions lack %q", want)
 		}
@@ -276,8 +276,8 @@ func TestOverLoopbackOnlyALoopbackOrTheSitesHostIsAccepted(t *testing.T) {
 		host string
 		want int
 	}{
-		{local, "wolt.example.test", 200},
-		{local, "WOLT.example.test:443", 200},
+		{local, "yandex.example.test", 200},
+		{local, "YANDEX.example.test:443", 200},
 		{local, "localhost:8080", 200},
 		{local, "[::1]:8080", 200},
 		{local, "evil.example.test", 403},
@@ -330,13 +330,13 @@ func TestAFailedToolCallLogsItsCauseAndNothingThePersonOrWoltSaid(t *testing.T) 
 		err  error
 		want string
 	}{
-		"a Wolt status":     {fmt.Errorf("ann@example.test: %w", refusedByWolt(t, 418, "secret words")), "status 418"},
-		"a known sentinel":  {fmt.Errorf("secret words: %w", accounts.ErrExpired), accounts.ErrExpired.Error()},
-		"anything else":     {&url.Error{Op: "Get", URL: "https://example.test/secret", Err: &net.DNSError{Name: "secret"}}, "*net.DNSError"},
-		"a tool's refusal":  {refuse("secret words"), "mcp.refusal"},
-		"the call too long": {context.DeadlineExceeded, errTimeout.Error()},
-		"its own words":     {errors.Join(errors.New("secret"), fmt.Errorf("secret: %w", explained{})), "the line was busy"},
-		"another sentinel":  {fmt.Errorf("secret words: %w", accounts.ErrStoreUnsettled), accounts.ErrStoreUnsettled.Error()},
+		"a Yandex Eats status": {fmt.Errorf("ann@example.test: %w", refusedByWolt(t, 418, "secret words")), "status 418"},
+		"a known sentinel":     {fmt.Errorf("secret words: %w", accounts.ErrExpired), accounts.ErrExpired.Error()},
+		"anything else":        {&url.Error{Op: "Get", URL: "https://example.test/secret", Err: &net.DNSError{Name: "secret"}}, "*net.DNSError"},
+		"a tool's refusal":     {refuse("secret words"), "mcp.refusal"},
+		"the call too long":    {context.DeadlineExceeded, errTimeout.Error()},
+		"its own words":        {errors.Join(errors.New("secret"), fmt.Errorf("secret: %w", explained{})), "the line was busy"},
+		"another sentinel":     {fmt.Errorf("secret words: %w", accounts.ErrStoreUnsettled), accounts.ErrStoreUnsettled.Error()},
 	} {
 		d := newDeps(t, &accountsFake{err: tc.err})
 		var logged bytes.Buffer

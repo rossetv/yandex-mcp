@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/vault"
 )
 
 // LocalID is the id used in local mode.
@@ -52,7 +52,7 @@ func Pathless(err error) error {
 	return err
 }
 
-// State is where an account stands with Wolt.
+// State is where an account stands with Yandex Eats.
 type State string
 
 const (
@@ -61,7 +61,7 @@ const (
 	Expired   State = "expired"
 )
 
-// Session holds Wolt tokens.
+// Session holds Yandex tokens.
 type Session struct {
 	Access      string    `json:"access"`
 	Refresh     string    `json:"refresh"`
@@ -80,11 +80,11 @@ type Record struct {
 	Session  *Session  `json:"session,omitempty"`
 	Settings Settings  `json:"settings"`
 	Attempts []Attempt `json:"attempts,omitempty"`
-	// Devices are the device ids that orders are sent with, by LoginKey of the Wolt login they pay from.
+	// Devices are the device ids that orders are sent with, by LoginKey of the Yandex login they pay from.
 	Devices map[string]string `json:"devices,omitempty"`
 	// Browser is the person's own, so it outlives the link.
 	Browser *Browser `json:"browser,omitempty"`
-	// ClientID is the web app's id for this browser, new at each link so that two Wolt accounts never share one.
+	// ClientID is the web app's id for this browser, new at each link so that two Yandex accounts never share one.
 	ClientID string `json:"client_id,omitempty"`
 	// Pasted, when set, replaces the per-login device ids of orders.
 	Pasted *PastedDevice `json:"pasted_device,omitempty"`

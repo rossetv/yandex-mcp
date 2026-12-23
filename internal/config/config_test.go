@@ -19,10 +19,10 @@ var (
 
 func webEnv() map[string]string {
 	return map[string]string{
-		"WOLT_MCP_SITE_URL":        "https://wolt.example.test",
-		"WOLT_MCP_ACCESS_TEAM":     "example.cloudflareaccess.com",
-		"WOLT_MCP_ACCESS_AUD_SITE": audA,
-		"WOLT_MCP_ACCESS_AUD_MCP":  audB,
+		"YANDEX_MCP_SITE_URL":        "https://yandex.example.test",
+		"YANDEX_MCP_ACCESS_TEAM":     "example.cloudflareaccess.com",
+		"YANDEX_MCP_ACCESS_AUD_SITE": audA,
+		"YANDEX_MCP_ACCESS_AUD_MCP":  audB,
 	}
 }
 
@@ -37,10 +37,10 @@ func TestWebDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
-		Mode: Web, Site: "https://wolt.example.test", Team: "example.cloudflareaccess.com",
+		Mode: Web, Site: "https://yandex.example.test", Team: "example.cloudflareaccess.com",
 		AudienceSite: audA, AudienceMCP: audB,
 		Language: "en", MaxAccounts: 5, IdleAfter: 30 * 24 * time.Hour, PurgeAfter: 90 * 24 * time.Hour,
-		DataDir: "/data", KeyFile: "/run/secrets/wolt_mcp_key", Listen: ":8080", HealthListen: "127.0.0.1:8081",
+		DataDir: "/data", KeyFile: "/run/secrets/yandex_mcp_key", Listen: ":8080", HealthListen: "127.0.0.1:8081",
 		Ordering: false, QuoteTTL: 300 * time.Second,
 	}
 	if c != want {
@@ -49,11 +49,11 @@ func TestWebDefaults(t *testing.T) {
 }
 
 func TestLocalDefaultsUseUserConfigFolderAndIgnoreAccessSettings(t *testing.T) {
-	c, err := run(t, Local, map[string]string{"WOLT_MCP_SITE_URL": "not a url"})
+	c, err := run(t, Local, map[string]string{"YANDEX_MCP_SITE_URL": "not a url"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.DataDir != "/home/u/.config/wolt-mcp" || c.KeyFile != "/home/u/.config/wolt-mcp-key/key" {
+	if c.DataDir != "/home/u/.config/yandex-mcp" || c.KeyFile != "/home/u/.config/yandex-mcp-key/key" {
 		t.Fatalf("got %q %q", c.DataDir, c.KeyFile)
 	}
 	if c.Site != "" || c.Team != "" {
@@ -66,7 +66,7 @@ func TestLocalWithoutConfigFolderNeedsExplicitPaths(t *testing.T) {
 	if _, err := load(func(string) string { return "" }, fail, Local); err == nil {
 		t.Fatal("want an error")
 	}
-	env := map[string]string{"WOLT_MCP_DATA_DIR": "/d", "WOLT_MCP_KEY_FILE": "/k"}
+	env := map[string]string{"YANDEX_MCP_DATA_DIR": "/d", "YANDEX_MCP_KEY_FILE": "/k"}
 	c, err := load(func(k string) string { return env[k] }, fail, Local)
 	if err != nil || c.DataDir != "/d" || c.KeyFile != "/k" {
 		t.Fatalf("got %+v %v", c, err)
@@ -80,7 +80,7 @@ func TestOverridesAreRead(t *testing.T) {
 		"KEY_FILE": "/y", "LISTEN": ":1", "HEALTH_LISTEN": ":2", "ORDERING": "on", "QUOTE_SECONDS": "30",
 		"CLIENT_VERSION": "1.2.3-test",
 	} {
-		env["WOLT_MCP_"+k] = v
+		env["YANDEX_MCP_"+k] = v
 	}
 	c, err := run(t, Web, env)
 	if err != nil {
@@ -102,8 +102,8 @@ func TestEachBadSettingIsRefused(t *testing.T) {
 		want string
 	}{
 		{"site missing", Web, nil, "SITE_URL", "SITE_URL is missing"},
-		{"site with slash", Web, map[string]string{"SITE_URL": "https://wolt.example.test/"}, "", "SITE_URL is wrong"},
-		{"site not https", Web, map[string]string{"SITE_URL": "http://wolt.example.test"}, "", "SITE_URL is wrong"},
+		{"site with slash", Web, map[string]string{"SITE_URL": "https://yandex.example.test/"}, "", "SITE_URL is wrong"},
+		{"site not https", Web, map[string]string{"SITE_URL": "http://yandex.example.test"}, "", "SITE_URL is wrong"},
 		{"team wrong host", Web, map[string]string{"ACCESS_TEAM": "example.com"}, "", "ACCESS_TEAM is wrong"},
 		{"audience short", Web, map[string]string{"ACCESS_AUD_SITE": "abc"}, "", "ACCESS_AUD_SITE is wrong"},
 		{"audience missing", Web, nil, "ACCESS_AUD_MCP", "ACCESS_AUD_MCP is missing"},
@@ -124,9 +124,9 @@ func TestEachBadSettingIsRefused(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := webEnv()
 			for k, v := range tc.set {
-				env["WOLT_MCP_"+k] = v
+				env["YANDEX_MCP_"+k] = v
 			}
-			delete(env, "WOLT_MCP_"+tc.del)
+			delete(env, "YANDEX_MCP_"+tc.del)
 			_, err := run(t, tc.mode, env)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want error with %q, got %v", tc.want, err)
@@ -137,20 +137,20 @@ func TestEachBadSettingIsRefused(t *testing.T) {
 
 func TestAKeyBesideTheDataFolderIsAccepted(t *testing.T) {
 	env := webEnv()
-	env["WOLT_MCP_DATA_DIR"], env["WOLT_MCP_KEY_FILE"] = "/data", "/data-key/key"
+	env["YANDEX_MCP_DATA_DIR"], env["YANDEX_MCP_KEY_FILE"] = "/data", "/data-key/key"
 	if _, err := run(t, Web, env); err != nil {
 		t.Fatalf("a key in a folder that only starts with the data folder's name was refused: %v", err)
 	}
 }
 
 func TestAllProblemsAreListedInOneError(t *testing.T) {
-	env := map[string]string{"WOLT_MCP_ORDERING": "maybe", "WOLT_MCP_QUOTE_SECONDS": "5"}
+	env := map[string]string{"YANDEX_MCP_ORDERING": "maybe", "YANDEX_MCP_QUOTE_SECONDS": "5"}
 	_, err := run(t, Web, env)
 	if err == nil {
 		t.Fatal("want an error")
 	}
 	for _, name := range []string{"SITE_URL", "ACCESS_TEAM", "ACCESS_AUD_SITE", "ACCESS_AUD_MCP", "ORDERING", "QUOTE_SECONDS"} {
-		if !strings.Contains(err.Error(), "WOLT_MCP_"+name) {
+		if !strings.Contains(err.Error(), "YANDEX_MCP_"+name) {
 			t.Errorf("error does not name %s: %v", name, err)
 		}
 	}
@@ -158,8 +158,8 @@ func TestAllProblemsAreListedInOneError(t *testing.T) {
 
 func TestErrorNeverHoldsTheValue(t *testing.T) {
 	env := webEnv()
-	env["WOLT_MCP_ACCESS_AUD_SITE"] = "secret-looking-value"
-	env["WOLT_MCP_CLIENT_VERSION"] = "another secret-looking-value"
+	env["YANDEX_MCP_ACCESS_AUD_SITE"] = "secret-looking-value"
+	env["YANDEX_MCP_CLIENT_VERSION"] = "another secret-looking-value"
 	_, err := run(t, Web, env)
 	if err == nil || !strings.Contains(err.Error(), "CLIENT_VERSION is wrong") || strings.Contains(err.Error(), "secret-looking-value") {
 		t.Fatalf("got %v", err)
@@ -177,7 +177,7 @@ func TestAKeyReachedThroughASymlinkIntoTheDataFolderIsRefused(t *testing.T) {
 		t.Skip("no symlinks here")
 	}
 	env := webEnv()
-	env["WOLT_MCP_DATA_DIR"], env["WOLT_MCP_KEY_FILE"] = data, filepath.Join(link, "key")
+	env["YANDEX_MCP_DATA_DIR"], env["YANDEX_MCP_KEY_FILE"] = data, filepath.Join(link, "key")
 	_, err := run(t, Web, env)
 	if err == nil || !strings.Contains(err.Error(), "KEY_FILE is wrong") {
 		t.Fatalf("a key inside the data folder by symlink was accepted: %v", err)
@@ -206,9 +206,9 @@ func TestAKeyPutWhereItsFilesPathBelongsIsRefusedUnprinted(t *testing.T) {
 		for mode, label := range map[Mode]string{Web: "web", Local: "local"} {
 			t.Run(name+" "+label, func(t *testing.T) {
 				env := webEnv()
-				env["WOLT_MCP_KEY_FILE"] = value
+				env["YANDEX_MCP_KEY_FILE"] = value
 				_, err := run(t, mode, env)
-				if err == nil || !strings.Contains(err.Error(), "WOLT_MCP_KEY_FILE is wrong") {
+				if err == nil || !strings.Contains(err.Error(), "YANDEX_MCP_KEY_FILE is wrong") {
 					t.Fatalf("got %v", err)
 				}
 				if strings.Contains(err.Error(), strings.TrimSpace(value)[:8]) {
@@ -220,10 +220,10 @@ func TestAKeyPutWhereItsFilesPathBelongsIsRefusedUnprinted(t *testing.T) {
 }
 
 func TestAnOrdinaryPathToAMissingKeyFileIsNotTakenForAKey(t *testing.T) {
-	for _, path := range []string{"/run/secrets/wolt_mcp_key", "/home/someone/.config/wolt-mcp-key/key", "secrets/key",
-		"C:/Users/someone/AppData/Roaming/wolt/mcpkey", "/run/a=b/wolt_mcp_key", "backup:2026/key"} {
+	for _, path := range []string{"/run/secrets/yandex_mcp_key", "/home/someone/.config/yandex-mcp-key/key", "secrets/key",
+		"C:/Users/someone/AppData/Roaming/yandex/mcpkey", "/run/a=b/yandex_mcp_key", "backup:2026/key"} {
 		env := webEnv()
-		env["WOLT_MCP_KEY_FILE"] = path
+		env["YANDEX_MCP_KEY_FILE"] = path
 		if _, err := run(t, Web, env); err != nil {
 			t.Errorf("%s: %v", path, err)
 		}
@@ -237,7 +237,7 @@ func TestAKeyFileNamedLikeAKeyIsAcceptedOnceItExists(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := webEnv()
-	env["WOLT_MCP_KEY_FILE"] = name
+	env["YANDEX_MCP_KEY_FILE"] = name
 	if _, err := run(t, Web, env); err != nil {
 		t.Fatal(err)
 	}

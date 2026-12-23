@@ -87,8 +87,8 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
 <rect x="564" y="262" width="250" height="88" rx="10" class="box"/>
 <text x="580" y="289" class="tx" font-size="14" font-weight="600" textLength="94.7" lengthAdjust="spacingAndGlyphs">Claude orders</text>
 <text x="798" y="289" class="qt mono" font-size="12" font-weight="400" text-anchor="end" textLength="79.5" lengthAdjust="spacingAndGlyphs">place_order</text>
-<text x="580" y="311" class="qt" font-size="13" font-weight="400" textLength="194.5" lengthAdjust="spacingAndGlyphs">It is sent to Wolt once and never</text>
-<text x="580" y="329" class="qt" font-size="13" font-weight="400" textLength="68" lengthAdjust="spacingAndGlyphs">tried again.</text>
+<text x="580" y="311" class="qt" font-size="13" font-weight="400" textLength="201.4" lengthAdjust="spacingAndGlyphs">It is sent to Yandex Eats once and</text>
+<text x="580" y="329" class="qt" font-size="13" font-weight="400" textLength="102" lengthAdjust="spacingAndGlyphs">never tried again.</text>
 <path d="M266 306 L290 306" class="ln"/>
 <path d="M284.5 301.5 L290 306 L284.5 310.5" class="ln"/>
 <path d="M540 306 L564 306" class="ln"/>
@@ -106,16 +106,16 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
 <rect x="290" y="414" width="250" height="88" rx="10" class="box"/>
 <text x="306" y="441" class="tx" font-size="14" font-weight="600" textLength="81.1" lengthAdjust="spacingAndGlyphs">Not ordered</text>
 <text x="306" y="463" class="qt" font-size="13" font-weight="400" textLength="203.5" lengthAdjust="spacingAndGlyphs">Claude tells you why. Finish in the</text>
-<text x="306" y="481" class="qt" font-size="13" font-weight="400" textLength="105.3" lengthAdjust="spacingAndGlyphs">Wolt app instead.</text>
+<text x="306" y="481" class="qt" font-size="13" font-weight="400" textLength="148.7" lengthAdjust="spacingAndGlyphs">Yandex Eats app instead.</text>
 <rect x="16" y="414" width="250" height="88" rx="10" class="warnb"/>
 <text x="32" y="441" class="warnt" font-size="14" font-weight="600" textLength="52.3" lengthAdjust="spacingAndGlyphs">Unclear</text>
-<text x="32" y="463" class="qt" font-size="13" font-weight="400" textLength="190.8" lengthAdjust="spacingAndGlyphs">Wolt never confirmed it. Claude</text>
-<text x="32" y="481" class="qt" font-size="13" font-weight="400" textLength="126.9" lengthAdjust="spacingAndGlyphs">stops ordering there.</text>
+<text x="32" y="463" class="qt" font-size="13" font-weight="400" textLength="190.8" lengthAdjust="spacingAndGlyphs">Yandex Eats never confirmed it.</text>
+<text x="32" y="481" class="qt" font-size="13" font-weight="400" textLength="173" lengthAdjust="spacingAndGlyphs">Claude stops ordering there.</text>
 <path d="M141 502 L141 542" class="ln"/>
 <path d="M136.5 536.5 L141 542 L145.5 536.5" class="ln"/>
 <rect x="16" y="542" width="250" height="88" rx="10" class="you"/>
 <text x="32" y="569" class="tx" font-size="14" font-weight="600" textLength="69.1" lengthAdjust="spacingAndGlyphs">You check</text>
-<text x="32" y="591" class="qt" font-size="13" font-weight="400" textLength="173.4" lengthAdjust="spacingAndGlyphs">Look in the Wolt app. Claude</text>
+<text x="32" y="591" class="qt" font-size="13" font-weight="400" textLength="216.8" lengthAdjust="spacingAndGlyphs">Look in the Yandex Eats app. Claude</text>
 <text x="32" y="609" class="qt" font-size="13" font-weight="400" textLength="161.4" lengthAdjust="spacingAndGlyphs">looks at your order history.</text>
 <rect x="290" y="542" width="250" height="88" rx="10" class="box"/>
 <text x="306" y="569" class="tx" font-size="14" font-weight="600" textLength="115.2" lengthAdjust="spacingAndGlyphs">Claude records it</text>
@@ -132,7 +132,7 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
 <text x="415" y="662" class="qt" font-size="13" font-weight="400" text-anchor="middle" textLength="392.9" lengthAdjust="spacingAndGlyphs">Only that store is on hold. Claude can still order everywhere else.</text>
 <text x="415" y="56" class="acc cap c1" font-size="13" text-anchor="middle" textLength="142.3" lengthAdjust="spacingAndGlyphs">Playing: the usual order</text>
 <text x="415" y="56" class="acc cap c2" font-size="13" text-anchor="middle" textLength="170.8" lengthAdjust="spacingAndGlyphs">Playing: something changed</text>
-<text x="415" y="56" class="acc cap c3" font-size="13" text-anchor="middle" textLength="175.5" lengthAdjust="spacingAndGlyphs">Playing: no answer from Wolt</text>
+<text x="415" y="56" class="acc cap c3" font-size="13" text-anchor="middle" textLength="219.4" lengthAdjust="spacingAndGlyphs">Playing: no answer from Yandex Eats</text>
 <rect x="16" y="262" width="250" height="88" rx="10" class="glow o1"/>
 <rect x="290" y="262" width="250" height="88" rx="10" class="glow o2"/>
 <rect x="564" y="262" width="250" height="88" rx="10" class="glow o3"/>

@@ -18,12 +18,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rossetv/wolt-mcp/internal/access"
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/config"
-	"github.com/rossetv/wolt-mcp/internal/devwolt"
-	"github.com/rossetv/wolt-mcp/internal/vault"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/config"
+	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 const (
@@ -126,12 +126,12 @@ func identityConfig(t *testing.T) config.Config {
 	if err := vault.GenerateKeyFile(key); err != nil {
 		t.Fatal(err)
 	}
-	return config.Config{Mode: config.Web, Site: "https://wolt.example.test", Team: team,
+	return config.Config{Mode: config.Web, Site: "https://yandex.example.test", Team: team,
 		AudienceSite: audiences[access.Site], AudienceMCP: audiences[access.MCP], Language: "en", MaxAccounts: 5,
 		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key, Ordering: true, QuoteTTL: 5 * time.Minute}
 }
 
-// startIdentityRig builds the server from cfg, with Wolt and the picture server stood in for.
+// startIdentityRig builds the server from cfg, with Yandex Eats and the picture server stood in for.
 func startIdentityRig(t *testing.T, cfg config.Config) *identityRig {
 	t.Helper()
 	r := &identityRig{wolt: devwolt.New(devwolt.Options{SignInTokens: []string{identityAnn().signIn, identityBob().signIn}})}
@@ -533,7 +533,7 @@ func TestIdentityIsNeverInAToolAnswer(t *testing.T) {
 	r.update(t, bob, func(rec *accounts.Record) { rec.Pasted = &accounts.PastedDevice{ID: pasted, SavedAt: time.Now()} })
 	r.everyTool(t, ann)
 	r.everyTool(t, bob)
-	// Wolt's words for a failed payment are passed on, so make them name the device and the browser.
+	// Yandex Eats' words for a failed payment are passed on, so make them name the device and the browser.
 	r.wolt.SetPurchaseMode(devwolt.PurchaseUnpaid)
 	r.echo = true
 	for _, p := range []identityPerson{ann, bob} {
@@ -666,7 +666,7 @@ func TestIdentityOfABrowserThatSendsNoClientHintsGoesOutWithNone(t *testing.T) {
 func TestIdentityNamesTheWebAppVersionThatTheEnvironmentSets(t *testing.T) {
 	// The settings of whoever runs the tests must not get in.
 	for _, pair := range os.Environ() {
-		if name, _, _ := strings.Cut(pair, "="); strings.HasPrefix(name, "WOLT_MCP_") {
+		if name, _, _ := strings.Cut(pair, "="); strings.HasPrefix(name, "YANDEX_MCP_") {
 			t.Setenv(name, "")
 		}
 	}
@@ -675,11 +675,11 @@ func TestIdentityNamesTheWebAppVersionThatTheEnvironmentSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, value := range map[string]string{
-		"SITE_URL": "https://wolt.example.test", "ACCESS_TEAM": team,
+		"SITE_URL": "https://yandex.example.test", "ACCESS_TEAM": team,
 		"ACCESS_AUD_SITE": audiences[access.Site], "ACCESS_AUD_MCP": audiences[access.MCP],
 		"DATA_DIR": t.TempDir(), "KEY_FILE": key, "ORDERING": "on", "CLIENT_VERSION": "9.8.7-test",
 	} {
-		t.Setenv("WOLT_MCP_"+name, value)
+		t.Setenv("YANDEX_MCP_"+name, value)
 	}
 	cfg, err := config.Load(config.Web)
 	if err != nil {
@@ -716,6 +716,6 @@ func TestIdentityShownOnThePageNamesTheConfiguredLanguageWoltIsSent(t *testing.T
 	}
 	w := do(t, r.web, "GET", "/", "", proof)
 	if page := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(page, "· language de ·") {
-		t.Fatalf("status %d, the page does not say that Wolt is sent de: %s", w.Code, page)
+		t.Fatalf("status %d, the page does not say that Yandex Eats is sent de: %s", w.Code, page)
 	}
 }

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 // Venue names a store: its id, slug and currency, as the search gives them.
@@ -16,7 +16,7 @@ type Venue struct {
 
 var errNoVenue = errors.New("shop: the store needs an id, a slug and a currency")
 
-// ErrNotReadBack means lines were written but Wolt's next read did not list the basket.
+// ErrNotReadBack means lines were written but Yandex Eats' next read did not list the basket.
 var ErrNotReadBack = errors.New("shop: the basket could not be read back")
 
 // FindBasket returns the basket at the venue, if there is one.
@@ -30,7 +30,7 @@ func FindBasket(baskets []wolt.Basket, venueID string) (wolt.Basket, bool) {
 }
 
 // Update sets the requested lines in the person's basket at the venue and returns the basket as
-// Wolt then holds it, with one outcome per request. It reads, merges, writes and re-reads under
+// Yandex Eats then holds it, with one outcome per request. It reads, merges, writes and re-reads under
 // the lock of (account, venue), so two changes at once keep each other's lines. When nothing
 // changed, nothing is written. Without a basket yet, the returned one is empty but for its venue.
 // An error that comes with outcomes means those changes are, or may be, already saved.
@@ -87,7 +87,7 @@ func Update(ctx context.Context, c *wolt.Client, tok, account string, v Venue, r
 	}
 	after, ok := FindBasket(baskets, v.ID)
 	if !ok {
-		// Wolt drops an emptied basket; the store's name and link are known from before.
+		// Yandex Eats drops an emptied basket; the store's name and link are known from before.
 		cur.ID, cur.Total, cur.Items = "", "", nil
 		after = cur
 		if len(lines) > 0 {

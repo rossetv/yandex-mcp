@@ -10,19 +10,19 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/rossetv/wolt-mcp/internal/accounts"
-	"github.com/rossetv/wolt-mcp/internal/shop"
-	"github.com/rossetv/wolt-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/shop"
+	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 // Refusal is a reason an order is not prepared, not placed or its outcome not recorded. By default
-// the person finishes it in the Wolt app; Advice says something else to do.
+// the person finishes it in the Yandex Eats app; Advice says something else to do.
 type Refusal struct {
 	Reason string
 	// Verb says what was not done; VerbPrepare when empty.
 	Verb   string
 	Advice string
-	// OrApp adds to Advice that the person can finish the order in the Wolt app instead.
+	// OrApp adds to Advice that the person can finish the order in the Yandex Eats app instead.
 	OrApp bool
 	// Setting is the setting to change when that is what the refusal needs: where it is changed
 	// depends on how the server runs, which only the caller knows.
@@ -56,16 +56,16 @@ func (r *Refusal) Error() string {
 	}
 	switch {
 	case advice == "":
-		advice = "Finish this order in the Wolt app."
+		advice = "Finish this order in the Yandex Eats app."
 	case r.OrApp:
-		advice += " Otherwise finish this order in the Wolt app."
+		advice += " Otherwise finish this order in the Yandex Eats app."
 	}
 	return verb + ": " + r.Reason + ". " + advice
 }
 
 func refuse(format string, a ...any) error { return &Refusal{Reason: fmt.Sprintf(format, a...)} }
 
-// StepError is a failure of a request to Wolt made to price an order, with what was asked for in
+// StepError is a failure of a request to Yandex Eats made to price an order, with what was asked for in
 // words that are safe to show and log.
 type StepError struct {
 	Step string
@@ -89,7 +89,7 @@ func (e *SettledError) Error() string {
 
 func (e *SettledError) Unwrap() error { return e.Err }
 
-// named is "noun id" when id is shaped like a Wolt id, else "an noun"; only checked ids reach a
+// named is "noun id" when id is shaped like a Yandex Eats id, else "an noun"; only checked ids reach a
 // message. noun starts with a vowel.
 func named(noun, id string) string {
 	if wolt.CheckID(id) == nil {
@@ -104,7 +104,7 @@ type Accounts interface {
 	Settings(ctx context.Context, id string) (accounts.Settings, error)
 }
 
-// Wolt is what Prepare reads from Wolt; *wolt.Client gives all of it.
+// Yandex Eats is what Prepare reads from Yandex Eats; *wolt.Client gives all of it.
 type Wolt interface {
 	Baskets(ctx context.Context, tok string) ([]wolt.Basket, error)
 	DeliveryInfo(ctx context.Context, tok string) ([]wolt.Address, error)
@@ -112,7 +112,7 @@ type Wolt interface {
 	PaymentMethods(ctx context.Context, tok, venueID, country string) ([]wolt.Card, error)
 }
 
-// Pricer prices a basket for an address; shop.Quote over the Wolt client does.
+// Pricer prices a basket for an address; shop.Quote over the Yandex Eats client does.
 type Pricer interface {
 	Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Address) (shop.Bill, error)
 }
@@ -128,7 +128,7 @@ type Preparer struct {
 }
 
 // logins remembers whose access token each account used last: a token is only ever one login's, so
-// Wolt has to be asked again only when the token is another one.
+// Yandex Eats has to be asked again only when the token is another one.
 type logins struct {
 	mu   sync.Mutex
 	last map[string]tokenLogin // by account
@@ -139,7 +139,7 @@ type tokenLogin struct {
 	login string
 }
 
-// keep works out the login from the addresses that Wolt gave for the token, and remembers it. It is
+// keep works out the login from the addresses that Yandex Eats gave for the token, and remembers it. It is
 // empty when they do not say, or name more than one.
 func (l *logins) keep(account, tok string, addrs []wolt.Address) string {
 	user := ""
@@ -165,7 +165,7 @@ func (l *logins) keep(account, tok string, addrs []wolt.Address) string {
 	return login
 }
 
-// loginOf is the accounts.LoginKey of the Wolt login the token is for, or "" when Wolt does not say.
+// loginOf is the accounts.LoginKey of the Yandex login the token is for, or "" when Yandex Eats does not say.
 func (p *Preparer) loginOf(ctx context.Context, account, tok string) (string, error) {
 	p.logins.mu.Lock()
 	known, ok := p.logins.last[account]
@@ -181,7 +181,7 @@ func (p *Preparer) loginOf(ctx context.Context, account, tok string) (string, er
 }
 
 // Preview is the quote as the basket stands now, with item names in the store's menu language (lang
-// when Wolt gives none), or a *Refusal when the order cannot be placed safely. It keeps no code.
+// when Yandex Eats gives none), or a *Refusal when the order cannot be placed safely. It keeps no code.
 func (p *Preparer) Preview(ctx context.Context, account string, v shop.Venue, lang string) (Quote, error) {
 	set, err := p.Accounts.Settings(ctx, account)
 	if err != nil {
@@ -211,7 +211,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	}
 	// The basket is removed by its id once ordered; one that cannot be removed could be ordered twice.
 	if wolt.CheckID(b.ID) != nil {
-		return Quote{}, refuse("Wolt gave this basket no usable id")
+		return Quote{}, refuse("Yandex Eats gave this basket no usable id")
 	}
 	if b.Language != "" {
 		lang = b.Language
@@ -239,7 +239,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	card, ok := pickCard(cards, set.CardID)
 	if !ok {
 		return Quote{}, &Refusal{Reason: "no usable saved card", Setting: SettingCard,
-			Advice: "Ask the person to choose one in this server's settings, or to add one in the Wolt app, then prepare the order again."}
+			Advice: "Ask the person to choose one in this server's settings, or to add one in the Yandex Eats app, then prepare the order again."}
 	}
 
 	info, err := p.Wolt.VenueDynamic(ctx, tok, b.Slug, addr.Lat, addr.Lon)
@@ -259,7 +259,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 			return Quote{}, &StepError{"the bill", bill.Err}
 		}
 		if bill.Basket.Currency == "" {
-			return Quote{}, refuse("the currency of this basket is unknown, as neither Wolt nor the store gave one")
+			return Quote{}, refuse("the currency of this basket is unknown, as neither Yandex Eats nor the store gave one")
 		}
 		if bill.Unlisted {
 			what := "an item"
@@ -272,9 +272,9 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 			}
 			return Quote{}, &Refusal{Reason: "the store no longer sells " + what + " in this basket", Advice: changeBasket}
 		}
-		return Quote{}, refuse("Wolt did not give a bill for this basket")
+		return Quote{}, refuse("Yandex Eats did not give a bill for this basket")
 	}
-	// The bill's basket has the store's currency where Wolt's baskets page gives none.
+	// The bill's basket has the store's currency where Yandex Eats' baskets page gives none.
 	b = bill.Basket
 	lines, err := purchaseItems(b, bill.Items, lang)
 	if err != nil {
@@ -283,13 +283,13 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 	co := bill.Checkout
 	switch {
 	case co.PurchasingDisabled:
-		return Quote{}, refuse("Wolt will not take this order now")
+		return Quote{}, refuse("Yandex Eats will not take this order now")
 	case co.ScheduledOnly:
 		return Quote{}, refuse("the order needs a scheduled delivery")
 	case co.CreditsApplied || co.Payable.Amount != co.Total.Amount:
-		return Quote{}, refuse("the order would use Wolt credits or a promo")
+		return Quote{}, refuse("the order would use Yandex Eats credits or a promo")
 	case co.ContinueDisabled:
-		return Quote{}, refuse("Wolt asks for something more before this order can be placed")
+		return Quote{}, refuse("Yandex Eats asks for something more before this order can be placed")
 	}
 	for _, part := range co.Parts {
 		if part.Type != "" && part.Type != "card" {
@@ -329,7 +329,7 @@ func (p *Preparer) build(ctx context.Context, tok, account string, v shop.Venue,
 }
 
 // purchaseItems turns the basket's lines into the lines the order carries, each with the
-// restrictions Wolt gave for its item: they are how the acknowledgements are ticked.
+// restrictions Yandex Eats gave for its item: they are how the acknowledgements are ticked.
 func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.PurchaseItem, error) {
 	byID := make(map[string]wolt.Item, len(items))
 	for _, it := range items {
@@ -339,7 +339,7 @@ func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.Purcha
 	for _, l := range b.Items {
 		it, ok := byID[l.ID]
 		if !ok {
-			return nil, &Refusal{Reason: "Wolt no longer lists " + named("item", l.ID), Advice: changeBasket}
+			return nil, &Refusal{Reason: "Yandex Eats no longer lists " + named("item", l.ID), Advice: changeBasket}
 		}
 		if err := weighable(l, it); err != nil {
 			return nil, err
@@ -360,7 +360,7 @@ func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.Purcha
 		}
 		if len(it.Restrictions) > 0 {
 			if err := json.Unmarshal(it.Restrictions, &pi.Restrictions); err != nil {
-				return nil, refuse("Wolt's restrictions for %s could not be read", named("item", l.ID))
+				return nil, refuse("Yandex Eats' restrictions for %s could not be read", named("item", l.ID))
 			}
 		}
 		if len(l.Options) > 0 {
@@ -373,7 +373,7 @@ func purchaseItems(b wolt.Basket, items []wolt.Item, lang string) ([]wolt.Purcha
 	return out, nil
 }
 
-// deliveryPrice is the delivery fee in the bill Wolt gave, which is what the order has to carry; the
+// deliveryPrice is the delivery fee in the bill Yandex Eats gave, which is what the order has to carry; the
 // venue's base fee is only the fallback when the bill does not say.
 func deliveryPrice(co wolt.Checkout, fallback int64) int64 {
 	var v struct {
@@ -385,7 +385,7 @@ func deliveryPrice(co wolt.Checkout, fallback int64) int64 {
 	return fallback
 }
 
-// bagFee is the bag fee in the bill Wolt gave, which the order has to carry too; nil without one.
+// bagFee is the bag fee in the bill Yandex Eats gave, which the order has to carry too; nil without one.
 func bagFee(co wolt.Checkout) (fee *int64, err error) {
 	var v struct {
 		BagFee json.RawMessage `json:"bag_fee"`
@@ -439,7 +439,7 @@ func firstOf(s []string) string {
 	return ""
 }
 
-// restrictionWords says what Wolt requires for a restricted line, in plain words, from the type Wolt
+// restrictionWords says what Yandex Eats requires for a restricted line, in plain words, from the type Yandex Eats
 // gave it (such as "delivery_handshake") and the age limit when there is one.
 func restrictionWords(name []wolt.LocalName, raw json.RawMessage) string {
 	var r struct {
@@ -510,7 +510,7 @@ func findAddress(addrs []wolt.Address, id string) (wolt.Address, bool) {
 	return wolt.Address{}, false
 }
 
-// pickCard is the chosen card, or Wolt's default when none is chosen. It must be enabled.
+// pickCard is the chosen card, or Yandex Eats' default when none is chosen. It must be enabled.
 func pickCard(cards []wolt.Card, id string) (wolt.Card, bool) {
 	for _, c := range cards {
 		if c.Enabled && ((id != "" && c.ID == id) || (id == "" && c.Default)) {
