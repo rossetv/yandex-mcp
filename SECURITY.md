@@ -20,7 +20,7 @@ The server holds two cookies that sign in to a person's whole Yandex account.
 
 - Whoever runs the server has the key, so they can open the accounts on it. Link only on a server whose operator you trust.
 - On a hosted site, the cookies you paste pass through Cloudflare on their way to the server.
-- Unlinking deletes the server's copy but does not sign you out at Yandex. If a cookie may have leaked, change your password.
+- Unlinking deletes the server's copy but does not sign you out at Yandex. If a cookie may have leaked, change your Yandex password and sign out on all devices in Yandex's settings; whether this ends the cookie has not been checked.
 - Text from stores is marked for Claude as data, not instructions. That lowers the risk of a hostile store name and does not remove it.
 
 | In scope | Out of scope |
