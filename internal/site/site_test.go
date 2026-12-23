@@ -547,3 +547,12 @@ func TestCardsNotReadForWantOfAnAddressAreNotCalledUnreadable(t *testing.T) {
 	g.cardErr = shop.ErrNoAddress
 	has(t, g.visit(t, alex, "/"), false, "saved cards can't be read", "Choose a delivery address first")
 }
+
+// Chrome reports a feature it does not know in its console.
+func TestThePermissionsPolicyNamesNoFeatureABrowserDoesNotKnow(t *testing.T) {
+	t.Parallel()
+	got := newRig(t, false).get(t, alex, "/").Header().Get("Permissions-Policy")
+	if strings.Contains(got, "interest-cohort") || !strings.Contains(got, "payment=()") {
+		t.Errorf("policy %q", got)
+	}
+}
