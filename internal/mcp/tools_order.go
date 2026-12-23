@@ -237,6 +237,7 @@ type orderOut struct {
 	OrderNumber string     `json:"order_number,omitempty"`
 	Total       *Money     `json:"total,omitempty"`
 	Started     string     `json:"started,omitempty"` // in the store's time
+	PayBy       string     `json:"pay_by,omitempty"`  // when a waiting order still unpaid is cancelled
 	Notes       []string   `json:"notes,omitempty"`
 	VerifyLink  string     `json:"verification_link,omitempty"` // the bank's page, while it waits
 	Untrusted   resultText `json:"untrusted"`
@@ -294,6 +295,9 @@ func resultAnswer(host string, res order.Result) (orderOut, string, error) {
 			break
 		}
 		out.VerifyLink = res.VerifyURL
+		if !res.Deadline.IsZero() {
+			out.PayBy = inStoreTime(host, res.Deadline).Format(order.ToldLayout)
+		}
 		if res.BankAsked {
 			said = "WAITING FOR THE BANK: order" + which + sum + " is made and NOT yet paid. Tell the person their banking app should show a " +
 				"prompt to approve it."
@@ -314,6 +318,9 @@ func resultAnswer(host string, res order.Result) (orderOut, string, error) {
 	}
 	if out.Started != "" {
 		said += " It was started " + out.Started + "."
+	}
+	if out.PayBy != "" {
+		said += " If it is still unpaid at " + out.PayBy + ", this server cancels it."
 	}
 	if len(res.Notes) > 0 {
 		said += " " + strings.Join(res.Notes, " ")
