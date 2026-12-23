@@ -2,10 +2,13 @@ package accounts
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 func TestBeginAttemptRefusesWhileAnOrderIsOpen(t *testing.T) {
@@ -77,7 +80,7 @@ func with(t *testing.T, a Attempt) *Store {
 	if err := s.Create("aa", noon); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update("aa", func(r *Record) error { r.Attempts = []Attempt{a}; return nil }); err != nil {
+	if err := s.Update("aa", func(r *Record) error { r.State, r.Attempts = Linked, []Attempt{a}; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -161,5 +164,61 @@ func TestAPlacedOrdersBasketCanStillBeMarkedGone(t *testing.T) {
 	applied, err := s.ChangeAttempt("aa", "k", AttemptPlaced, "", func(a *Attempt) { a.BasketPending = false })
 	if r, _ := s.Get("aa"); !applied || err != nil || r.Attempts[0].BasketPending {
 		t.Fatalf("applied=%v err=%v", applied, err)
+	}
+}
+
+func TestAnOrderNobodyCanFollowDoesNotWait(t *testing.T) {
+	for name, c := range map[string]struct {
+		state State
+		login string
+		want  AttemptState
+	}{
+		"the same login":  {Linked, "one", AttemptWaiting},
+		"another login":   {Linked, "two", AttemptUnknown},
+		"unlinked":        {NotLinked, "one", AttemptUnknown},
+		"sign-in expired": {Expired, "one", AttemptUnknown},
+	} {
+		for _, from := range []AttemptState{AttemptSending, AttemptUnknown} {
+			s := with(t, Attempt{Key: "k", State: from, Login: "one"})
+			if err := s.Update("aa", func(r *Record) error { r.State, r.LoginKey = c.state, c.login; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			applied, err := s.ChangeAttempt("aa", "k", from, "", func(a *Attempt) {
+				a.State, a.OrderNr, a.Deadline = AttemptWaiting, "1-1", noon
+			})
+			r, _ := s.Get("aa")
+			if a := r.Attempts[0]; !applied || err != nil || a.State != c.want || a.OrderNr != "1-1" {
+				t.Errorf("%s from %s: applied=%v err=%v %+v", name, from, applied, err, a)
+			}
+		}
+	}
+}
+
+func TestOnlyTheOrderedBasketMatchesTheAttempt(t *testing.T) {
+	line := func(item string, n int, picks ...yandex.Pick) yandex.CartLine {
+		return yandex.CartLine{ItemID: item, Quantity: n, Picks: picks}
+	}
+	a, b := yandex.Pick{GroupID: "1", OptionID: "a", Count: 1}, yandex.Pick{GroupID: "2", OptionID: "b", Count: 1}
+	ordered := []yandex.CartLine{line("x", 1, a, b), line("y", 2)}
+	at := Attempt{BasketID: "c", Lines: LinesFingerprint(ordered)}
+	for name, c := range map[string]struct {
+		cart yandex.Cart
+		want bool
+	}{
+		"as ordered":       {yandex.Cart{ID: "c", Lines: ordered}, true},
+		"in another order": {yandex.Cart{ID: "c", Lines: []yandex.CartLine{line("y", 2), line("x", 1, b, a)}}, true},
+		"another basket":   {yandex.Cart{ID: "d", Lines: ordered}, false},
+		"another quantity": {yandex.Cart{ID: "c", Lines: []yandex.CartLine{ordered[0], line("y", 3)}}, false},
+		"another item":     {yandex.Cart{ID: "c", Lines: []yandex.CartLine{ordered[0], line("z", 2)}}, false},
+		"another choice":   {yandex.Cart{ID: "c", Lines: []yandex.CartLine{line("x", 1, a), ordered[1]}}, false},
+		"a line added":     {yandex.Cart{ID: "c", Lines: append(slices.Clone(ordered), line("y", 2))}, false},
+		"a line taken out": {yandex.Cart{ID: "c", Lines: ordered[:1]}, false},
+	} {
+		if got := at.Ordered(c.cart); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if (Attempt{BasketID: "c"}).Ordered(yandex.Cart{ID: "c"}) {
+		t.Error("an attempt that records no lines matched a basket")
 	}
 }

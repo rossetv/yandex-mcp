@@ -3,6 +3,7 @@ package accounts
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -38,6 +39,8 @@ type Attempt struct {
 	StoreName string       `json:"store_name,omitempty"`
 	Total     yandex.Money `json:"total"`
 	BasketID  string       `json:"basket_id,omitempty"` // the Yandex Eats basket the order was made from
+	// Lines is the LinesFingerprint of what was ordered, so that the basket can be told apart later.
+	Lines string `json:"lines,omitempty"`
 	// BasketPending is set on a placed attempt while its basket is not known to be gone.
 	BasketPending bool         `json:"basket_pending,omitempty"`
 	State         AttemptState `json:"state"`
@@ -92,11 +95,36 @@ func BeginAttempt(rec *Record, a Attempt) error {
 	return nil
 }
 
+// LinesFingerprint summarises what a basket holds: each line's item, choices and quantity, whatever
+// order the lines and the choices come in.
+func LinesFingerprint(lines []yandex.CartLine) string {
+	all := make([]string, len(lines))
+	for i, l := range lines {
+		b, _ := json.Marshal([]any{l.ItemID, l.Picks.Canonical(), l.Quantity})
+		all[i] = string(b)
+	}
+	slices.Sort(all)
+	b, _ := json.Marshal(all)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// Ordered reports whether cart is still the basket this attempt ordered, holding just what was
+// ordered. An attempt that does not say what that was never matches.
+func (a Attempt) Ordered(cart yandex.Cart) bool {
+	return a.Lines != "" && a.BasketID == cart.ID && a.Lines == LinesFingerprint(cart.Lines)
+}
+
+// MayMove reports whether an attempt in the state from may become to.
+func MayMove(from, to AttemptState) bool { return slices.Contains(moves[from], to) }
+
 // ChangeAttempt is the compare-and-set on an attempt: change is applied only if the attempt with this
 // key is still in the state from and still has this order number ("" for none), and applied says whether
 // it was. A change of state outside the allowed ones is ErrBadMove and writes nothing, as is one of
 // Key, Store or a known order number. An attempt becomes Waiting only when it gets its number and a
-// deadline in the same change.
+// deadline in the same change. Where the sign-in that made it is no longer the linked one, an attempt
+// that would become Waiting becomes Unknown instead and keeps its number: nothing could follow its
+// payment, and a waiting one blocks every store.
 func (s *Store) ChangeAttempt(id, key string, from AttemptState, orderNr string, change func(*Attempt)) (applied bool, err error) {
 	err = s.Update(id, func(r *Record) error {
 		a := FindAttempt(r, key)
@@ -107,6 +135,9 @@ func (s *Store) ChangeAttempt(id, key string, from AttemptState, orderNr string,
 		change(&next)
 		if !mayBecome(*a, next) {
 			return ErrBadMove
+		}
+		if a.State != AttemptWaiting && next.State == AttemptWaiting && (r.State != Linked || r.LoginKey != next.Login) {
+			next.State = AttemptUnknown
 		}
 		*a = next
 		return nil
@@ -123,7 +154,7 @@ func mayBecome(a, next Attempt) bool {
 		return false
 	case next.State == a.State:
 		return true
-	case !slices.Contains(moves[a.State], next.State):
+	case !MayMove(a.State, next.State):
 		return false
 	case next.State == AttemptWaiting:
 		return a.OrderNr == "" && next.OrderNr != "" && !next.Deadline.IsZero()
