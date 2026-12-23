@@ -1194,3 +1194,33 @@ func TestAnUnclearAnswerNamesTheOrderAndWhyItIsUnclear(t *testing.T) {
 		}
 	}
 }
+
+func TestALongRetryAfterDoesNotPutOffWhatIsDueOnAnUnpaidOrder(t *testing.T) {
+	for name, c := range map[string]struct {
+		// refusing is true of a reading that is answered 429, asking to wait 15 minutes.
+		refusing func(e *following, refused int) bool
+		state    accounts.AttemptState
+	}{
+		"the reading at the deadline": {func(e *following, refused int) bool { return refused == 0 && e.lapsed(time.Hour)() }, accounts.AttemptFailed},
+		"the readings after a cancel": {func(e *following, _ int) bool { return e.cancels() > 0 }, accounts.AttemptUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newFollowing(t)
+			refused := 0
+			e.on(func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != paymentPath || !c.refusing(e, refused) {
+					return false
+				}
+				refused++
+				w.Header().Set("Retry-After", "900")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return true
+			})
+			a := e.settled(devyandex.Payment{Script: devyandex.NeverApproved})
+			late := e.clock().Sub(a.Deadline)
+			if a.State != c.state || e.cancels() != 1 || refused == 0 || late > pastFor+time.Minute {
+				t.Fatalf("state %q, %d cancels, settled %v past the deadline", a.State, e.cancels(), late)
+			}
+		})
+	}
+}

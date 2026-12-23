@@ -329,6 +329,11 @@ func (w *watch) again(now time.Time) (time.Duration, bool) {
 	return w.pause, now.Sub(w.failedSince) < pastFor
 }
 
+// within cuts a wait to what is left of pastFor since from, however long a 429 asked for.
+func within(wait time.Duration, from, now time.Time) time.Duration {
+	return min(wait, max(pastFor-now.Sub(from), minPace))
+}
+
 // run acts on the record as it stands, again and again, until there is nothing left to follow. It
 // reports whether the attempt is settled or gone, for good.
 func (f *Follower) run(account, key string) (settled bool) {
@@ -482,6 +487,9 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 		case start.Sub(w.cancelSince) >= afterCancel && (err == nil || start.Sub(w.cancelSince) >= pastFor):
 			return f.leave(account, a, "")
 		}
+		if err != nil {
+			return within(wait, w.cancelSince, start)
+		}
 		return wait
 	}
 
@@ -499,7 +507,7 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 		switch {
 		case err != nil:
 			if retry, ok := w.again(start); ok {
-				return max(retry, wait)
+				return within(max(retry, wait), w.failedSince, start)
 			}
 		// Only an order known to be this server's and not yet cancelled is given up.
 		case reading == ReadingUnpaid && a.Outcome != "" && a.Outcome != foundSent:
