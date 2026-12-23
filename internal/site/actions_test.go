@@ -64,6 +64,46 @@ func TestEachFailedLinkSaysWhyAndKeepsWhatWasLinked(t *testing.T) {
 	}
 }
 
+// A first link that Yandex holds back, and a notice left in the address bar, say nothing of a link there is not.
+func TestNoNoticeSaysAnUnlinkedAccountIsStillLinked(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false)
+	g.visit(t, alex, "/")
+	g.dev.FailNext(launchPath, http.StatusTooManyRequests)
+	w := g.post(t, alex, "/link", cookies(devyandex.SessionA, "x"))
+	wantNotice(t, w, "yandex_busy")
+	page := g.visit(t, alex, w.Header().Get("Location"))
+	has(t, page, true, "asking for fewer calls", "Try again in a few minutes")
+	has(t, page, false, "still linked")
+	for _, code := range []string{"yandex_forbidden", "yandex_captcha"} {
+		has(t, g.visit(t, alex, "/?notice="+code), false, "still linked")
+	}
+}
+
+// A refusal of the server is no word on the cookie, on a first link or a later one.
+func TestALinkThatYandexRefusesTheServerForSaysSoAndSavesNothing(t *testing.T) {
+	t.Parallel()
+	const said = "Yandex Eats is refusing this server for now, so the values could not be checked, and nothing was linked. Try again later."
+	for name, linked := range map[string]bool{"first": false, "again": true} {
+		g := newRig(t, false)
+		g.visit(t, alex, "/")
+		if linked {
+			g.linked(t, alex, devyandex.SessionA)
+		}
+		g.dev.FailNext(launchPath, http.StatusForbidden)
+		w := g.post(t, alex, "/link", cookies(devyandex.SessionB, "x"))
+		page := g.visit(t, alex, w.Header().Get("Location"))
+		has(t, page, true, said)
+		if linked {
+			has(t, page, true, "<details open>")
+		}
+		has(t, page, false, "not signed in to Yandex Eats", "still linked")
+		if got := g.record(t, alexID); (got.State == accounts.Linked) != linked || (got.Session != nil && got.Session.SessionID != devyandex.SessionA) {
+			t.Errorf("%s: %v", name, got.State)
+		}
+	}
+}
+
 // A 403 on the login check says nothing of the cookie, and must not read as a failure to link.
 func TestARefusedServerSaysSoAndThatTheAccountIsStillLinked(t *testing.T) {
 	t.Parallel()

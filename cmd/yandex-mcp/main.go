@@ -441,6 +441,10 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 				unlinked()
 				return ctx.Err()
 			}
+			if errors.Is(err, yandex.ErrForbidden) {
+				return errors.New("link: Yandex Eats is refusing this server for now, so the values could not be checked, " +
+					"and nothing was linked. Try again later")
+			}
 			return err
 		}
 		_, err = fmt.Fprintln(out, "linked")

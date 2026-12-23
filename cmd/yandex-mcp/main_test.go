@@ -652,6 +652,19 @@ func TestAStopWhileLinkAsksYandexLinksNothing(t *testing.T) {
 	}
 }
 
+func TestLinkWhileYandexRefusesTheServerBlamesNoCookieAndSavesNothing(t *testing.T) {
+	_, pretend := localYandex(t)
+	pretend.FailNext("/eats/v1/launch/v2/native", http.StatusForbidden)
+	err := run(t.Context(), []string{"link"}, strings.NewReader(cookies), io.Discard, quiet)
+	const said = "link: Yandex Eats is refusing this server for now, so the values could not be checked, and nothing was linked. Try again later"
+	if err == nil || err.Error() != said {
+		t.Fatalf("said %v", err)
+	}
+	if err := run(t.Context(), []string{"set", "address"}, nil, io.Discard, quiet); !errors.Is(err, accounts.ErrNotLinked) {
+		t.Fatalf("after it: %v", err)
+	}
+}
+
 func TestAStopThatCameTooLateForASetSaysThatTheChangeWasMade(t *testing.T) {
 	localEnv(t)
 	linkLocal(t)

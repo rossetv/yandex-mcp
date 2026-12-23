@@ -25,12 +25,15 @@ var notices = map[string]string{
 	"unlinked":       "Your Yandex account is unlinked.",
 	"bad_cookie":     "Those are not Yandex cookie values, so nothing was changed. Copy the values of Session_id and sessionid2 exactly as they are.",
 	"link_refused":   "Those values are not signed in to Yandex Eats, so nothing was changed. Sign in there, then copy both again.",
+	"link_forbidden": "Yandex Eats is refusing this server for now, so the values could not be checked, and nothing was linked. Try again later.",
 	"link_busy":      "A linking of your account is already running. Wait for it to finish.",
 	"saved":          "Saved.",
 	"bad_limit":      "That limit was not saved. Write the currency as its three-letter code, such as KZT, and an amount above zero such as 2500 or 25,50, with no spaces, thousands separators or currency sign.",
 	"yandex_failed":  "Yandex Eats did not answer, so nothing was changed. Try again in a moment.",
 	"yandex_refused": "Yandex Eats refused that request, so nothing was changed.",
 	"yandex_busy":    "Yandex Eats is asking for fewer calls, so nothing was changed. Your account is still linked: try again in a few minutes.",
+	// Said for yandex_busy where no account is linked.
+	"yandex_busy_unlinked": "Yandex Eats is asking for fewer calls, so nothing was changed. Try again in a few minutes.",
 	"yandex_forbidden": "Yandex Eats is refusing this server for now, so nothing was changed. " +
 		"Your account is still linked: try again later, and if it goes on, link it again.",
 	"yandex_captcha": "Yandex asks for a robot check, which this server does not pass, so nothing was changed. Try again later.",
@@ -53,7 +56,7 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 	linked := rec.State == accounts.Linked
 	var fits bool
 	switch code {
-	case "linked", "saved", "needs_choice":
+	case "linked", "saved", "needs_choice", "yandex_forbidden":
 		fits = linked
 	case "needs_basket", "order_awaits":
 		fits = linked && s.cfg.Ordering
@@ -68,11 +71,14 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 	case "expired":
 		fits = rec.State == accounts.Expired
 	// A failed link keeps what was linked before, so these are true in any state.
-	case "bad_cookie", "link_refused", "link_busy", "yandex_failed", "yandex_refused", "yandex_busy", "yandex_forbidden", "yandex_captcha", "not_saved":
+	case "bad_cookie", "link_refused", "link_forbidden", "link_busy", "yandex_failed", "yandex_refused", "yandex_busy", "yandex_captcha", "not_saved":
 		fits = true
 	}
 	if !fits {
 		return ""
+	}
+	if code == "yandex_busy" && !linked {
+		code = "yandex_busy_unlinked"
 	}
 	return notices[code]
 }

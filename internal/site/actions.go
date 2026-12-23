@@ -195,6 +195,8 @@ func linkNotice(err error) string {
 		return "bad_cookie"
 	case errors.Is(err, accounts.ErrLinkRefused):
 		return "link_refused"
+	case errors.Is(err, yandex.ErrForbidden):
+		return "link_forbidden"
 	}
 	return failureNotice(err)
 }

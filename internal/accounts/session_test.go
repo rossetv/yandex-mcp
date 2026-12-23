@@ -152,6 +152,12 @@ func (e *env) read(ctx context.Context, token string) error {
 
 func TestACookieThatDoesNotSignInIsNotSaved(t *testing.T) {
 	e := newEnv(t).linked(t)
+	if err := e.store.Update(e.id, func(r *Record) error {
+		r.Settings = Settings{AddressID: "101", CardID: "made-up-card", Ordering: true}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	before := e.state(t)
 	e.dev.AgeOut("dev-aged")
 	for name, c := range map[string]struct {
@@ -163,7 +169,7 @@ func TestACookieThatDoesNotSignInIsNotSaved(t *testing.T) {
 		"anonymous answer":   {"dev-aged", nil, ErrLinkRefused},
 		"malformed":          {"two words", nil, ErrBadCookie},
 		"launch is down":     {devyandex.SessionB, func() { e.dev.FailNext(launchPath, http.StatusBadGateway) }, nil},
-		"launch forbidden":   {devyandex.SessionB, func() { e.dev.FailNext(launchPath, http.StatusForbidden) }, ErrLinkRefused},
+		"launch forbidden":   {devyandex.SessionB, func() { e.dev.FailNext(launchPath, http.StatusForbidden) }, yandex.ErrForbidden},
 		"addresses are down": {devyandex.SessionB, func() { e.dev.FailNext(addressesPath, http.StatusBadGateway) }, nil},
 		"addresses refused":  {devyandex.SessionB, func() { e.dev.FailNext(addressesPath, http.StatusUnauthorized) }, ErrLinkRefused},
 	} {
@@ -174,8 +180,11 @@ func TestACookieThatDoesNotSignInIsNotSaved(t *testing.T) {
 		if err == nil || c.want != nil && !errors.Is(err, c.want) {
 			t.Errorf("%s: err = %v, want %v", name, err, c.want)
 		}
+		if errors.Is(c.want, yandex.ErrForbidden) && errors.Is(err, ErrLinkRefused) {
+			t.Errorf("%s: the cookie is blamed: %v", name, err)
+		}
 		after := e.state(t)
-		if after.State != Linked || *after.Session != *before.Session || after.LoginKey != before.LoginKey || len(after.Devices) != 1 {
+		if after.State != Linked || *after.Session != *before.Session || after.Settings != before.Settings || after.LoginKey != before.LoginKey || len(after.Devices) != 1 {
 			t.Errorf("%s: the earlier link changed: %v %v", name, after.State, after.Devices)
 		}
 	}
