@@ -552,3 +552,11 @@ func TestAnUnknownAccountIsNotLinked(t *testing.T) {
 		t.Errorf("linking with no record: %v", err)
 	}
 }
+
+func TestAFailedCheckAfterACallSaysNothingOfTheCall(t *testing.T) {
+	for _, refusal := range []error{yandex.ErrNotSent, yandex.ErrUnauthorized, yandex.ErrSignedOut} {
+		if err := error(afterCall{refusal}); errors.Is(err, refusal) || !errors.Is(err, ErrUnchecked) {
+			t.Error(refusal, errors.Is(err, refusal), errors.Is(err, ErrUnchecked))
+		}
+	}
+}

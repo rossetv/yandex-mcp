@@ -398,3 +398,137 @@ func TestASoldOutLineCanBeLoweredButNotRaised(t *testing.T) {
 		})
 	}
 }
+
+func TestAnUncheckedSignInProvesNothingGone(t *testing.T) {
+	for name, check := range map[string]func(http.ResponseWriter){
+		"the check fails":       func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) },
+		"the check is too fast": func(w http.ResponseWriter) { w.WriteHeader(http.StatusTooManyRequests) },
+		"a robot check": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"type":"captcha"}`))
+		},
+	} {
+		// The write ends the sign-in, which then reads as an empty basket, and the check of it fails.
+		ended := func(e *env) {
+			gone := false
+			e.on(func(w http.ResponseWriter, r *http.Request) bool {
+				switch {
+				case r.Method == "DELETE":
+					e.dev.AgeOut(devyandex.SessionA)
+					gone = true
+					w.WriteHeader(http.StatusUnauthorized)
+				case gone && strings.Contains(r.URL.Path, "launch"):
+					check(w)
+				default:
+					return false
+				}
+				return true
+			})
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			id := e.three(t, 1)
+			ended(e)
+			out, err := Update(context.Background(), e.s, person, noodles, at, []Line{{Line: id[0], Quantity: n(0)}})
+			if got := out.Outcomes[0]; err == nil || got.Result != Unclear || shown(got) != "null" || out.Bill != nil {
+				t.Fatal(err, got.Result, shown(got), out.Bill)
+			}
+		})
+		t.Run(name+", emptying", func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			e.three(t, 1)
+			ended(e)
+			got, err := Empty(context.Background(), e.s, person, at, []string{noodles}, false)
+			if err == nil || len(got) != 1 || got[0].Emptied || got[0].Reason != emptyUnsure {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
+// pair seeds one line of soy and one of peanut with these quantities, and gives their ids.
+func (e *env) pair(t *testing.T, soys, nuts int) []string {
+	t.Helper()
+	out := e.update(t, noodles, Line{ItemID: bowl, Quantity: n(soys), Options: pSoy}, Line{ItemID: bowl, Quantity: n(nuts), Options: pNut})
+	return []string{out.Outcomes[0].Line, out.Outcomes[1].Line}
+}
+
+func TestAMergeStopsAtTheMostALineHolds(t *testing.T) {
+	for name, c := range map[string]struct {
+		soys int
+		want Result
+		held []string
+	}{
+		"one over": {600, Refused, []string{"600x1311", "400x1312"}},
+		"just at":  {599, Changed, []string{"", "999x1312"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			id := e.pair(t, c.soys, 400)
+			before := len(e.writes(0))
+			got := e.update(t, noodles, Line{Line: id[0], Options: pNut}).Outcomes[0]
+			if got.Result != c.want || c.want == Refused && len(e.writes(before)) != 0 {
+				t.Error(got.Result, got.Reason, e.writes(before))
+			}
+			if held := e.held(t, id); !slices.Equal(held, c.held) {
+				t.Error(held)
+			}
+		})
+	}
+}
+
+func TestALineLeftInTheWayByTheLimitKeepsOthersOut(t *testing.T) {
+	e := newEnv(t)
+	id := e.pair(t, 600, 400)
+	id = append(id, e.update(t, noodles, Line{ItemID: bowl, Options: pNori}).Outcomes[0].Line)
+	before := len(e.writes(0))
+	out := e.update(t, noodles, Line{Line: id[0], Options: pNut}, Line{Line: id[2], Options: pSoy})
+	if got := results(out); !slices.Equal(got, []Result{Refused, Refused}) || len(e.writes(before)) != 0 {
+		t.Fatal(out.Outcomes, e.writes(before))
+	}
+}
+
+// A dish can be held plain and with a choice, which none of the made-up Yandex's dishes allows.
+func TestAnItemOnSeveralLinesIsNotGuessedWithoutTheMenu(t *testing.T) {
+	cart := yandex.Cart{Lines: []yandex.CartLine{{ID: "11", ItemID: "7", Quantity: 3}, {ID: "22", ItemID: "7", Quantity: 1, Picks: pSoy}}}
+	u := &update{req: []Line{{ItemID: "7", Quantity: n(1)}}, lines: make([]lineState, 1)}
+	u.plan(cart)
+	l := u.lines[0]
+	if l.open() != nil || l.out.Result != Refused || !strings.Contains(l.out.Reason, "11, 22") {
+		t.Fatal(l.open(), l.out.Result, l.out.Reason)
+	}
+}
+
+func TestARefusalAfterAnEmptyingIsSettledByTheBasket(t *testing.T) {
+	for name, c := range map[string]struct {
+		refused string // the request answered 400
+		emptied bool
+		reason  string
+	}{
+		"of the reading back": {"full-carts", true, ""},
+		"of the emptying":     {"/api/v2/cart", false, "Yandex refused to empty it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			e.update(t, noodles, Line{ItemID: tea})
+			sent, done := false, false
+			e.on(func(w http.ResponseWriter, r *http.Request) bool {
+				sent = sent || r.Method == "DELETE"
+				if done || !sent || !strings.HasSuffix(r.URL.Path, c.refused) {
+					return false
+				}
+				done = true
+				w.WriteHeader(http.StatusBadRequest)
+				return true
+			})
+			got, err := Empty(context.Background(), e.s, person, at, []string{noodles}, false)
+			if err != nil || len(got) != 1 || got[0].Emptied != c.emptied || got[0].Reason != c.reason {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}

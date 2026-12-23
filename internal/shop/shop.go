@@ -167,13 +167,16 @@ func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, 
 			e.Reason = stillHeld
 		case errors.Is(err, yandex.ErrNotSent):
 			e.Reason = "the request could not be sent"
-		case errors.As(err, &refusal):
-			e.Reason = "Yandex refused to empty it"
 		default:
 			left, readErr := c.Cart(ctx, token, at, e.Store)
 			e.Emptied = readErr == nil && len(left.Lines) == 0
-			e.Reason = ""
-			if !e.Emptied {
+			switch {
+			case e.Emptied:
+				e.Reason = ""
+			// A refusal may be of the emptying or only of the reading back inside it.
+			case readErr == nil && errors.As(err, &refusal):
+				e.Reason = "Yandex refused to empty it"
+			default:
 				e.Reason = emptyUnsure
 			}
 			if refused(err) {
@@ -182,13 +185,17 @@ func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, 
 		}
 		return nil
 	})
-	// An ended sign-in reads as an empty basket, which is no proof that this one went.
-	if errors.Is(err, accounts.ErrExpired) || errors.Is(err, accounts.ErrNotLinked) {
-		if e.Emptied {
-			e.Emptied, e.Reason = false, emptyUnsure
-		}
+	// An ended sign-in, or one that could not be checked, can read as an empty basket, which is no proof
+	// that this one went.
+	if unproven(err) && e.Emptied {
+		e.Emptied, e.Reason = false, emptyUnsure
 	}
 	return err
+}
+
+// unproven is an error after which what a basket read showed is not to be believed.
+func unproven(err error) bool {
+	return errors.Is(err, accounts.ErrExpired) || errors.Is(err, accounts.ErrNotLinked) || errors.Is(err, accounts.ErrUnchecked)
 }
 
 // refused is an error that says the cookie may no longer sign in, so the session is to hear of it.

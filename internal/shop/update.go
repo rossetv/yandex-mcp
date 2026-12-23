@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
@@ -83,7 +82,7 @@ func Update(ctx context.Context, s Sessions, account, slug string, at yandex.Poi
 	u := &update{c: s.Client(), at: at, slug: slug, req: req, lines: make([]lineState, len(req))}
 	err := s.WithFreshSession(ctx, account, u.run)
 	// An ended sign-in reads as an empty basket, which would pass for a removal that was made.
-	if errors.Is(err, accounts.ErrExpired) || errors.Is(err, accounts.ErrNotLinked) {
+	if unproven(err) {
 		u.bill = nil
 	}
 	out := Updated{Outcomes: make([]Outcome, len(req)), Bill: u.bill, Sent: u.sent}
@@ -428,7 +427,8 @@ func (u *update) target(r Line, cart yandex.Cart, l *lineState) *plan {
 		}
 		var held []yandex.CartLine
 		for _, line := range cart.Lines {
-			if line.ItemID == r.ItemID && (r.Options == nil && remove || line.Picks.Equal(picks)) {
+			// With no choices given and none wanted, or none known to be had, any line of the item may be meant.
+			if line.ItemID == r.ItemID && (r.Options == nil && (remove || item == nil) || line.Picks.Equal(picks)) {
 				held = append(held, line)
 			}
 		}
@@ -507,37 +507,38 @@ func (u *update) merge(cart yandex.Cart) {
 			named[id] = &u.lines[i]
 		}
 	}
+	// others are the lines a plan's choices would meet.
+	others := func(p *plan) []yandex.CartLine {
+		if p == nil || !p.repicked || p.qty == 0 {
+			return nil
+		}
+		return slices.DeleteFunc(matching(cart, p.itemID, p.picks), func(o yandex.CartLine) bool { return o.ID == p.lineID })
+	}
+	unnamed := func(o yandex.CartLine) bool { return named[o.ID] == nil }
 	// A refusal can leave another line in the way of a third, so go on until none is added.
 	for again := true; again; {
 		again = false
 		for i := range u.lines {
 			l := &u.lines[i]
 			p := l.open()
-			if p == nil || !p.repicked || p.qty == 0 {
-				continue
-			}
-			for _, other := range matching(cart, p.itemID, p.picks) {
-				if n := named[other.ID]; other.ID != p.lineID && n != nil && n.open() == nil {
+			met := others(p)
+			for _, other := range met {
+				if n := named[other.ID]; n != nil && n.open() == nil {
 					l.conclude(Refused, fmt.Sprintf("line %s has these options already, and its own change is not made", other.ID))
 					again = true
 				}
 			}
+			if j := slices.IndexFunc(met, unnamed); l.open() != nil && j >= 0 && p.qty+met[j].Quantity > MaxQuantity {
+				l.conclude(Refused, fmt.Sprintf("together with line %s that is more than %d", met[j].ID, MaxQuantity))
+				again = true
+			}
 		}
 	}
 	for i := range u.lines {
-		l := &u.lines[i]
-		p := l.open()
-		if p == nil || !p.repicked || p.qty == 0 {
-			continue
-		}
-		others := matching(cart, p.itemID, p.picks)
-		j := slices.IndexFunc(others, func(o yandex.CartLine) bool { return o.ID != p.lineID && named[o.ID] == nil })
-		switch {
-		case j < 0:
-		case p.qty+others[j].Quantity > MaxQuantity:
-			l.conclude(Refused, fmt.Sprintf("together with line %s that is more than %d", others[j].ID, MaxQuantity))
-		default:
-			p.lineID, p.drop, p.qty = others[j].ID, p.lineID, p.qty+others[j].Quantity
+		p := u.lines[i].open()
+		met := others(p)
+		if j := slices.IndexFunc(met, unnamed); j >= 0 {
+			p.lineID, p.drop, p.qty = met[j].ID, p.lineID, p.qty+met[j].Quantity
 		}
 	}
 }
