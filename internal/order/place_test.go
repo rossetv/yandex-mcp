@@ -707,6 +707,25 @@ func TestCheckPaymentTellsTheLastSettledOrderAndNamesTheUnclearOne(t *testing.T)
 	check(StatusUnknown, noodles)
 }
 
+// An old order settled after a newer one was placed is not the last one on record.
+func TestCheckPaymentTellsTheSettledOrderStartedLast(t *testing.T) {
+	e := newEnv(t)
+	e.put(accounts.Attempt{Key: "new", Store: grocer, State: accounts.AttemptPlaced, StartedAt: noon.Add(time.Hour), FinishedAt: noon.Add(time.Hour)})
+	e.put(accounts.Attempt{Key: "old", Store: noodles, State: accounts.AttemptFailed, StartedAt: noon, FinishedAt: noon.Add(48 * time.Hour)})
+	e.advance(48 * time.Hour)
+	res, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	if res.Status != StatusPlaced || res.Store != grocer {
+		t.Fatalf("got %+v", res)
+	}
+}
+
+func TestTheUnclearNoteSaysACardTransactionMayBeOfACancelledOrder(t *testing.T) {
+	if !strings.Contains(unknownNote, "cancelled but charged") {
+		t.Error(unknownNote)
+	}
+}
+
 func TestCheckPaymentLeadsWithTheUnclearOrderStartedLast(t *testing.T) {
 	e := newEnv(t)
 	e.put(accounts.Attempt{Key: "l", Store: grocer, State: accounts.AttemptPlaced, StartedAt: noon, FinishedAt: noon, Total: kzt(500), BasketPending: true})

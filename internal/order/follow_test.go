@@ -1002,7 +1002,8 @@ func TestGiveUpThenPaidIsNotSettledAsPlacedOnThePaymentAlone(t *testing.T) {
 		"not ordered, checked":   {status: "created", checked: true, state: accounts.AttemptFailed, outcome: cancelledCharged},
 		"tracking cancelled":     {status: "cancelled", state: accounts.AttemptFailed, outcome: cancelledCharged},
 		"tracking delivered":     {status: "delivered", state: accounts.AttemptPlaced, outcome: "Yandex Eats shows it delivered"},
-		"the person finds it":    {status: "created", ordered: true, state: accounts.AttemptPlaced, outcome: "settled as ordered"},
+		"ordered, unchecked":     {status: "created", ordered: true, state: accounts.AttemptUnknown, outcome: paidCancelled},
+		"the person finds it":    {status: "created", ordered: true, checked: true, state: accounts.AttemptPlaced, outcome: "settled as ordered"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := cancelledAndPaid(t, c.status)
@@ -1022,7 +1023,93 @@ func TestGiveUpThenPaidIsNotSettledAsPlacedOnThePaymentAlone(t *testing.T) {
 				}
 			default:
 				must(t, err)
+				if c.status != "delivered" && !slices.Contains(res.Notes, paidCancelled) {
+					t.Fatalf("placed with no word of the cancel: %q", res.Notes)
+				}
 			}
 		})
+	}
+}
+
+// With the payment unreadable, only the tracking and the person are left to say what came of a cancel.
+func TestAfterACancelAnUnreadablePaymentKeepsTheWarning(t *testing.T) {
+	for name, c := range map[string]struct {
+		status  string
+		ordered bool
+		state   accounts.AttemptState
+		outcome string
+	}{
+		"tracking cancelled":            {status: "cancelled", state: accounts.AttemptFailed, outcome: cancelledCharged},
+		"ordered, tracking says little": {status: "created", ordered: true, state: accounts.AttemptUnknown, outcome: paidCancelled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := cancelledAndPaid(t, c.status)
+			e.on(func(w http.ResponseWriter, r *http.Request) bool {
+				switch r.URL.Path {
+				case paymentPath:
+					w.WriteHeader(http.StatusInternalServerError)
+				case "/eats/v1/eats-orders-tracking/v1/tracking-for-desktop":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"tracked_order":{"order_nr":"` + e.only().OrderNr + `"},"analytics":{"order_status":"` + c.status + `"}}`))
+				default:
+					return false
+				}
+				return true
+			})
+			_, err := e.p.Resolve(ctx, person, noodles, c.ordered, "seen")
+			want(t, e.only(), c.state, c.outcome)
+			if c.ordered {
+				refused(t, err, "cancel", "charged", "bank", "person_checked_app")
+			} else {
+				must(t, err)
+			}
+		})
+	}
+}
+
+// These words are on records already written, and what is done about an order turns on them.
+func TestTheStoredOutcomesKeepTheirWords(t *testing.T) {
+	for got, kept := range map[string]string{
+		cancelAsked: "a cancel was sent and not answered, so the order may be cancelled and charged all the same: " +
+			"look at the bank, and ask Yandex Eats' support",
+		paidCancelled: "the order was cancelled and may have been charged all the same: look at the bank, and ask Yandex Eats' support",
+		cancelRefused: "Yandex Eats refused to cancel the order",
+		sentNoAnswer:  "the order was sent and no clear answer came back",
+		foundSent:     "this order was found by its basket and total after the answer to ours was lost",
+		foundUnsure: "an order with the same basket and total was found, and it cannot be told whether it was made here or " +
+			"by hand, so it is not cancelled here: look in the Yandex Eats app",
+		cancelledCharged: "it was cancelled and may have been charged all the same: look at the bank, and ask Yandex Eats' " +
+			"support for the money back",
+		notPaid:      "not paid",
+		notPaidGiven: "not paid, given up",
+	} {
+		if got != kept {
+			t.Errorf("%q is stored as %q", got, kept)
+		}
+	}
+}
+
+// Such words may say that a cancel went out already.
+func TestNoCancelIsSentForAnOutcomeThatIsNotKnown(t *testing.T) {
+	e := newFollowing(t)
+	e.waiting(devyandex.Payment{Script: devyandex.NeverApproved})
+	e.edit(func(a *accounts.Attempt) { a.Outcome = "words of another version" })
+	e.followAgain()
+	want(t, e.only(), accounts.AttemptUnknown, "words of another version")
+	if e.cancels() != 0 {
+		t.Fatalf("%d cancels", e.cancels())
+	}
+}
+
+func TestACheckTellsOfACancelThatWentOutWhileItReadTheBank(t *testing.T) {
+	e := newFollowing(t)
+	e.waiting(devyandex.Payment{Script: devyandex.NeverApproved}) // followed by another process
+	e.before(paymentPath, func(*http.Request) {
+		e.edit(func(a *accounts.Attempt) { a.Outcome = cancelAsked })
+	})
+	res, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	if !res.GivingUp || res.VerifyURL != "" {
+		t.Fatalf("got %+v", res)
 	}
 }

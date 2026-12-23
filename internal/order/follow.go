@@ -48,9 +48,10 @@ const (
 	giveOver time.Duration = -1
 )
 
-// What the record says of an open attempt, in words that can be shown to the person as they stand. A
-// cancel is recorded before it leaves, so that no restart sends a second one; one that was not refused
-// stays on the attempt however it is left.
+// What the record says of an attempt, in words that can be shown to the person as they stand. These are
+// kept on disk and what is done about an order turns on them, so a word of one is never changed. A cancel
+// is recorded before it leaves, so that no restart sends a second one; one that was not refused stays on
+// the attempt however it is left.
 const (
 	cancelAsked = "a cancel was sent and not answered, so the order may be cancelled and charged all the same: " +
 		"look at the bank, and ask Yandex Eats' support"
@@ -62,9 +63,9 @@ const (
 	foundSent   = "this order was found by its basket and total after the answer to ours was lost"
 	foundUnsure = "an order with the same basket and total was found, and it cannot be told whether it was made here or " +
 		"by hand, so it is not cancelled here: look in the Yandex Eats app"
-)
-
-const (
+	// cancelledCharged is on an order that a cancel stopped and that may be paid all the same.
+	cancelledCharged = "it was cancelled and may have been charged all the same: look at the bank, and ask Yandex Eats' " +
+		"support for the money back"
 	notPaid      = "not paid"
 	notPaidGiven = "not paid, given up"
 )
@@ -460,8 +461,9 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 			if wait, ok := w.again(start); ok {
 				return wait
 			}
-		case reading == ReadingUnpaid && a.Outcome == foundUnsure:
-			return f.leave(account, a, foundUnsure)
+		// Only an order known to be this server's and not yet cancelled is given up.
+		case reading == ReadingUnpaid && a.Outcome != "" && a.Outcome != foundSent:
+			return f.leave(account, a, a.Outcome)
 		case reading == ReadingUnpaid:
 			return f.giveUp(account, a, w)
 		}

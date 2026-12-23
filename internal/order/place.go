@@ -648,6 +648,10 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 			if a.State == accounts.AttemptWaiting && !givingUp(a) && p.verifyURL(account, a.Key) == "" {
 				// A reading that fails leaves the answer without the link, as it was.
 				_, _, _ = p.readPayment(ctx, account, a)
+				// A cancel may have gone out meanwhile, after which nobody is to approve.
+				if a, err = p.attempt(account, a.Key); err != nil {
+					return Result{}, err
+				}
 			}
 			return p.fromAttempt(account, a), nil
 		case accounts.AttemptUnknown:
@@ -658,7 +662,11 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 				at = a.StartedAt
 			}
 			if at.After(lastAt) {
-				last, lastAt = a, at
+				lastAt = at
+			}
+			// The one told of is the one started last: an old order may be settled after a newer one.
+			if last.Key == "" || a.StartedAt.After(last.StartedAt) {
+				last = a
 			}
 		}
 	}
@@ -768,7 +776,7 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 const (
 	howToFindOut = "Find out whether it went through before ordering here again: check order_history first, and any other tools " +
 		"you have, such as a message or receipt email from Yandex Eats, or a card transaction for about that total around " +
-		"that time. An order missing from order_history is not proof that nothing was ordered: Yandex Eats can take a while to list a new one. "
+		"that time (an order cancelled but charged shows one too). An order missing from order_history is not proof that nothing was ordered: Yandex Eats can take a while to list a new one. "
 	unsettled = "If nothing settles it, ask the person to look at their bank statement and at Yandex's message."
 	// findOut is what to do about an order whose outcome is not known.
 	findOut = howToFindOut + "Tell the person what you found, then call resolve_order with it. " + unsettled

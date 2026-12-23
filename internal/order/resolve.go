@@ -17,10 +17,6 @@ import (
 // maxEvidence caps, in characters, what is kept of the evidence an outcome was settled on.
 const maxEvidence = 200
 
-// cancelledCharged is the outcome of an order that a cancel stopped and that Yandex shows paid.
-const cancelledCharged = "it was cancelled and may have been charged all the same: look at the bank, and ask Yandex Eats' " +
-	"support for the money back"
-
 // Resolve records whether the order of unclear outcome at the store went through, and never sends
 // anything. Where Yandex Eats named the order, what Yandex says of it settles it: paid makes it
 // placed, cancelled makes it not ordered, unpaid settles nothing; only when Yandex says neither does
@@ -78,7 +74,7 @@ func (p *Placer) Resolve(ctx context.Context, account, store string, ordered boo
 			Advice: "Say what shows it, such as what the person saw on their bank statement, and call resolve_order again."}
 	}
 
-	to, outcome := accounts.AttemptPlaced, "settled as ordered"
+	to, outcome := accounts.AttemptPlaced, settledOrdered
 	var others []string
 	switch {
 	case a.OrderNr != "":
@@ -129,12 +125,18 @@ func (p *Placer) Resolve(ctx context.Context, account, store string, ordered boo
 	}
 	res := p.fromAttempt(account, kept)
 	res.Notes = append([]string{note}, res.Notes...)
+	// Recorded as ordered on the person's word, after a cancel that may yet have stopped it.
+	if to == accounts.AttemptPlaced && cancelStood(a) && outcome == settledOrdered {
+		res.Notes = append(res.Notes, a.Outcome)
+	}
 	return res, nil
 }
 
+const settledOrdered = "settled as ordered"
+
 // byNumber settles by what Yandex says of the order it named: its payment, or where that says neither,
 // its tracking. After a cancel that may have stopped the order, its being paid does not say that it goes
-// ahead: the tracking does, or the person.
+// ahead: the tracking does, or the person, who is asked to look before either outcome is recorded.
 func (p *Placer) byNumber(ctx context.Context, account string, a accounts.Attempt, ordered bool) (accounts.AttemptState, string, error) {
 	c := p.Preparer.Accounts.Client()
 	var pay yandex.Payment
@@ -155,19 +157,24 @@ func (p *Placer) byNumber(ctx context.Context, account string, a accounts.Attemp
 		return nil
 	})
 	order := named("order", a.OrderNr)
-	charged := cancelStood(a) && reading == ReadingPaid
+	cancelSent, checked := cancelStood(a), PersonChecked(ctx)
+	charged := cancelSent && reading == ReadingPaid
+	// mayBeCharged refuses until the person has looked, with what Yandex says of the payment.
+	mayBeCharged := func(says string) (accounts.AttemptState, string, error) {
+		return "", "", &Refusal{Verb: VerbResolve, Reason: "a cancel was sent for " + order + " and Yandex Eats " + says +
+			", so it may have been cancelled and charged all the same",
+			Advice: "Ask the person to look at their bank statement and at Yandex Eats, and to ask its support, then call " +
+				"resolve_order with person_checked_app: ordered if the order goes ahead, not_ordered if it does not."}
+	}
 	switch {
 	case charged && status == "delivered":
 		return accounts.AttemptPlaced, "Yandex Eats shows it delivered", nil
-	case charged && status == "cancelled", charged && !ordered && PersonChecked(ctx):
+	case cancelSent && status == "cancelled", charged && !ordered && checked:
 		return accounts.AttemptFailed, cancelledCharged, nil
-	case charged && !ordered:
-		return "", "", &Refusal{Verb: VerbResolve, Reason: "a cancel was sent for " + order + " and Yandex Eats shows it paid, " +
-			"so it may have been cancelled and charged all the same",
-			Advice: "Ask the person to look at their bank statement and at Yandex Eats, and to ask its support, then call " +
-				"resolve_order with ordered if the order goes ahead, or with not_ordered and person_checked_app if it does not."}
+	case charged && !checked:
+		return mayBeCharged("shows it paid")
 	case charged:
-		return accounts.AttemptPlaced, "settled as ordered", nil
+		return accounts.AttemptPlaced, settledOrdered, nil
 	case reading == ReadingPaid || status == "delivered":
 		return accounts.AttemptPlaced, "Yandex Eats shows it paid", nil
 	case pay.State == yandex.PaymentCancelled || status == "cancelled":
@@ -176,8 +183,10 @@ func (p *Placer) byNumber(ctx context.Context, account string, a accounts.Attemp
 		return "", "", &Refusal{Verb: VerbResolve, Reason: order + " exists at Yandex Eats and is not paid",
 			Advice: "Ask the person to pay or cancel it in the Yandex Eats app, then call resolve_order again."}
 	// Recording that it was ordered never sends anything, so it needs no answer from Yandex.
+	case ordered && cancelSent && !checked:
+		return mayBeCharged("does not say what came of it")
 	case ordered:
-		return accounts.AttemptPlaced, "settled as ordered", nil
+		return accounts.AttemptPlaced, settledOrdered, nil
 	case errors.Is(err, errOtherLogin):
 		return "", "", otherLogin(a)
 	case err != nil:
