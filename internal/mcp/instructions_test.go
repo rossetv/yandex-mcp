@@ -15,7 +15,7 @@ func TestNoDescriptionAndNoInstructionsAreLongEnoughToBeCut(t *testing.T) {
 	t.Parallel()
 	d := newDeps(t, &accountsFake{})
 	d.Ordering = true
-	srv := newServer(d, sdk.NewSchemaCache(), groups(true))
+	srv := newServer(d, sdk.NewSchemaCache(), groups(d.Ordering, registerOrder))
 	ct, st := sdk.NewInMemoryTransports()
 	ss, err := srv.Connect(t.Context(), st, nil)
 	if err != nil {
@@ -29,6 +29,10 @@ func TestNoDescriptionAndNoInstructionsAreLongEnoughToBeCut(t *testing.T) {
 	list, err := cs.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Every tool the server offers: a group left out above would go unmeasured.
+	if len(list.Tools) != 15 {
+		t.Errorf("%d tools", len(list.Tools))
 	}
 	for _, tool := range list.Tools {
 		if n := utf8.RuneCountInString(tool.Description); n > claudeCutsAt {

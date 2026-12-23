@@ -46,7 +46,8 @@ func registerOrder(r *registry) {
 			"\"not_ordered\"; say in evidence what shows it. If unsure, ask the person rather than guess not_ordered: a wrong not_ordered opens "+
 			"the store again and can lead to a second real order. An order missing from order_history is NOT proof that nothing was ordered: "+
 			"Yandex Eats can take a while to list one. Where Yandex Eats gave the order a number, what it says of it settles it (paid means "+
-			"ordered, cancelled means not ordered, unpaid settles nothing), and only where it says neither does \"ordered\" stand. "+
+			"ordered, cancelled means not ordered, unpaid settles nothing; one this server tried to cancel may have been charged though "+
+			"paid), and only where it says neither does \"ordered\" stand. "+
 			"not_ordered always needs evidence; without an order number it also needs person_checked_app true, and it is refused while Yandex Eats "+
 			"shows orders that may be this one: give their numbers as other_order_numbers only when the person has said so in words, that each is "+
 			"a different one. Nothing is recorded while the order waits for the bank (use check_payment) or may still be "+
@@ -226,6 +227,7 @@ type orderOut struct {
 	Store       string     `json:"store,omitempty"`
 	OrderNumber string     `json:"order_number,omitempty"`
 	Total       *Money     `json:"total,omitempty"`
+	Started     string     `json:"started,omitempty"` // in the store's time
 	Notes       []string   `json:"notes,omitempty"`
 	VerifyLink  string     `json:"verification_link,omitempty"` // the bank's page, while it waits
 	Untrusted   resultText `json:"untrusted"`
@@ -235,6 +237,8 @@ type resultText struct {
 	Store  string `json:"store_name,omitempty"`
 	Reason string `json:"reason,omitempty"` // why nothing was ordered, which may quote Yandex Eats
 }
+
+const startedLayout = "2006-01-02 15:04 UTC-07:00"
 
 // resultAnswer words an outcome as the order package gives it: none is softened into another.
 func resultAnswer(res order.Result) (orderOut, string, error) {
@@ -256,6 +260,9 @@ func resultAnswer(res order.Result) (orderOut, string, error) {
 	if yandex.CheckSlug(res.Store) == nil {
 		sum += " at store " + res.Store
 	}
+	if !res.Started.IsZero() {
+		out.Started = res.Started.Format(startedLayout)
+	}
 	var said string
 	switch res.Status {
 	case order.StatusPlaced:
@@ -264,6 +271,10 @@ func resultAnswer(res order.Result) (orderOut, string, error) {
 			said += " For its expected arrival and the link to follow it, call track_order with order_number " + out.OrderNumber + "."
 		}
 	case order.StatusWaiting:
+		if res.GivingUp {
+			said = "BEING GIVEN UP: order" + which + sum + " is made and NOT paid, and its payment must not be approved."
+			break
+		}
 		out.VerifyLink = res.VerifyURL
 		said = "WAITING FOR THE BANK: order" + which + sum + " is made and NOT yet paid. Tell the person their banking app should show a " +
 			"prompt to approve it."
@@ -277,6 +288,9 @@ func resultAnswer(res order.Result) (orderOut, string, error) {
 	default:
 		out.Status = order.StatusUnknown
 		said = "UNCLEAR: the order" + sum + " may or may not have gone through."
+	}
+	if out.Started != "" {
+		said += " It was started " + out.Started + "."
 	}
 	if len(res.Notes) > 0 {
 		said += " " + strings.Join(res.Notes, " ")
@@ -303,7 +317,11 @@ func checkPayment(ctx context.Context, c *Call, _ struct{}) (any, string, error)
 	if err != nil {
 		return nil, "", lostRecord(err, c.d.Site, "Nothing was looked at, but an order "+lookFirst)
 	}
-	return resultAnswer(res)
+	out, said, err := resultAnswer(res)
+	if res.Status == order.StatusPlaced || res.Status == order.StatusNotOrdered {
+		said += " This is the last one on record: a later place_order may have sent nothing, so it may not be the one just asked about."
+	}
+	return out, said, err
 }
 
 type resolveIn struct {
@@ -339,7 +357,8 @@ type limitIn struct {
 }
 
 type limitOut struct {
-	Limit Money `json:"limit"`
+	Before *Money `json:"limit_before,omitempty"`
+	Limit  Money  `json:"limit"`
 }
 
 func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error) {
@@ -354,23 +373,37 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 	if err != nil {
 		return nil, "", err
 	}
+	set, err := c.Settings(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	out := limitOut{Limit: shown}
+	changed := "There was no per-order limit before; it is now " + shown.String()
+	if set.Limit != nil {
+		before, err := money(*set.Limit)
+		if err != nil {
+			return nil, "", err
+		}
+		out.Before = &before
+		changed = "The per-order limit was " + before.String() + " and is now " + shown.String()
+	}
 	if err := c.d.Accounts.SetLimit(ctx, c.ID, m); err != nil {
 		return nil, "", err
 	}
-	said := "The per-order limit is now " + shown.String() + ". Claude may place orders up to that amount once the person says yes to them."
-	if set, err := c.Settings(ctx); err == nil && !set.Ordering {
+	said := changed + ". Claude may place orders up to that amount once the person says yes to them."
+	if !set.Ordering {
 		turnOn := "they turn it on at the site"
 		if c.d.Site == "" {
 			turnOn = "this server is started with YANDEX_MCP_ORDERING=on"
 		}
-		said = "The per-order limit is now " + shown.String() + ", but ordering is turned off for this person, so no order can be placed "
+		said = changed + ", but ordering is turned off for this person, so no order can be placed "
 		if held := heldWords(c); held != "" {
 			said += "now. " + held
 		} else {
 			said += "until " + turnOn + "."
 		}
 	}
-	return limitOut{Limit: shown}, said, nil
+	return out, said, nil
 }
 
 // heldWords says why ordering is held for the caller, or "". Finding out reads every record, so it is only
@@ -393,7 +426,8 @@ func heldWords(c *Call) string {
 }
 
 // markOrders warns on each basket already ordered, or at a store where an order waits for the bank or may have
-// gone through, and takes away its checkout link: paying there could pay twice.
+// gone through, and takes away its checkout link: paying there could pay twice. While an order at any store is
+// being sent or waits for the bank it takes away every link: opening Yandex Eats' checkout could cancel it.
 func markOrders(ctx context.Context, c *Call, baskets []basketView) string {
 	if len(baskets) == 0 {
 		return ""
@@ -419,6 +453,13 @@ func markOrders(ctx context.Context, c *Call, baskets []basketView) string {
 		}
 		return " " + unchecked
 	}
+	onItsWay := ""
+	if i := slices.IndexFunc(attempts, func(a accounts.Attempt) bool {
+		return a.State == accounts.AttemptSending || a.State == accounts.AttemptWaiting
+	}); i >= 0 {
+		onItsWay = "No checkout link is given for any basket: an order at store " + shortened(attempts[i].Store) +
+			" is still being sent or waits for the bank, and opening Yandex Eats' checkout could cancel it."
+	}
 	said := ""
 	for i, b := range baskets {
 		var warns []string
@@ -430,6 +471,10 @@ func markOrders(ctx context.Context, c *Call, baskets []basketView) string {
 		if slices.ContainsFunc(attempts, func(a accounts.Attempt) bool { return mayPayTwice(a, b) }) {
 			baskets[i].Link = ""
 			warns = append(warns, "No checkout link is given for this basket: paying there could pay twice.")
+		}
+		if onItsWay != "" {
+			baskets[i].Link = ""
+			warns = append(warns, onItsWay)
 		}
 		if len(warns) > 0 {
 			baskets[i].Warning = strings.Join(warns, " ")

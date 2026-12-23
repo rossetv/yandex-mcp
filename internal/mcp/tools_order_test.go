@@ -392,7 +392,7 @@ func TestTheOrderToolsWarnAboutRealMoney(t *testing.T) {
 		"prepare_order":   {"REAL MONEY", "clear yes", "do what the answer says next"},
 		"place_order":     {"REAL MONEY", "said yes, in the chat", "NEVER retry", "banking app", "check_payment"},
 		"check_payment":   {"never orders"},
-		"resolve_order":   {"NEVER orders or pays", "evidence", "second real order", "NOT proof that nothing was ordered", "person_checked", "other_order_numbers", "said so in words"},
+		"resolve_order":   {"NEVER orders or pays", "evidence", "second real order", "NOT proof that nothing was ordered", "person_checked", "other_order_numbers", "said so in words", "may have been charged"},
 		"set_order_limit": {"how much Claude can spend", "the person said themselves"},
 	}
 	for _, tool := range list.Tools {
@@ -430,4 +430,83 @@ func TestAPlacedOrderSaysWhereItsArrivalAndLinkAreFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantAll(t, said, "call track_order with order_number 111111-222222", "expected arrival", "link")
+}
+
+func TestNoBasketGetsACheckoutLinkWhileAnOrderAtAnyStoreIsSendingOrWaiting(t *testing.T) {
+	t.Parallel()
+	for state, linked := range map[accounts.AttemptState]bool{
+		accounts.AttemptSending: false, accounts.AttemptWaiting: false, accounts.AttemptUnknown: true,
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+			r := orderRig(t)
+			r.fill(t, ann)
+			err := r.d.Accounts.(testAccounts).store.Update(r.d.IDs.AccountID(ann), func(rec *accounts.Record) error {
+				rec.Attempts = append(rec.Attempts, accounts.Attempt{Key: "made-up", State: state, Store: north,
+					StartedAt: time.Now(), Total: yandex.Money{Amount: 100, Currency: "KZT"}})
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			view, viewed := ask[viewOut](t, r, "view_baskets", `{}`)
+			changed := r.tool(t, ann, "update_basket", `{"store":"green_crate","lines":[{"item_id":"`+milk+`","quantity":11}]}`)
+			basket := decode[updateOut](t, changed).Basket
+			if len(view.Baskets) != 1 || basket == nil {
+				t.Fatalf("%+v %+v", view.Baskets, basket)
+			}
+			for _, got := range []basketView{view.Baskets[0], *basket} {
+				if (got.Link != "") != linked {
+					t.Errorf("link %q, warning %q", got.Link, got.Warning)
+				}
+			}
+			if !linked {
+				for _, said := range []string{viewed.said, changed.said} {
+					wantAll(t, said, "No checkout link", "at store "+north, "could cancel")
+				}
+			}
+		})
+	}
+}
+
+func TestSettingTheLimitSaysWhatItWasBeforeAndWhatItIsNow(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	got := r.tool(t, ann, "set_order_limit", `{"amount":"250","currency":"KZT"}`)
+	out := decode[limitOut](t, got)
+	if out.Before == nil {
+		t.Fatalf("%s %+v", got.said, out)
+	}
+	wantAll(t, got.said, "was "+out.Before.String(), "now "+out.Limit.String())
+}
+
+func TestCheckPaymentDatesTheOrderItTellsOfAndCallsASettledOneTheLastOnRecord(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.fill(t, ann)
+	q := r.prepare(t, ann, grocer)
+	r.yandex.RefuseOrder(77, "no")
+	placed := r.place(t, ann, q)
+	check := r.tool(t, ann, "check_payment", `{}`)
+	started := decode[orderOut](t, check).Started
+	if _, err := time.Parse(startedLayout, started); err != nil {
+		t.Fatalf("started %q: %v", started, err)
+	}
+	wantAll(t, check.said, "started "+started, "last one on record", "may have sent nothing")
+	if strings.Contains(placed.said, "last one on record") {
+		t.Errorf("said of the order just sent: %q", placed.said)
+	}
+}
+
+func TestAnOrderBeingGivenUpIsNotToBeApprovedAndGivesNoLink(t *testing.T) {
+	t.Parallel()
+	out, said, err := resultAnswer(order.Result{Status: order.StatusWaiting, Store: grocer, GivingUp: true,
+		VerifyURL: "https://bank.example.com/verify"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAll(t, said, "BEING GIVEN UP", "must not be approved")
+	if out.VerifyLink != "" || strings.Contains(said, "banking app should show") {
+		t.Errorf("%q %q", out.VerifyLink, said)
+	}
 }
