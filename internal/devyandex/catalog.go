@@ -140,10 +140,16 @@ func (s *Server) search(c *call) (int, any) {
 			}
 			five = append(five, shown)
 		}
+		// The search calls a store that only delivers later available too.
+		from, to, delivery := "", s.closing().Format(time.RFC3339), deliveryText
+		if p.closed {
+			opens := s.opening()
+			from, to, delivery = opens.Format(time.RFC3339), "", "Tomorrow 09:00"
+		}
 		places = append(places, map[string]any{
-			"slug": p.slug, "title": p.name, "brand": map[string]any{"slug": p.brand}, "business": p.business, "available": !p.closed,
+			"slug": p.slug, "title": p.name, "brand": map[string]any{"slug": p.brand}, "business": p.business, "available": true,
 			"picture": map[string]any{"url": placePicture(p)}, "tags": []string{}, "price_category": "₸₸",
-			"delivery": map[string]any{"text": deliveryText}, "available_to": s.closing().Format(time.RFC3339),
+			"delivery": map[string]any{"text": delivery}, "available_from": from, "available_to": to,
 			"lower_meta": []any{map[string]any{"text": "4.7"}}, "chips": []any{},
 			"link":  map[string]any{"app": "eda.yandex://shop/" + p.slug, "web": p.webLink()},
 			"items": five,
@@ -156,10 +162,14 @@ func (s *Server) search(c *call) (int, any) {
 	}
 }
 
-// closing is the coming 23:00 by the Server's clock.
-func (s *Server) closing() time.Time {
+// closing is the coming 23:00 by the Server's clock, and opening the coming 09:00.
+func (s *Server) closing() time.Time { return s.coming(23) }
+
+func (s *Server) opening() time.Time { return s.coming(9) }
+
+func (s *Server) coming(hour int) time.Time {
 	now := s.now()
-	t := time.Date(now.Year(), now.Month(), now.Day(), 23, 0, 0, 0, now.Location())
+	t := time.Date(now.Year(), now.Month(), now.Day(), hour, 0, 0, 0, now.Location())
 	if !t.After(now) {
 		t = t.AddDate(0, 0, 1)
 	}

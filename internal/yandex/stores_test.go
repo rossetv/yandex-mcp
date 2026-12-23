@@ -3,6 +3,7 @@ package yandex
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -239,5 +240,41 @@ func TestStoreItemsSeenAreForgottenAfterAnHour(t *testing.T) {
 	now = now.Add(time.Hour)
 	if got, err := c.ItemsByID(context.Background(), storeToken, "green_crate", ids, storeAt); err != nil || len(got) != 0 {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// A search by words calls a store available also when it only delivers later, or has just stopped.
+func TestStoreSearchCallsAStoreOpenOnlyWithinItsTimes(t *testing.T) {
+	t.Parallel()
+	c := storeAnswers(t, map[string]string{pathTextSearch: `{"blocks":[{"type":"places","payload":[
+		{"slug":"now","title":"N","business":"shop","available":true,"available_from":"","available_to":"2026-01-01T23:00:00+05:00"},
+		{"slug":"began","title":"B","business":"shop","available":true,"available_from":"2026-01-01T09:00:00+05:00"},
+		{"slug":"later","title":"L","business":"shop","available":true,"available_from":"2026-01-02T09:00:00+05:00"},
+		{"slug":"over","title":"O","business":"shop","available":true,"available_to":"2026-01-01T11:50:00+05:00"},
+		{"slug":"shut","title":"S","business":"shop","available":false},
+		{"slug":"mute","title":"M","business":"shop","available_to":"2026-01-01T11:50:00+05:00"}]}]}`},
+		WithClock(func() time.Time { return time.Date(2026, 1, 1, 7, 0, 0, 0, time.UTC) }))
+	got, err := c.SearchAll(context.Background(), storeToken, "tea", storeAt, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := map[string]string{}
+	for _, m := range got {
+		open := "unknown"
+		if m.Open != nil {
+			open = strconv.FormatBool(*m.Open)
+		}
+		said[m.Slug] = open + " opens " + m.OpensAt + " closes " + m.ClosesAt
+	}
+	want := map[string]string{
+		"now":   "true opens  closes 2026-01-01T23:00:00+05:00",
+		"began": "true opens  closes ",
+		"later": "false opens 2026-01-02T09:00:00+05:00 closes ",
+		"over":  "false opens  closes ",
+		"shut":  "false opens  closes ",
+		"mute":  "unknown opens  closes ",
+	}
+	if !maps.Equal(said, want) {
+		t.Errorf("%q", said)
 	}
 }

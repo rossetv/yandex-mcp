@@ -145,6 +145,15 @@ func TestFindStoresKeepsToTheKindAndSearchesByName(t *testing.T) {
 	}
 }
 
+func TestSearchByWordsTellsAStoreThatDeliversLaterAsClosed(t *testing.T) {
+	t.Parallel()
+	got := newStoresRig(t, true).find(t, `{"query":"Tin Kettle"}`)
+	s := got.bySlug()["tin_kettle"]
+	if s.Open == nil || *s.Open || s.OpensAt == "" || s.ClosesAt != "" {
+		t.Errorf("%+v", got.out)
+	}
+}
+
 func TestFindStoresTellsAPersonWhoIsNotLinkedToLink(t *testing.T) {
 	t.Parallel()
 	if got := newStoresRig(t, false).find(t, `{}`); !got.isError || !strings.Contains(got.said, "Link your Yandex account at "+site) {

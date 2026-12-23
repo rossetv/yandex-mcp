@@ -456,8 +456,10 @@ func (c *Client) SearchAll(ctx context.Context, token, words string, at Point, k
 		Delivery  struct {
 			Text string `json:"text"`
 		} `json:"delivery"`
-		AvailableTo string `json:"available_to"`
-		LowerMeta   []struct {
+		// Each absent or "" when not given.
+		AvailableFrom string `json:"available_from"`
+		AvailableTo   string `json:"available_to"`
+		LowerMeta     []struct {
 			Text string `json:"text"`
 		} `json:"lower_meta"`
 		Link struct {
@@ -479,7 +481,8 @@ func (c *Client) SearchAll(ctx context.Context, token, words string, at Point, k
 			if !ok || kind != "" && s.Kind != kind {
 				return
 			}
-			s.Open, s.ClosesAt, s.DeliveryText = p.Available, p.AvailableTo, p.Delivery.Text
+			s.Open, s.DeliveryText = p.Available, p.Delivery.Text
+			keepToTimes(&s, c.now(), p.AvailableFrom, p.AvailableTo)
 			if len(p.LowerMeta) > 0 {
 				s.Rating = p.LowerMeta[0].Text
 			}
@@ -511,6 +514,24 @@ func (c *Client) SearchAll(ctx context.Context, token, words string, at Point, k
 		})
 	})
 	return matches, nil
+}
+
+// keepToTimes: Yandex calls a store available also when it only delivers later, or has just stopped.
+func keepToTimes(s *Store, now time.Time, from, to string) {
+	opens, errFrom := time.Parse(time.RFC3339, from)
+	closes, errTo := time.Parse(time.RFC3339, to)
+	later := errFrom == nil && opens.After(now)
+	over := errTo == nil && closes.Before(now)
+	if later {
+		s.OpensAt = from
+	}
+	if !over {
+		s.ClosesAt = to
+	}
+	if s.Open != nil && (later || over) {
+		closed := false
+		s.Open = &closed
+	}
 }
 
 // ShopPage reads the fees a shop's own page names.

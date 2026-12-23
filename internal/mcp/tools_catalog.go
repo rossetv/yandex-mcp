@@ -513,7 +513,7 @@ func searchAllStores(ctx context.Context, c *Call, in searchAllIn) (any, string,
 	out := searchAllOut{DeliveredTo: Untrusted{Name: shortened(addr.Title)}, Stores: []matchOut{}}
 	for _, m := range found[:min(len(found), maxStores)] {
 		s := m.Store
-		match := matchOut{storeOut: storeOut{Slug: s.Slug, Kind: s.Kind, Link: storeLink(c.d.Host, s), Open: s.Open, ClosesAt: closingTime(s.ClosesAt),
+		match := matchOut{storeOut: storeOut{Slug: s.Slug, Kind: s.Kind, Link: storeLink(c.d.Host, s), Open: s.Open, OpensAt: storeTime(s.OpensAt), ClosesAt: storeTime(s.ClosesAt),
 			Untrusted: storeText{Name: shortened(s.Name), DeliveryTime: shortened(s.DeliveryText), Rating: shortened(s.Rating)}}, Items: []itemOut{}}
 		shown := m.Items[:min(len(m.Items), perStore)]
 		// A dish is left for its menu, which knows its choices.

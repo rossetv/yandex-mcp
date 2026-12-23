@@ -43,6 +43,7 @@ type Store struct {
 	Kind         Kind   `json:"kind"`
 	Brand        string `json:"brand,omitempty"`
 	Open         *bool  `json:"open,omitempty"` // nil when Yandex does not say
+	OpensAt      string `json:"opens_at,omitempty"`
 	ClosesAt     string `json:"closes_at,omitempty"`
 	DeliveryText string `json:"delivery,omitempty"`
 	Rating       string `json:"rating,omitempty"`
