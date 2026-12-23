@@ -28,6 +28,10 @@ func answer(status int, body string) http.HandlerFunc {
 	}
 }
 
+// do is an operation of one request. It is here only, so that the client's own operations take their
+// sender once.
+func (c *Client) do(ctx context.Context, r request, out any) error { return c.operation(ctx)(r, out) }
+
 // as is a context of the person with that login key.
 func as(login string) context.Context {
 	return WithIdentity(context.Background(), Identity{LoginKey: login, DeviceID: "device-of-" + login})

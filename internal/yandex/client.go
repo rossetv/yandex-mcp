@@ -136,9 +136,19 @@ type request struct {
 // Format keeps the cookie out of anything that prints a request.
 func (r request) Format(f fmt.State, _ rune) { _, _ = fmt.Fprintf(f, "%s %s", r.Method, r.Path) }
 
-// do makes the call and decodes the JSON answer into out (when not nil). The errors it gives hold no
-// URL, cookie, header or body, and match ErrNotSent when nothing was sent.
-func (c *Client) do(ctx context.Context, r request, out any) error {
+// sender makes one request of an operation and decodes the JSON answer into out (when not nil). The
+// errors it gives hold no URL, cookie, header or body, and match ErrNotSent when nothing was sent.
+type sender func(r request, out any) error
+
+// operation gives what sends the requests of one operation. The login is looked up here, once, so that
+// after a Forget an operation still running writes only to a record nobody can find.
+func (c *Client) operation(ctx context.Context) sender {
+	id := c.identity(ctx)
+	person := c.loginFor(id.LoginKey)
+	return func(r request, out any) error { return c.perform(ctx, id, person, r, out) }
+}
+
+func (c *Client) perform(ctx context.Context, id Identity, person *login, r request, out any) error {
 	// First, so that a call that is not allowed reads no cookie and sends nothing.
 	if !c.allowed(ctx, r.Method, r.Path, r.Query) {
 		return notSent{&RefusedError{Method: r.Method, Path: r.Path}}
@@ -152,9 +162,6 @@ func (c *Client) do(ctx context.Context, r request, out any) error {
 	if isCancel(r.Method, r.Path) {
 		r.Body = map[string]string{"reasonCode": "client.self.did_not_pay"}
 	}
-	// Looked up once, so that a call still running when its login is forgotten does not bring it back.
-	id := c.identity(ctx)
-	person := c.loginFor(id.LoginKey)
 	err := c.send(ctx, id, person, r, out)
 	var te *TransientError
 	// The web app repeats this one call when Yandex answers that it conflicts.
@@ -244,13 +251,15 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 		status == http.StatusTooManyRequests, status < 200, status >= 500:
 		return &TransientError{Reason: fmt.Sprintf("status %d", status), cause: answered(status)}
 	case status >= 400:
-		secrets := []string{session, id.DeviceID}
+		secrets := append([]string{session, id.DeviceID}, cookieValues(r.Token)...)
+		set := cookieValues(strings.TrimPrefix(cookie, r.Token))
 		for _, k := range resp.Cookies() {
-			secrets = append(secrets, k.Value)
+			set = append(set, k.Value)
 		}
-		for _, part := range strings.Split(cookie, "; ") {
-			_, v, _ := strings.Cut(part, "=")
-			secrets = append(secrets, v)
+		for _, v := range set {
+			if len(v) >= minSecret {
+				secrets = append(secrets, v)
+			}
 		}
 		return readRefusal(status, raw, secrets)
 	case len(raw) > answerLimit:
@@ -278,6 +287,16 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 		return &shapeError{}
 	}
 	return nil
+}
+
+// cookieValues gives the values in a Cookie header.
+func cookieValues(header string) []string {
+	var out []string
+	for _, part := range strings.Split(header, "; ") {
+		_, v, _ := strings.Cut(part, "=")
+		out = append(out, v)
+	}
+	return out
 }
 
 // isCaptcha tells a robot check by its answer: a page that speaks of a captcha, or JSON that says it

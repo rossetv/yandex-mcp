@@ -29,6 +29,7 @@ var (
 	ErrInvalidID = errors.New("yandex: not a valid id")
 	// ErrNotSent is matched, with errors.Is, only by the error of a call of which nothing left this
 	// process. Any other failure may have reached Yandex.
+	// An operation that changes something never gives it once its first request has gone out.
 	ErrNotSent = errors.New("yandex: the request was not sent")
 )
 
@@ -49,6 +50,16 @@ type notSent struct{ error }
 
 func (e notSent) Unwrap() error        { return e.error }
 func (e notSent) Is(target error) bool { return target == ErrNotSent }
+
+// sentAlready takes the ErrNotSent mark off the error of a later request of an operation that has
+// already sent a change; what else the error says stays.
+func sentAlready(err error) error {
+	var ns notSent
+	if errors.As(err, &ns) {
+		return ns.error
+	}
+	return err
+}
 
 // shapeError is an answer that was read but is not what Yandex sends.
 type shapeError struct{}
@@ -107,6 +118,9 @@ func cleanTransport(err error) error {
 	}
 	return &TransientError{Reason: why, cause: cause}
 }
+
+// A shorter value that Yandex set, such as a flag of "0", is in a sentence by chance.
+const minSecret = 8
 
 var codeRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 

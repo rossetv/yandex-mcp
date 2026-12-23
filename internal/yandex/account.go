@@ -20,12 +20,16 @@ var passportUID = regexp.MustCompile(`^[1-9][0-9]{0,30}$`)
 // Launch asks Yandex who the token is signed in as, and gives that person's login key. An answer that
 // names nobody is ErrSignedOut.
 func (c *Client) Launch(ctx context.Context, token string) (string, error) {
+	return launch(c.operation(ctx), token)
+}
+
+func launch(send sender, token string) (string, error) {
 	var out struct {
 		Profile struct {
 			UID json.RawMessage `json:"passport_uid"`
 		} `json:"profile"`
 	}
-	if err := c.do(ctx, request{Method: http.MethodPost, Path: pathLaunch, Token: token, Body: struct{}{}}, &out); err != nil {
+	if err := send(request{Method: http.MethodPost, Path: pathLaunch, Token: token, Body: struct{}{}}, &out); err != nil {
 		return "", err
 	}
 	// A number or a text.
@@ -57,7 +61,7 @@ func (c *Client) CheckLogin(ctx context.Context, token, loginKey string) error {
 	l.use(began)
 	doubts := l.doubts
 	c.mu.Unlock()
-	got, err := c.Launch(ctx, token)
+	got, err := launch(c.operation(ctx), token)
 	if err == nil && got != loginKey {
 		err = ErrSignedOut
 	}
@@ -88,7 +92,7 @@ func (c *Client) CheckDue(loginKey string) bool {
 // context's identity.
 func (c *Client) Addresses(ctx context.Context, token string) ([]Address, error) {
 	var list []json.RawMessage
-	if err := c.do(ctx, request{Method: http.MethodGet, Path: "/api/v3/user/addresses", Token: token}, &list); err != nil {
+	if err := c.operation(ctx)(request{Method: http.MethodGet, Path: "/api/v3/user/addresses", Token: token}, &list); err != nil {
 		return nil, err
 	}
 	key := c.identity(ctx).LoginKey

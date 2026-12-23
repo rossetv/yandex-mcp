@@ -60,7 +60,7 @@ func (c *Client) History(ctx context.Context, token, cursor string) ([]Order, st
 			Numbers []string `json:"order_nrs_to_update"`
 		} `json:"update_settings"`
 	}
-	err := c.do(ctx, request{Method: http.MethodPost, Path: "/eats/v1/orders-info/v1/orders", Token: token, Body: body}, &out)
+	err := c.operation(ctx)(request{Method: http.MethodPost, Path: "/eats/v1/orders-info/v1/orders", Token: token, Body: body}, &out)
 	if err != nil {
 		return nil, "", err
 	}
@@ -178,7 +178,7 @@ func (c *Client) OrderDetails(ctx context.Context, token, orderNr string) (Order
 			} `json:"sections"`
 		} `json:"order"`
 	}
-	err := c.do(ctx, request{Method: http.MethodPost, Path: "/eats/v1/orders-info/v1/desktop/order-details", Token: token,
+	err := c.operation(ctx)(request{Method: http.MethodPost, Path: "/eats/v1/orders-info/v1/desktop/order-details", Token: token,
 		Body: map[string]string{"order_nr": orderNr}}, &out)
 	if err != nil {
 		return OrderDetail{}, err
@@ -241,7 +241,7 @@ func (c *Client) Track(ctx context.Context, token, orderNr string) (Tracking, er
 			Status string `json:"order_status"`
 		} `json:"analytics"`
 	}
-	err := c.do(ctx, request{Method: http.MethodGet, Path: "/eats/v1/eats-orders-tracking/v1/tracking-for-desktop",
+	err := c.operation(ctx)(request{Method: http.MethodGet, Path: "/eats/v1/eats-orders-tracking/v1/tracking-for-desktop",
 		Query: url.Values{"order_nr": {orderNr}}, Token: token}, &out)
 	switch {
 	case err != nil:

@@ -59,7 +59,7 @@ func (l *login) stale(now time.Time) bool {
 }
 
 // loginFor gives what is kept for the person with that login key. Without a key nothing is kept: each
-// such call gets a client session of its own and no cookies, and they all share one pace.
+// such operation gets a client session of its own and no cookies, and they all share one pace.
 func (c *Client) loginFor(key string) *login {
 	c.mu.Lock()
 	defer c.mu.Unlock()

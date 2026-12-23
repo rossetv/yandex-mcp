@@ -139,3 +139,14 @@ func TestAnOrderThatCannotBeMadeWholeIsNotSent(t *testing.T) {
 		t.Errorf("sent %d", sent.Load())
 	}
 }
+
+func TestAnOrderThatNeverLeftOrderedNothing(t *testing.T) {
+	t.Parallel()
+	c := testClient(t, answer(200, `{}`), WithOrdering())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := c.PlaceOrder(ctx, offerToken, "made_up_shop", madeUpAddress, madeUpOffer())
+	if !errors.Is(err, context.Canceled) || SortOrderError(err) != OrderRefused {
+		t.Errorf("sorted %d: %v", SortOrderError(err), err)
+	}
+}

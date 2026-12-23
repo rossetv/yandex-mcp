@@ -42,7 +42,7 @@ func (c *Client) PaymentStatus(ctx context.Context, token, orderNr string) (Paym
 		} `json:"meta"`
 		Transparent json.RawMessage `json:"transparentPayment"`
 	}
-	err := c.do(ctx, request{Method: http.MethodPost, Path: "/eats/v1/eats-payments/v1/order/tracking", Token: token,
+	err := c.operation(ctx)(request{Method: http.MethodPost, Path: "/eats/v1/eats-payments/v1/order/tracking", Token: token,
 		Body: map[string]string{"order_id": orderNr}}, &out)
 	if err != nil {
 		return Payment{}, 0, err
@@ -93,7 +93,7 @@ type AwaitingOrder struct {
 // one the total is in.
 func (c *Client) AwaitingPayment(ctx context.Context, token, currency string) (*AwaitingOrder, error) {
 	var out map[string]json.RawMessage
-	err := c.do(ctx, request{Method: http.MethodGet, Path: "/api/v1/orders/awaiting-payment", Token: token, EmptyOK: true}, &out)
+	err := c.operation(ctx)(request{Method: http.MethodGet, Path: "/api/v1/orders/awaiting-payment", Token: token, EmptyOK: true}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -158,5 +158,5 @@ func (c *Client) CancelUnpaid(ctx context.Context, token, orderNr string) error 
 		return err
 	}
 	// The client gives the body, which is always the same.
-	return c.do(ctx, request{Method: http.MethodPost, Path: cancelPrefix + orderNr + cancelSuffix, Token: token}, nil)
+	return c.operation(ctx)(request{Method: http.MethodPost, Path: cancelPrefix + orderNr + cancelSuffix, Token: token}, nil)
 }

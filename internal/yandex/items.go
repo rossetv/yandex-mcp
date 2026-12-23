@@ -119,7 +119,7 @@ type described struct {
 }
 
 // menu reads a restaurant's whole menu.
-func (c *Client) menu(ctx context.Context, token, slug string, at Point) ([]described, error) {
+func (c *Client) menu(send sender, token, slug string, at Point) ([]described, error) {
 	var out struct {
 		Payload struct {
 			Categories []json.RawMessage `json:"categories"`
@@ -130,7 +130,7 @@ func (c *Client) menu(ctx context.Context, token, slug string, at Point) ([]desc
 		"longitude":     {strconv.FormatFloat(at.Lon, 'f', -1, 64)},
 		"autoTranslate": {"false"},
 	}}
-	if err := c.do(ctx, r, &out); err != nil {
+	if err := send(r, &out); err != nil {
 		return nil, err
 	}
 	if out.Payload.Categories == nil {
@@ -155,7 +155,7 @@ func (c *Client) menu(ctx context.Context, token, slug string, at Point) ([]desc
 }
 
 // shopSearch is Yandex's own search inside one shop.
-func (c *Client) shopSearch(ctx context.Context, token, slug, words string, at Point) ([]Item, error) {
+func (c *Client) shopSearch(send sender, token, slug, words string, at Point) ([]Item, error) {
 	var out struct {
 		Blocks   []json.RawMessage `json:"blocks"`
 		Currency json.RawMessage   `json:"currency"`
@@ -163,7 +163,7 @@ func (c *Client) shopSearch(ctx context.Context, token, slug, words string, at P
 	r := request{Method: http.MethodPost, Path: pathShopSearch, Token: token, At: &at, Large: true, Body: map[string]any{
 		"place_slug": slug, "text": words, "location": map[string]float64{"lat": at.Lat, "lon": at.Lon},
 	}}
-	if err := c.do(ctx, r, &out); err != nil {
+	if err := send(r, &out); err != nil {
 		return nil, err
 	}
 	if out.Blocks == nil {
@@ -224,6 +224,10 @@ func matching(dishes []described, words []string) []Item {
 // SearchStore finds items in one store by words, and says what kind of store it is. It gives every
 // match, best first; there can be hundreds.
 func (c *Client) SearchStore(ctx context.Context, token, slug, words string, at Point) (Kind, []Item, error) {
+	return c.searchStore(c.operation(ctx), token, slug, words, at)
+}
+
+func (c *Client) searchStore(send sender, token, slug, words string, at Point) (Kind, []Item, error) {
 	if err := checkStore(slug); err != nil {
 		return "", nil, err
 	}
@@ -232,7 +236,7 @@ func (c *Client) SearchStore(ctx context.Context, token, slug, words string, at 
 		return "", nil, errNoWords
 	}
 	if c.knownKind(slug) != KindRestaurant {
-		items, err := c.shopSearch(ctx, token, slug, words, at)
+		items, err := c.shopSearch(send, token, slug, words, at)
 		if err == nil {
 			return KindShop, items, nil
 		}
@@ -241,7 +245,7 @@ func (c *Client) SearchStore(ctx context.Context, token, slug, words string, at 
 			return "", nil, err
 		}
 	}
-	dishes, err := c.menu(ctx, token, slug, at)
+	dishes, err := c.menu(send, token, slug, at)
 	if err != nil {
 		return "", nil, err
 	}
@@ -250,10 +254,14 @@ func (c *Client) SearchStore(ctx context.Context, token, slug, words string, at 
 
 // StoreKind says whether a store is a shop or a restaurant, asking Yandex only the first time.
 func (c *Client) StoreKind(ctx context.Context, token, slug string, at Point) (Kind, error) {
+	return c.storeKind(c.operation(ctx), token, slug, at)
+}
+
+func (c *Client) storeKind(send sender, token, slug string, at Point) (Kind, error) {
 	if k := c.knownKind(slug); k != "" {
 		return k, nil
 	}
-	k, _, err := c.SearchStore(ctx, token, slug, "a", at)
+	k, _, err := c.searchStore(send, token, slug, "a", at)
 	return k, err
 }
 
@@ -264,13 +272,14 @@ func (c *Client) ItemsByID(ctx context.Context, token, slug string, ids []string
 	if err := checkStore(slug); err != nil {
 		return nil, err
 	}
-	kind, err := c.StoreKind(ctx, token, slug, at)
+	send := c.operation(ctx)
+	kind, err := c.storeKind(send, token, slug, at)
 	if err != nil {
 		return nil, err
 	}
 	byID := map[string]Item{}
 	if kind == KindRestaurant {
-		dishes, err := c.menu(ctx, token, slug, at)
+		dishes, err := c.menu(send, token, slug, at)
 		if err != nil {
 			return nil, err
 		}

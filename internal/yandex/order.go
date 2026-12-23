@@ -87,7 +87,7 @@ func (c *Client) PlaceOrder(ctx context.Context, token, slug string, addr Addres
 		Number string `json:"order_nr"`
 	}
 	at := Point{Lat: addr.Lat, Lon: addr.Lon}
-	if err := c.do(ctx, request{Method: http.MethodPost, Path: pathOrders, Token: token, At: &at, Body: body}, &out); err != nil {
+	if err := c.operation(ctx)(request{Method: http.MethodPost, Path: pathOrders, Token: token, At: &at, Body: body}, &out); err != nil {
 		return "", err
 	}
 	if CheckOrderNr(out.Number) != nil {
@@ -110,7 +110,6 @@ const (
 
 // SortOrderError sorts an error of PlaceOrder. Only what clearly ordered nothing is said to have.
 func SortOrderError(err error) OrderFailure {
-	var refused *RefusedError
 	var status *StatusError
 	switch {
 	case errors.Is(err, ErrUnauthorized), errors.Is(err, ErrSignedOut):
@@ -122,7 +121,7 @@ func SortOrderError(err error) OrderFailure {
 		case status.Explained && status.Status >= 400 && status.Status < 500:
 			return OrderRefused
 		}
-	case errors.As(err, &refused), errors.Is(err, errIncompleteOrder), errors.Is(err, errBadHost):
+	case errors.Is(err, ErrNotSent), errors.Is(err, errIncompleteOrder):
 		return OrderRefused
 	}
 	return OrderUnknown

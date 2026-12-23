@@ -168,23 +168,23 @@ type cartEntry struct {
 	Country  cartCountry `json:"country"`
 }
 
-func (c *Client) multiCarts(ctx context.Context, token string, at Point) ([]cartEntry, error) {
+func multiCarts(send sender, token string, at Point) ([]cartEntry, error) {
 	var out struct {
 		Carts []cartEntry `json:"carts"`
 	}
 	r := cartCall(http.MethodPost, pathMultiCarts, token, at, "", map[string]bool{"need_items_icons": true})
-	err := c.do(ctx, r, &out)
+	err := send(r, &out)
 	return out.Carts, err
 }
 
-func (c *Client) fullCart(ctx context.Context, token string, at Point, slug string) (*cartWire, error) {
+func fullCart(send sender, token string, at Point, slug string) (*cartWire, error) {
 	if err := CheckSlug(slug); err != nil {
 		return nil, err
 	}
 	var out struct {
 		Cart *cartWire `json:"cart"`
 	}
-	if err := c.do(ctx, cartCall(http.MethodPost, pathFullCarts, token, at, slug, struct{}{}), &out); err != nil {
+	if err := send(cartCall(http.MethodPost, pathFullCarts, token, at, slug, struct{}{}), &out); err != nil {
 		return nil, err
 	}
 	// An answer with no cart in it must not pass for an empty basket.
@@ -197,7 +197,8 @@ func (c *Client) fullCart(ctx context.Context, token string, at Point, slug stri
 // Carts lists the person's baskets. Each is read in full as well, since the list counts the bag a store
 // adds by itself among a basket's items.
 func (c *Client) Carts(ctx context.Context, token string, at Point) ([]CartSummary, error) {
-	entries, err := c.multiCarts(ctx, token, at)
+	send := c.operation(ctx)
+	entries, err := multiCarts(send, token, at)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +212,7 @@ func (c *Client) Carts(ctx context.Context, token string, at Point) ([]CartSumma
 		if err != nil {
 			return nil, &shapeError{}
 		}
-		full, err := c.fullCart(ctx, token, at, e.Slug)
+		full, err := fullCart(send, token, at, e.Slug)
 		if err != nil {
 			return nil, err
 		}
@@ -223,7 +224,7 @@ func (c *Client) Carts(ctx context.Context, token string, at Point) ([]CartSumma
 
 // Cart reads the basket at one store with its bill. A store with no basket gives one with no lines.
 func (c *Client) Cart(ctx context.Context, token string, at Point, slug string) (Cart, error) {
-	w, err := c.fullCart(ctx, token, at, slug)
+	w, err := fullCart(c.operation(ctx), token, at, slug)
 	if err != nil {
 		return Cart{}, err
 	}
@@ -431,7 +432,7 @@ func (c *Client) AddLine(ctx context.Context, token string, at Point, slug strin
 		ID   cartText        `json:"id"`
 		Cart json.RawMessage `json:"cart"`
 	}
-	if err := c.do(ctx, cartCall(http.MethodPost, pathCartLines, token, at, "", body), &out); err != nil {
+	if err := c.operation(ctx)(cartCall(http.MethodPost, pathCartLines, token, at, "", body), &out); err != nil {
 		return "", nil, err
 	}
 	if CheckLineID(string(out.ID)) != nil {
@@ -466,7 +467,7 @@ func (c *Client) ChangeLine(ctx context.Context, token string, at Point, slug, l
 		Cart json.RawMessage `json:"cart"`
 	}
 	r.EmptyOK = true
-	if err := c.do(ctx, r, &out); err != nil {
+	if err := c.operation(ctx)(r, &out); err != nil {
 		return nil, err
 	}
 	return writtenCart(slug, out.Cart), nil
@@ -478,7 +479,7 @@ func (c *Client) RemoveLine(ctx context.Context, token string, at Point, slug, l
 	if err != nil {
 		return err
 	}
-	return c.do(ctx, r, nil)
+	return c.operation(ctx)(r, nil)
 }
 
 // EmptyCart empties the basket at one store, and reads it back to see that it is empty.
@@ -486,12 +487,13 @@ func (c *Client) EmptyCart(ctx context.Context, token string, at Point, slug str
 	if err := CheckSlug(slug); err != nil {
 		return err
 	}
-	if err := c.do(ctx, cartCall(http.MethodDelete, pathCarts, token, at, slug, nil), nil); err != nil {
+	send := c.operation(ctx)
+	if err := send(cartCall(http.MethodDelete, pathCarts, token, at, slug, nil), nil); err != nil {
 		return err
 	}
-	left, err := c.fullCart(ctx, token, at, slug)
+	left, err := fullCart(send, token, at, slug)
 	if err != nil {
-		return err
+		return sentAlready(err)
 	}
 	if len(left.Items) > 0 {
 		return ErrNotEmptied

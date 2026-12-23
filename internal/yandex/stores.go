@@ -222,7 +222,7 @@ func (c *Client) NearbyStores(ctx context.Context, token string, at Point, kind 
 		Data map[string]json.RawMessage `json:"data"`
 	}
 	r := request{Method: http.MethodPost, Path: pathLayout, Token: token, At: &at, Large: true, Body: body}
-	if err := c.do(ctx, r, &out); err != nil {
+	if err := c.operation(ctx)(r, &out); err != nil {
 		return nil, err
 	}
 	if out.Data == nil {
@@ -306,7 +306,7 @@ func (c *Client) SearchAll(ctx context.Context, token, words string, at Point, k
 		Currency json.RawMessage `json:"currency"`
 	}
 	r := request{Method: http.MethodPost, Path: pathTextSearch, Token: token, At: &at, Large: true, Body: body}
-	if err := c.do(ctx, r, &out); err != nil {
+	if err := c.operation(ctx)(r, &out); err != nil {
 		return nil, err
 	}
 	if out.Blocks == nil {
@@ -427,7 +427,7 @@ func (c *Client) ShopPage(ctx context.Context, token, slug string, at Point) (Sh
 		"slug": slug, "location": map[string]float64{"lat": at.Lat, "lon": at.Lon},
 		"shipping_types": []string{"delivery"}, "ecombo_subscribed": false,
 	}}
-	if err := c.do(ctx, r, &out); err != nil {
+	if err := c.operation(ctx)(r, &out); err != nil {
 		return ShopPage{}, err
 	}
 	shop := out.Found.Shop

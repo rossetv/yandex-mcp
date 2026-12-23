@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -225,5 +226,87 @@ func TestOnlyARequestThatNeverLeftSaysSo(t *testing.T) {
 	again := testClient(t, answer(409, ``), WithPace(0.001, 1))
 	if err := again.do(short(t), request{Method: http.MethodPost, Path: pathFullCarts, Token: layout.Token}, nil); errors.Is(err, ErrNotSent) || !isTransient(err) {
 		t.Errorf("cut short before the second send: %v", err)
+	}
+}
+
+func TestAFailureAfterAChangeWentOutNeverSaysNothingWasSent(t *testing.T) {
+	t.Parallel()
+	const slug, line, nr = "made_up_shop", "1", madeUpOrderNr
+	at := Point{Lat: 51.1283, Lon: 71.4305}
+	for name, change := range map[string]func(context.Context, *Client) error{
+		"add a line": func(ctx context.Context, c *Client) error {
+			_, _, err := c.AddLine(ctx, layout.Token, at, slug, KindShop, "made-up-item", 1, nil)
+			return err
+		},
+		"change a line": func(ctx context.Context, c *Client) error {
+			_, err := c.ChangeLine(ctx, layout.Token, at, slug, line, 2, nil)
+			return err
+		},
+		"remove a line": func(ctx context.Context, c *Client) error {
+			return c.RemoveLine(ctx, layout.Token, at, slug, line)
+		},
+		"empty a basket": func(ctx context.Context, c *Client) error {
+			return c.EmptyCart(ctx, layout.Token, at, slug)
+		},
+		"order": func(ctx context.Context, c *Client) error {
+			_, err := c.PlaceOrder(ctx, layout.Token, slug, madeUpAddress, madeUpOffer())
+			return err
+		},
+		"give up an order": func(ctx context.Context, c *Client) error {
+			return c.CancelUnpaid(WithGiveUp(ctx, nr), layout.Token, nr)
+		},
+	} {
+		var got atomic.Int32
+		// One request is all the pace allows, so a second one waits until the context ends.
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			got.Add(1)
+			if r.URL.Path != pathCarts {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}, WithPace(0.001, 1), WithOrdering())
+		ctx, cancel := context.WithTimeout(as("a"), 50*time.Millisecond)
+		err := change(ctx, c)
+		cancel()
+		if err == nil || errors.Is(err, ErrNotSent) || got.Load() != 1 {
+			t.Errorf("%s: received %d, says not sent %v: %v", name, got.Load(), errors.Is(err, ErrNotSent), err)
+		}
+		if name == "empty a basket" && !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: what ended it is lost: %v", name, err)
+		}
+	}
+}
+
+func TestAShortCookieYandexSetsDoesNotHideItsReason(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ body, words, code string }{
+		{`{"code":4030,"err":"Minimum order is 500"}`, "Minimum order is 500", "4030"},
+		{`{"code":4030,"err":"bad visit long-visit-value"}`, "", "4030"},
+		{`{"code":"x.long-visit-value","err":"No"}`, "No", ""},
+	} {
+		c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			http.SetCookie(w, &http.Cookie{Name: "is_gdpr", Value: "0"})
+			// Kept, so it goes out with the second call as well.
+			http.SetCookie(w, &http.Cookie{Name: "_yasc", Value: "0"})
+			http.SetCookie(w, &http.Cookie{Name: "seen", Value: "long-visit-value"})
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, tc.body)
+		})
+		for range 2 {
+			var se *StatusError
+			if err := c.do(as("a"), layout, nil); !errors.As(err, &se) || se.Words() != tc.words || se.Code != tc.code {
+				t.Errorf("%s: %v, words=%q code=%q", tc.body, err, se.Words(), se.Code)
+			}
+		}
+	}
+}
+
+func TestThePersonsOwnCookieIsCaughtHoweverShort(t *testing.T) {
+	t.Parallel()
+	r := layout
+	r.Token = "Session_id=own12"
+	var se *StatusError
+	err := testClient(t, answer(400, `{"code":"x.own12","err":"bad own12"}`)).do(context.Background(), r, nil)
+	if !errors.As(err, &se) || se.Words() != "" || se.Code != "" {
+		t.Errorf("%v: words=%q code=%q", err, se.Words(), se.Code)
 	}
 }

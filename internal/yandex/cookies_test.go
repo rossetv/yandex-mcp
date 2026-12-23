@@ -222,3 +222,57 @@ func TestPrintingWhatHoldsACookieDoesNotShowIt(t *testing.T) {
 		}
 	}
 }
+
+func TestForgetBetweenTwoRequestsOfOneOperationLeavesNothing(t *testing.T) {
+	t.Parallel()
+	at := Point{Lat: 51.1283, Lon: 71.4305}
+	const slug = "made_up_place"
+	for name, tc := range map[string]struct {
+		requests int
+		run      func(*Client) error
+	}{
+		"list the baskets": {2, func(c *Client) error {
+			_, err := c.Carts(as("a"), layout.Token, at)
+			return err
+		}},
+		"empty a basket": {2, func(c *Client) error {
+			return c.EmptyCart(as("a"), layout.Token, at, slug)
+		}},
+		"search a store": {2, func(c *Client) error {
+			_, _, err := c.SearchStore(as("a"), layout.Token, slug, "tea", at)
+			return err
+		}},
+		"learn a store's kind": {2, func(c *Client) error {
+			_, err := c.StoreKind(as("a"), layout.Token, slug, at)
+			return err
+		}},
+		"read items": {3, func(c *Client) error {
+			_, err := c.ItemsByID(as("a"), layout.Token, slug, []string{"1"}, at)
+			return err
+		}},
+	} {
+		var c *Client
+		requests := 0
+		c = testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if requests++; requests == 1 {
+				c.Forget("a")
+			}
+			http.SetCookie(w, &http.Cookie{Name: "_yasc", Value: "v"})
+			switch r.URL.Path {
+			case pathMultiCarts:
+				_, _ = io.WriteString(w, `{"carts":[{"cart_id":"1","place_slug":"made_up_place","place_business":"shop",`+
+					`"items_cost_decimal":"1","country":{"currency":{"code":"KZT"}}}]}`)
+			case pathFullCarts:
+				_, _ = io.WriteString(w, `{"cart":{}}`)
+			case pathShopSearch:
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"code":"place_not_found"}`)
+			case menuPrefix + slug:
+				_, _ = io.WriteString(w, `{"payload":{"categories":[]}}`)
+			}
+		})
+		if err := tc.run(c); err != nil || requests != tc.requests || len(c.logins) != 0 {
+			t.Errorf("%s: err=%v requests=%d kept=%d", name, err, requests, len(c.logins))
+		}
+	}
+}
