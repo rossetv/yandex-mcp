@@ -3,7 +3,7 @@
 //	yandex-mcp                          serves the site and /mcp for several people behind Cloudflare Access
 //	yandex-mcp health                   asks the running server whether it is well, and exits 0 or 1
 //	yandex-mcp stdio                    serves one local account over standard input and output
-//	yandex-mcp link                     links the local account: reads the two sign-in cookies from standard input
+//	yandex-mcp link                     links the local account: asks for the two sign-in cookies, unshown, or reads them
 //	yandex-mcp set address [id]         chooses the local account's delivery address, or lists the choices
 //	yandex-mcp set card [id]            chooses the local account's card, or lists the choices
 //	yandex-mcp set limit <amount> <cur> sets the local account's spending limit per order
@@ -121,7 +121,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *s
 		return stopped(ctx, link(ctx, in, out, log))
 	case args[0] == "set" && len(args) >= 2:
 		return local(ctx, log, func(app *wire.App) error {
-			return setStopped(ctx, set(ctx, app, args[1:], out), args[1:], out)
+			return setStopped(ctx, linkRemedy(set(ctx, app, args[1:], out)), args[1:], out)
 		})
 	}
 	return errors.New(usage)
@@ -131,6 +131,17 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, log *s
 func stopped(ctx context.Context, err error) error {
 	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		return nil
+	}
+	return err
+}
+
+// linkRemedy says what to do about a sign-in that is missing or has ended.
+func linkRemedy(err error) error {
+	switch {
+	case errors.Is(err, accounts.ErrExpired):
+		return fmt.Errorf("%w: run yandex-mcp link again", err)
+	case errors.Is(err, accounts.ErrNotLinked):
+		return fmt.Errorf("%w: run yandex-mcp link", err)
 	}
 	return err
 }
@@ -387,7 +398,7 @@ func stdio(ctx context.Context, app *wire.App) error {
 	}
 }
 
-// link reads the two cookie values from in, a line each, never from the arguments, which others can see.
+// link takes the two cookie values from in, never from the arguments, which others can see.
 func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) error {
 	cfg, err := config.Load(config.Local)
 	if err != nil {
@@ -411,13 +422,8 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	if err := canOpen(cfg, checked.Store); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "Sign in to https://%s in a browser and copy the values of its two cookies, Session_id and sessionid2. "+
-		"They open your account: paste them nowhere else.\n"+
-		"Paste the value of Session_id, press Enter, paste the value of sessionid2, press Enter and then Ctrl-D.\n", cfg.Host); err != nil {
-		return err
-	}
 	unlinked := func() { _, _ = fmt.Fprintln(out, "Stopped. No account was linked.") }
-	text, err := readInput(ctx, in)
+	session, second, err := cookieValues(ctx, in, out, cfg.Host)
 	if ctx.Err() != nil {
 		unlinked()
 		return ctx.Err()
@@ -425,17 +431,11 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	if err != nil {
 		return err
 	}
-	// sessionid2 may be left out.
-	values := strings.Fields(string(text))
-	if len(values) == 0 || len(values) > 2 {
-		return errors.New("paste the value of Session_id and then of sessionid2, a line each, on standard input")
-	}
-	values = append(values, "")
 	return local(ctx, log, func(app *wire.App) error {
 		if _, err := fmt.Fprintln(out, "Waiting for Yandex Eats..."); err != nil {
 			return err
 		}
-		if err := app.Sessions.LinkWithCookie(ctx, accounts.LocalID, values[0], values[1], nil); err != nil {
+		if err := app.Sessions.LinkWithCookie(ctx, accounts.LocalID, session, second, nil); err != nil {
 			// The link is saved in one last step, so a stopped one has saved nothing.
 			if ctx.Err() != nil {
 				unlinked()
@@ -448,20 +448,77 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	})
 }
 
-// readInput reads what link is given, and gives up when ctx is done: a read under way cannot be interrupted.
-func readInput(ctx context.Context, in io.Reader) ([]byte, error) {
-	var text []byte
+// cookieValues asks for the two values and reads them: a line each at a terminal, which is kept from
+// showing them, and otherwise all that in holds. sessionid2 may be left out.
+func cookieValues(ctx context.Context, in io.Reader, out io.Writer, host string) (session, second string, err error) {
+	// Before the prompt, so that nothing can be pasted while the terminal still shows it.
+	restore, err := hideTyping(in)
+	if err != nil {
+		return "", "", err
+	}
+	how := "Paste the value of Session_id, press Enter, paste the value of sessionid2, press Enter and then Ctrl-D."
+	if restore != nil {
+		defer func() { err = errors.Join(err, restore()) }()
+		how = "What you paste is not shown.\nPaste the value of Session_id and press Enter."
+	}
+	if _, err := fmt.Fprintf(out, "Sign in to https://%s in a browser and copy the values of its two cookies, Session_id and sessionid2. "+
+		"They open your account: paste them nowhere else.\n%s\n", host, how); err != nil {
+		return "", "", err
+	}
+	if restore != nil {
+		return typedValues(ctx, in, out)
+	}
+	text, err := untilDone(ctx, func() ([]byte, error) { return io.ReadAll(io.LimitReader(in, maxInput)) })
+	if err != nil {
+		return "", "", err
+	}
+	values := strings.Fields(string(text))
+	if len(values) == 0 || len(values) > 2 {
+		return "", "", errors.New("paste the value of Session_id and then of sessionid2, a line each, on standard input")
+	}
+	values = append(values, "")
+	return values[0], values[1], nil
+}
+
+func typedValues(ctx context.Context, in io.Reader, out io.Writer) (session, second string, err error) {
+	typed := &lines{in: in}
+	session, err = untilDone(ctx, typed.next)
+	if err != nil {
+		return "", "", err
+	}
+	if session == "" {
+		return "", "", errors.New("nothing was pasted for Session_id")
+	}
+	if _, err := fmt.Fprintln(out, "Session_id was read.\nPaste the value of sessionid2 and press Enter, or only Enter if there is none."); err != nil {
+		return "", "", err
+	}
+	second, err = untilDone(ctx, typed.next)
+	if err != nil {
+		return "", "", err
+	}
+	said := "sessionid2 was read."
+	if second == "" {
+		said = "No sessionid2 was given."
+	}
+	_, err = fmt.Fprintln(out, said)
+	return session, second, err
+}
+
+// untilDone gives what read gives, or gives up when ctx is done: a read under way cannot be interrupted.
+func untilDone[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	var got T
 	var err error
-	read := make(chan struct{})
+	done := make(chan struct{})
 	go func() {
-		text, err = io.ReadAll(io.LimitReader(in, maxInput))
-		close(read)
+		got, err = read()
+		close(done)
 	}()
 	select {
-	case <-read:
-		return text, err
+	case <-done:
+		return got, err
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		var none T
+		return none, ctx.Err()
 	}
 }
 

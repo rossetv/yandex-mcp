@@ -963,3 +963,15 @@ func TestStdioSettlesAnOrderThatWasWaitingWhenItWasStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSetWithAnEndedSignInSaysToLinkAgain(t *testing.T) {
+	_, pretend := localYandex(t)
+	linkLocal(t)
+	pretend.AgeOut(devyandex.SessionA)
+	for _, what := range []string{"address", "card"} {
+		err := run(t.Context(), []string{"set", what}, nil, io.Discard, quiet)
+		if !errors.Is(err, accounts.ErrExpired) || !strings.Contains(err.Error(), "run yandex-mcp link again") {
+			t.Errorf("set %s: %v", what, err)
+		}
+	}
+}
