@@ -678,3 +678,52 @@ func TestAFailedCheckAfterACallSaysNothingOfTheCall(t *testing.T) {
 		}
 	}
 }
+
+func TestTheRecordedBrowserIsBroughtUpToDateOnlyByOneOfItsKind(t *testing.T) {
+	e := newEnv(t)
+	agent := func(os, version string) string {
+		return "Mozilla/5.0 (" + os + ") Example/" + version
+	}
+	linkedFrom := madeUpBrowser()
+	linkedFrom.UserAgent = agent("X11; Linux x86_64", "1.0")
+	if err := e.sess.LinkWithCookie(context.Background(), e.id, devyandex.SessionA, "", &linkedFrom); err != nil {
+		t.Fatal(err)
+	}
+	e.clk.Advance(24 * time.Hour)
+	seen := func(userAgent string) Browser {
+		t.Helper()
+		if err := e.sess.RefreshBrowser(e.id, Browser{UserAgent: userAgent, Language: "de", Brands: `"Example";v="2"`, Mobile: "?0", Platform: `"Linux"`}); err != nil {
+			t.Fatal(err)
+		}
+		return *e.state(t).Browser
+	}
+	before := *e.state(t).Browser
+	for name, other := range map[string]string{
+		"another system":  agent("Windows NT 10.0; Win64; x64", "2.0"),
+		"another browser": agent("X11; Linux x86_64", "2.0") + " Edg/2.0",
+		"a script":        "curl/8.0",
+	} {
+		if got := seen(other); got != before {
+			t.Errorf("%s: recorded %+v", name, got)
+		}
+	}
+	newer := agent("X11; Linux x86_64", "12.3")
+	got := seen(newer)
+	if got.UserAgent != newer || got.Brands != `"Example";v="2"` || got.Language != "de" || !got.RecordedAt.Equal(noon.Add(24*time.Hour)) ||
+		got.ScreenWidth != before.ScreenWidth {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
+func TestSeeingABrowserMakesNoRecordAndGivesNoneToOneWithout(t *testing.T) {
+	e := newEnv(t).linked(t)
+	b := Browser{UserAgent: madeUpAgent}
+	for _, id := range []string{e.id, "ee55ff66"} {
+		if err := e.sess.RefreshBrowser(id, b); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	if _, err := e.store.Get("ee55ff66"); !errors.Is(err, ErrNotFound) || e.state(t).Browser != nil {
+		t.Errorf("err=%v browser=%+v", err, e.state(t).Browser)
+	}
+}

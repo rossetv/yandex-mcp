@@ -87,6 +87,11 @@ func phone(b Browser) bool {
 	})
 }
 
+var versions = regexp.MustCompile(`[0-9]+`)
+
+// kind is a user agent without its version numbers: the same browser on the same system.
+func kind(userAgent string) string { return versions.ReplaceAllString(userAgent, "") }
+
 // identity is the browser a person's calls go out as, without the device and login they are for. With
 // no computer's browser recorded the client sends its standard one.
 func identity(b *Browser) yandex.Identity {

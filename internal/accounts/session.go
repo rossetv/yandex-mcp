@@ -295,6 +295,34 @@ func linkError(err error) error {
 	return fmt.Errorf("accounts: could not sign in at Yandex Eats: %w", err)
 }
 
+// RefreshBrowser records anew the browser a person opens the site in, so that the calls do not name a
+// version long replaced. Only one of the same kind as the recorded one replaces it, and only what a
+// request's headers say is taken.
+func (s *Sessions) RefreshBrowser(id string, b Browser) error {
+	seen, ok := CleanBrowser(b)
+	if !ok {
+		return nil
+	}
+	err := s.store.Update(id, func(r *Record) error {
+		if r.Browser == nil || kind(r.Browser.UserAgent) != kind(seen.UserAgent) {
+			return errNoChange
+		}
+		now := *r.Browser
+		now.UserAgent, now.Brands, now.Mobile, now.Platform = seen.UserAgent, seen.Brands, seen.Mobile, seen.Platform
+		now.Language = cmp.Or(seen.Language, now.Language)
+		if now == *r.Browser {
+			return errNoChange
+		}
+		now.RecordedAt = s.cfg.Now()
+		r.Browser = &now
+		return nil
+	})
+	if errors.Is(err, errNoChange) || errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 // Unlink removes the cookie and what the client holds for the login. Attempts, settings, device ids
 // and the recorded browser stay. An order waiting for the bank can no longer be followed, so it becomes
 // unknown, keeping its number; one being sent is left to whoever is sending it.
