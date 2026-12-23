@@ -344,6 +344,9 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 			said += " NOT known to be emptied: " + listed(not) + "; each says why under reason."
 		}
 	}
+	if slices.ContainsFunc(out.Stores, func(s clearedView) bool { return s.Untrusted.Name != "" }) {
+		said += " The store names are under untrusted in stores."
+	}
 	if err != nil {
 		c.d.Log.Warn("mcp clearing stopped", "cause", causeClass(err))
 		out.Problem = problemText(err, c.d.Site)

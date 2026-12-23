@@ -78,6 +78,10 @@ func TestClearBasketsEmptiesOnlyTheStoresNamed(t *testing.T) {
 	if !strings.Contains(got.said, "Emptied: green_crate.") || !strings.Contains(got.said, "NOT known to be emptied: blue_door") {
 		t.Errorf("said %q", got.said)
 	}
+	// The name itself is the store's words and stays out of the sentence.
+	if name := out.Stores[0].Untrusted.Name; name == "" || strings.Contains(got.said, name) || !strings.Contains(got.said, "under untrusted in stores") {
+		t.Errorf("name %q, said %q", name, got.said)
+	}
 	if left := viewOf(t, r, ann, `{}`); storesOf(left) != north {
 		t.Errorf("left %q", storesOf(left))
 	}
