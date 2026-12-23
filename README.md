@@ -24,7 +24,7 @@ It covers Kazakhstan. Other countries' Yandex Eats sites are [a setting](docs/ho
 | On claude.ai and your phone, or for several people | [Host it](docs/hosting.md) |
 | Only on your own computer | The four commands below |
 
-With [Go](https://go.dev/dl/) and [Claude Code](https://code.claude.com/docs) installed:
+On macOS or Linux (on Windows use WSL, as `link` would show the cookies there), with [Go](https://go.dev/dl/) and [Claude Code](https://code.claude.com/docs) installed:
 
 ```sh
 git clone https://github.com/rossetv/yandex-mcp.git && cd yandex-mcp
