@@ -1,25 +1,37 @@
-//go:build unported
-
 package site
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
-	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/rossetv/yandex-mcp/internal/access"
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/devaccess"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/devyandex"
+	"github.com/rossetv/yandex-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
-const team = "example.cloudflareaccess.com"
+const (
+	team          = "example.cloudflareaccess.com"
+	origin        = "https://yandex.example.com"
+	launchPath    = "/eats/v1/launch/v2/native"
+	addressesPath = "/api/v3/user/addresses"
+	alex, sam     = "alex@example.com", "sam@example.com"
+	alexID, samID = "idalex", "idsam"
+)
 
 var (
 	audiences = map[access.Part]string{access.Site: strings.Repeat("a", 64), access.MCP: strings.Repeat("c", 64)}
@@ -36,88 +48,87 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-type fakeAccounts struct {
-	mu   sync.Mutex
-	recs map[string]accounts.Record
-	max  int
-
-	writeErr  error
-	readErr   error
-	createErr error
-	held      error
-	lost      bool
-}
-
-func (f *fakeAccounts) OrderingHeld(string) error { return f.held }
-func (f *fakeAccounts) CheckHistory(string) bool  { return f.lost }
-
-func (f *fakeAccounts) Create(id string, now time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, ok := f.recs[id]; ok {
-		return nil
-	}
-	if f.createErr != nil {
-		return f.createErr
-	}
-	if len(f.recs) >= f.max {
-		return accounts.ErrTooManyAccounts
-	}
-	f.recs[id] = accounts.Record{ID: id, State: accounts.NotLinked, LastUsed: now}
-	return nil
-}
-
-func (f *fakeAccounts) Get(id string) (accounts.Record, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.recs[id], f.readErr
-}
-
 type fakeIDs struct{}
 
-func (fakeIDs) AccountID(email string) string { return "id" + strings.ReplaceAll(email, "@", "") }
-
-type fakeChoices struct {
-	addrs []wolt.Address
-	cards []wolt.Card
-	err   error
+func (fakeIDs) AccountID(email string) string {
+	name, _, _ := strings.Cut(email, "@")
+	return "id" + name
 }
 
-func (c fakeChoices) Addresses(context.Context, string) ([]wolt.Address, error) { return c.addrs, nil }
-func (c fakeChoices) Cards(context.Context, string) ([]wolt.Card, error)        { return c.cards, c.err }
+// linker is the real sessions, which a test can make fail or wait.
+type linker struct {
+	*accounts.Sessions
+	err  error
+	wait func(id string)
+}
+
+func (l *linker) LinkWithCookie(ctx context.Context, id, one, two string, b *accounts.Browser) error {
+	if l.wait != nil {
+		l.wait(id)
+	}
+	if l.err != nil {
+		return l.err
+	}
+	return l.Sessions.LinkWithCookie(ctx, id, one, two, b)
+}
+
+// settings is the real store, which a test can make fail to write.
+type settings struct {
+	*accounts.Store
+	err error
+}
+
+func (s *settings) Update(id string, fn func(*accounts.Record) error) error {
+	if s.err != nil {
+		return s.err
+	}
+	return s.Store.Update(id, fn)
+}
 
 type rig struct {
-	h    http.Handler
-	accs *fakeAccounts
-	log  *strings.Builder
-	lk   *fakeLinker
-	site *Site
+	h       http.Handler
+	site    *Site
+	store   *accounts.Store
+	dev     *devyandex.Server
+	log     *bytes.Buffer
+	link    *linker
+	set     *settings
+	cards   []accounts.Card
+	cardErr error
 }
 
-func newRig(t *testing.T, ordering bool, ch Choices, max int) rig {
+func newRig(t *testing.T, ordering bool) *rig {
 	t.Helper()
-	accs := &fakeAccounts{recs: map[string]accounts.Record{}, max: max}
-	var logs strings.Builder
-	s, err := New(Config{URL: "https://yandex.example.test", Ordering: ordering, Language: "en"}, access.New(team, audiences), fakeIDs{}, accs, ch,
-		slog.New(slog.NewTextHandler(&logs, nil)))
+	g := &rig{dev: devyandex.New(), log: &bytes.Buffer{}}
+	ts := httptest.NewServer(g.dev)
+	t.Cleanup(ts.Close)
+	v, err := vault.New([]byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.now = func() time.Time { return noon }
-	lk := &fakeLinker{}
-	s.HandleActions(lk, accs)
-	h, err := s.Handler()
-	if err != nil {
+	g.store = accounts.New(v, t.TempDir(), 2)
+	client := yandex.New("yandex.example.com", yandex.WithBaseURL(ts.URL), yandex.WithPace(10000, 10000))
+	logger := slog.New(slog.NewTextHandler(g.log, nil))
+	sessions := accounts.NewSessions(g.store, client, accounts.Config{Now: func() time.Time { return noon }, Log: logger, PurgeAfter: time.Hour})
+	cfg := Config{URL: origin, Host: "eda.yandex.example", Ordering: ordering, Cards: func(accounts.Record) accounts.CardList {
+		return func(context.Context, string) ([]accounts.Card, error) { return g.cards, g.cardErr }
+	}}
+	if g.site, err = New(cfg, access.New(team, audiences), fakeIDs{}, g.store, sessions, logger); err != nil {
 		t.Fatal(err)
 	}
-	return rig{h, accs, &logs, lk, s}
+	g.site.now = func() time.Time { return noon }
+	g.link, g.set = &linker{Sessions: sessions}, &settings{Store: g.store}
+	g.site.HandleActions(g.link, g.set)
+	if g.h, err = g.site.Handler(); err != nil {
+		t.Fatal(err)
+	}
+	return g
 }
 
-func (g rig) get(t *testing.T, email string, part access.Part) *httptest.ResponseRecorder {
+func (g *rig) serve(t *testing.T, email string, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest("GET", "https://yandex.example.test/", nil)
 	if email != "" {
-		proof, err := pretend.Proof(email, part)
+		proof, err := pretend.Proof(email, access.Site)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,81 +139,160 @@ func (g rig) get(t *testing.T, email string, part access.Part) *httptest.Respons
 	return w
 }
 
-func contains(t *testing.T, w *httptest.ResponseRecorder, want ...string) {
+func (g *rig) get(t *testing.T, email, path string) *httptest.ResponseRecorder {
 	t.Helper()
-	body := w.Body.String()
-	for _, s := range want {
-		if !strings.Contains(body, s) {
-			t.Errorf("page lacks %q:\n%s", s, body)
+	return g.serve(t, email, httptest.NewRequest("GET", origin+path, nil))
+}
+
+func (g *rig) visit(t *testing.T, email, path string) string {
+	t.Helper()
+	w := g.get(t, email, path)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET %s: status %d\n%s", path, w.Code, w.Body)
+	}
+	return w.Body.String()
+}
+
+func postRequest(path string, form url.Values, header http.Header) *http.Request {
+	req := httptest.NewRequest("POST", origin+path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", origin)
+	maps.Copy(req.Header, header)
+	return req
+}
+
+func (g *rig) post(t *testing.T, email, path string, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	return g.serve(t, email, postRequest(path, form, nil))
+}
+
+// after follows the redirect of a form post.
+func (g *rig) after(t *testing.T, path string, form url.Values) string {
+	t.Helper()
+	return g.visit(t, alex, g.post(t, alex, path, form).Header().Get("Location"))
+}
+
+func cookies(one, two string) url.Values {
+	return url.Values{"Session_id": {one}, "sessionid2": {two}}
+}
+
+// linked signs the person in with a cookie of the made-up Yandex.
+func (g *rig) linked(t *testing.T, email, cookie string) *rig {
+	t.Helper()
+	g.visit(t, email, "/")
+	wantNotice(t, g.post(t, email, "/link", cookies(cookie, "second-"+cookie)), "linked")
+	return g
+}
+
+func (g *rig) record(t *testing.T, id string) accounts.Record {
+	t.Helper()
+	rec, err := g.store.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+func (g *rig) edit(t *testing.T, fn func(*accounts.Record)) {
+	t.Helper()
+	if err := g.store.Update(alexID, func(r *accounts.Record) error { fn(r); return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantNotice(t *testing.T, w *httptest.ResponseRecorder, code string) {
+	t.Helper()
+	u, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || w.Code != http.StatusSeeOther || u.Path != "/" || u.Query().Get("notice") != code {
+		t.Errorf("got %d to %q, want a redirect with notice %q", w.Code, w.Header().Get("Location"), code)
+	}
+}
+
+func has(t *testing.T, body string, want bool, parts ...string) {
+	t.Helper()
+	for _, s := range parts {
+		if strings.Contains(body, s) != want {
+			t.Errorf("page holds %q: want %v\n%s", s, want, body)
 		}
 	}
 }
 
-func TestFirstVisitCreatesTheAccountAndShowsTheLinkSteps(t *testing.T) {
+func TestAFirstVisitShowsTheStepsForTheConfiguredSiteAndTwoUnrememberedFields(t *testing.T) {
 	t.Parallel()
-	g := newRig(t, false, fakeChoices{}, 5)
-	w := g.get(t, "Alex@Example.com", access.Site)
-	if w.Code != 200 {
-		t.Fatalf("status %d", w.Code)
+	g := newRig(t, false)
+	body := g.visit(t, alex, "/")
+	has(t, body, true, "Signed in as alex@example.com", "Link your Yandex account", "Not linked", "This signs in to your whole Yandex account",
+		"<b>eda.yandex.example</b>", "https://eda.yandex.example</b>", "Link account",
+		`<input id="Session_id" name="Session_id" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">`,
+		`<input id="sessionid2" name="sessionid2" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">`)
+	for _, name := range []string{"screen_width", "screen_height", "colour_depth", "tz_offset", "tz_name"} {
+		has(t, body, true, `<input type="hidden" name="`+name+`">`)
 	}
-	contains(t, w, "Signed in as alex@example.com", "Link your Yandex account", "Not linked", "Link account", "__wrtoken", `name="link"`, `name="cookie"`)
-	if len(g.accs.recs) != 1 {
-		t.Errorf("accounts made: %d", len(g.accs.recs))
-	}
-	g.get(t, "alex@example.com", access.Site)
-	if len(g.accs.recs) != 1 {
-		t.Errorf("the same person made a second account")
+	if strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script src="/static/browser.js" defer></script>`) {
+		t.Error("the page holds another script than its own file")
 	}
 }
 
-func TestOnlyTheSiteAudienceIsAccepted(t *testing.T) {
+func TestARequestWithoutAProofForTheSiteShowsAndChangesNothing(t *testing.T) {
 	t.Parallel()
-	g := newRig(t, false, fakeChoices{}, 5)
-	for name, w := range map[string]*httptest.ResponseRecorder{
-		"mcp proof": g.get(t, "alex@example.com", access.MCP),
-		"no proof":  g.get(t, "", access.Site),
-	} {
-		if w.Code != http.StatusUnauthorized {
-			t.Errorf("%s: status %d", name, w.Code)
-		}
-		if strings.Contains(w.Body.String(), "alex") {
-			t.Errorf("%s: a refusal named someone", name)
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	before := g.record(t, alexID)
+	mcp, err := pretend.Proof(alex, access.MCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := []*http.Request{
+		httptest.NewRequest("GET", origin+"/", nil),
+		httptest.NewRequest("GET", origin+"/static/site.css", nil),
+		httptest.NewRequest("GET", origin+"/nothing-here", nil),
+		postRequest("/unlink", nil, nil),
+		postRequest("/link", cookies(devyandex.SessionB, "x"), nil),
+		postRequest("/address", url.Values{"address_id": {"102"}}, nil),
+		postRequest("/ordering", url.Values{"ordering": {"on"}}, nil),
+		postRequest("/limit", url.Values{"limit": {"9"}, "currency": {"KZT"}}, nil),
+		postRequest("/unlink", nil, http.Header{access.Header: {mcp}}),
+	}
+	for _, req := range requests {
+		w := g.serve(t, "", req)
+		if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), "alex") {
+			t.Errorf("%s %s: %d %s", req.Method, req.URL.Path, w.Code, w.Body)
 		}
 	}
-	if len(g.accs.recs) != 0 {
-		t.Error("a refused request made an account")
+	if after := g.record(t, alexID); after.State != accounts.Linked || after.LoginKey != before.LoginKey || after.Settings != before.Settings {
+		t.Errorf("the record changed: %+v", after)
+	}
+}
+
+func TestAPostFromAnotherSiteIsRefused(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false).linked(t, alex, devyandex.SessionA)
+	header := http.Header{"Origin": {"https://evil.example.com"}}
+	if w := g.serve(t, alex, postRequest("/unlink", nil, header)); w.Code != http.StatusForbidden || g.record(t, alexID).State != accounts.Linked {
+		t.Errorf("cross-origin post: %d", w.Code)
+	}
+}
+
+func TestOnePersonNeverSeesOrChangesAnothersRecord(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false).linked(t, alex, devyandex.SessionA).linked(t, sam, devyandex.SessionB)
+	has(t, g.visit(t, sam, "/"), false, "Paper Kite", "Copper Spoon", alex)
+	before := g.record(t, alexID)
+	wantNotice(t, g.post(t, sam, "/address", url.Values{"address_id": {"102"}}), "needs_choice")
+	wantNotice(t, g.post(t, sam, "/unlink", nil), "unlinked")
+	if after := g.record(t, alexID); after.State != accounts.Linked || after.Settings != before.Settings {
+		t.Errorf("another person's record changed: %+v", after)
 	}
 }
 
 func TestEveryAnswerIsNotCachedAndCarriesThePolicy(t *testing.T) {
 	t.Parallel()
-	g := newRig(t, false, fakeChoices{}, 5)
-	for _, w := range []*httptest.ResponseRecorder{g.get(t, "alex@example.com", access.Site), g.get(t, "", access.Site)} {
+	g := newRig(t, false)
+	for _, w := range []*httptest.ResponseRecorder{g.get(t, alex, "/"), g.get(t, "", "/")} {
 		h := w.Header()
-		if h.Get("Cache-Control") != "no-store" {
-			t.Errorf("cache control %q", h.Get("Cache-Control"))
-		}
-		rules := map[string]string{}
-		for _, rule := range strings.Split(h.Get("Content-Security-Policy"), ";") {
-			name, value, _ := strings.Cut(strings.TrimSpace(rule), " ")
-			rules[name] = value
-		}
-		// The one script is the site's own file: no host, nothing inline, nothing evaluated.
-		if rules["default-src"] != "'none'" || rules["script-src"] != "'self'" || strings.Contains(h.Get("Content-Security-Policy"), "unsafe-") {
-			t.Errorf("policy %q", h.Get("Content-Security-Policy"))
-		}
-	}
-}
-
-func TestEveryStateOfThePageHoldsTheOneScriptAndNoInlineOne(t *testing.T) {
-	t.Parallel()
-	for name, g := range map[string]rig{
-		"unlinked": newRig(t, false, fakeChoices{}, 5),
-		"linked":   linkedRig(t, true, fakeChoices{}, accounts.Settings{}),
-	} {
-		body := g.visit(t, "/")
-		if strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script src="/static/browser.js" defer></script>`) {
-			t.Errorf("%s:\n%s", name, body)
+		policy := h.Get("Content-Security-Policy")
+		if h.Get("Cache-Control") != "no-store" || h.Get("X-Frame-Options") != "DENY" || h.Get("Referrer-Policy") != "no-referrer" ||
+			!strings.Contains(policy, "default-src 'none'") || !strings.Contains(policy, "script-src 'self';") || strings.Contains(policy, "unsafe-") {
+			t.Errorf("headers %v", h)
 		}
 	}
 }
@@ -210,279 +300,200 @@ func TestEveryStateOfThePageHoldsTheOneScriptAndNoInlineOne(t *testing.T) {
 // The answers forbid sniffing, so a browser runs the script only when it is served as one.
 func TestTheScriptIsServedAsAScript(t *testing.T) {
 	t.Parallel()
-	g := newRig(t, false, fakeChoices{}, 5)
-	req := httptest.NewRequest("GET", "https://yandex.example.test/static/browser.js", nil)
-	proof, err := pretend.Proof("alex@example.com", access.Site)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set(access.Header, proof)
-	w := httptest.NewRecorder()
-	g.h.ServeHTTP(w, req)
+	w := newRig(t, false).get(t, alex, "/static/browser.js")
 	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), "javascript") {
 		t.Errorf("status %d, type %q", w.Code, w.Header().Get("Content-Type"))
 	}
 }
 
-func TestBothLinkFormsCarryTheFieldsTheScriptFills(t *testing.T) {
+func TestPastTheCapThePageSaysSoAndOffersNoForm(t *testing.T) {
 	t.Parallel()
-	body := newRig(t, false, fakeChoices{}, 5).visit(t, "/")
-	for _, name := range []string{"screen_width", "screen_height", "colour_depth", "tz_offset", "tz_name"} {
-		if strings.Count(body, `<input type="hidden" name="`+name+`">`) != 2 {
-			t.Errorf("both link forms need %s:\n%s", name, body)
-		}
-	}
-}
-
-func TestAPostFromAnotherSiteIsRefusedAndOneFromThisSiteIsNot(t *testing.T) {
-	t.Parallel()
-	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})
-	req := httptest.NewRequest("POST", "https://yandex.example.test/unlink", nil)
-	req.Header.Set("Origin", "https://evil.example.test")
-	proof, err := pretend.Proof("alex@example.com", access.Site)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set(access.Header, proof)
-	w := httptest.NewRecorder()
-	g.h.ServeHTTP(w, req)
-	if w.Code != http.StatusForbidden || g.accs.recs["idalexexample.com"].State != accounts.Linked {
-		t.Errorf("cross-origin post: %d", w.Code)
-	}
-	wantNotice(t, g.post(t, "alex@example.com", "/unlink", nil), "unlinked")
-}
-
-func TestPastTheCapThePageSaysSoPlainly(t *testing.T) {
-	t.Parallel()
-	g := newRig(t, false, fakeChoices{}, 1)
-	g.get(t, "alex@example.com", access.Site)
-	w := g.get(t, "sam@example.com", access.Site)
+	g := newRig(t, false)
+	g.visit(t, alex, "/")
+	g.visit(t, sam, "/")
+	w := g.get(t, "kim@example.com", "/")
 	if w.Code != http.StatusForbidden {
 		t.Errorf("status %d", w.Code)
 	}
-	contains(t, w, "No room for another account")
-	if strings.Contains(w.Body.String(), "Link account") {
-		t.Error("a refused person was offered the form")
+	has(t, w.Body.String(), true, "No room for another account")
+	has(t, w.Body.String(), false, "<form")
+}
+
+func TestAnAccountThatCannotBeReadIsLoggedWithoutItsFile(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false)
+	const path = "/data/accounts/idalex.json"
+	g.site.accounts = brokenAccounts{g.store, &fs.PathError{Op: "open", Path: path, Err: syscall.ENOSPC}}
+	g.get(t, alex, "/")
+	if strings.Contains(g.log.String(), path) || !strings.Contains(g.log.String(), "no space left") {
+		t.Errorf("log:\n%s", g.log)
 	}
 }
 
-func TestExpiredPageSaysBasketsAreUntouchedAndOffersLinkAgain(t *testing.T) {
-	t.Parallel()
-	g := newRig(t, false, fakeChoices{}, 5)
-	g.accs.recs["idalexexample.com"] = accounts.Record{State: accounts.Expired}
-	contains(t, g.get(t, "alex@example.com", access.Site), "Sign-in expired", "Your baskets on Yandex Eats are untouched", "Link again", "ask for a sign-in email", `name="link"`)
+type brokenAccounts struct {
+	*accounts.Store
+	err error
 }
 
-func TestPasteFieldsAreNotOfferedToTheBrowsersPasswordManager(t *testing.T) {
+func (b brokenAccounts) Get(string) (accounts.Record, error) { return accounts.Record{}, b.err }
+
+// history says an earlier record was lost.
+type history struct{ *accounts.Store }
+
+func (history) CheckHistory(string) bool { return true }
+
+func TestTheLinkedPageShowsTheAccountsAddressesCardAndLimit(t *testing.T) {
 	t.Parallel()
-	g := newRig(t, false, fakeChoices{}, 5)
-	body := g.get(t, "alex@example.com", access.Site).Body.String()
-	if strings.Count(body, `autocomplete="one-time-code"`) != 2 {
-		t.Errorf("both paste fields need autocomplete=one-time-code:\n%s", body)
-	}
+	g := newRig(t, true)
+	g.cards = []accounts.Card{{ID: "c1", Label: "Visa ·· 1234"}, {ID: "c2", Label: "<b>x</b>"}}
+	g.linked(t, alex, devyandex.SessionA)
+	g.edit(t, func(r *accounts.Record) {
+		r.Settings = accounts.Settings{AddressID: "102", CardID: "c1", Ordering: true, Limit: &yandex.Money{Amount: 1000000, Currency: "KZT"}}
+		r.LastUsed = noon.Add(-time.Minute)
+	})
+	body := g.visit(t, alex, "/")
+	has(t, body, true, "last used a minute ago", `<option value="101">home · Paper Kite Street, 4</option>`,
+		`<option value="102" selected>work · Copper Spoon Avenue, 17</option>`, `<option value="c1" selected>Visa ·· 1234</option>`,
+		"&lt;b&gt;x&lt;/b&gt;", `value="10000"`, `value="KZT"`, "Turn ordering off", "Unlink Yandex account",
+		"Link again, or link another Yandex account", "<details>")
+	has(t, body, false, "No limit is set", "<b>x</b>")
 }
 
-func TestEveryPathNeedsTheProofIncludingStaticFilesAndMissingPaths(t *testing.T) {
+func TestAChosenAddressThatIsGoneIsSaidAndNoAddressSaysToAddOne(t *testing.T) {
 	t.Parallel()
-	g := newRig(t, false, fakeChoices{}, 5)
-	for _, path := range []string{"/static/site.css", "/nothing-here", "/link"} {
-		w := httptest.NewRecorder()
-		g.h.ServeHTTP(w, httptest.NewRequest("GET", "https://yandex.example.test"+path, nil))
-		if w.Code != http.StatusUnauthorized {
-			t.Errorf("%s without a proof: status %d", path, w.Code)
+	g := newRig(t, false).linked(t, alex, devyandex.SessionB)
+	has(t, g.visit(t, alex, "/"), true, "Deliver to: <b>home · Glass Marble Lane, 9</b>")
+	g.edit(t, func(r *accounts.Record) { r.Settings.AddressID = "999" })
+	has(t, g.visit(t, alex, "/"), true, "no longer saved", `value="" disabled selected`, `value="201"`)
+	g.site.choices = noAddresses{g.link.Sessions}
+	has(t, g.visit(t, alex, "/"), true, "no saved address. Add one in Yandex Eats")
+}
+
+type noAddresses struct{ *accounts.Sessions }
+
+func (noAddresses) Addresses(context.Context, string) (accounts.AddressChoices, error) {
+	return accounts.AddressChoices{}, nil
+}
+
+func TestListsThatCannotBeReadLeaveTheRestOfThePage(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.edit(t, func(r *accounts.Record) { r.Settings.CardID, r.Settings.CardLabel = "c1", "Visa ·· 1234" })
+	g.cardErr = errors.New("down")
+	g.dev.FailNext(addressesPath, http.StatusBadGateway)
+	has(t, g.visit(t, alex, "/"), true, "saved addresses can't be read", "saved cards can't be read", "Pay with: <b>Visa ·· 1234</b>",
+		"Turn ordering on", "Save limit", "Unlink Yandex account")
+}
+
+func TestCardsThatCannotBeListedOrPayAreSaidSo(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.edit(t, func(r *accounts.Record) { r.Settings.CardID, r.Settings.CardLabel = "c0", "Visa ·· 0000" })
+	g.cardErr = accounts.ErrNeedBasket
+	body := g.visit(t, alex, "/")
+	has(t, body, true, "lists cards only while there is a basket", "Pay with: <b>Visa ·· 0000</b>")
+	has(t, body, false, `action="/card"`)
+
+	g.cardErr, g.cards = nil, []accounts.Card{{ID: "c1", Label: "Visa ·· 1234"}}
+	has(t, g.visit(t, alex, "/"), true, "Visa ·· 0000 can&#39;t be used", `<option value="" disabled selected>Choose a card</option>`)
+
+	g.cards = nil
+	has(t, g.visit(t, alex, "/"), true, "no card that can be used")
+}
+
+func TestASignInThatEndsWhileThePageLoadsIsShownAsExpiredWithTheFormToLinkAgain(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false).linked(t, alex, devyandex.SessionA)
+	g.dev.AgeOut(devyandex.SessionA)
+	body := g.visit(t, alex, "/?notice=linked")
+	has(t, body, true, "Sign-in expired", "Your carts on Yandex are untouched", "<b>eda.yandex.example</b>", "Link again", `name="Session_id"`)
+	has(t, body, false, ">Linked<", notices["linked"])
+}
+
+func TestAnOrderWaitingForTheBankIsToldAndOnlyItsOwnChoicesStay(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true)
+	g.cards = []accounts.Card{{ID: "c1", Label: "Visa ·· 1234"}}
+	g.linked(t, alex, devyandex.SessionA)
+	g.edit(t, func(r *accounts.Record) {
+		r.Settings = accounts.Settings{AddressID: "101", CardID: "c1", CardLabel: "Visa ·· 1234", Ordering: true}
+		r.Attempts = []accounts.Attempt{{Key: "k", Store: "s1", StoreName: "Example Market", State: accounts.AttemptWaiting, OrderNr: "n",
+			Total: yandex.Money{Amount: 239300, Currency: "KZT"}}}
+	})
+	body := g.visit(t, alex, "/")
+	has(t, body, true, "An order at Example Market is waiting for your bank.</b> Approve 2,393 KZT", "Deliver to: <b>home · Paper Kite Street, 4</b>",
+		"Pay with: <b>Visa ·· 1234</b>", "Turn ordering off", "Unlink Yandex account", `action="/link"`)
+	has(t, body, false, `action="/address"`, `action="/card"`, `action="/limit"`)
+
+	// Unlinking is allowed, and leaves the order unclear rather than forgotten.
+	has(t, g.after(t, "/unlink", nil), true, "Not linked", "Ordering at store Example Market is on hold", "resolve_order")
+}
+
+func TestOnlyAnUnsettledOrderPutsItsStoreOnHold(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.edit(t, func(r *accounts.Record) {
+		r.Attempts = []accounts.Attempt{
+			{Key: "k1", Store: "store-77", State: accounts.AttemptUnknown},
+			{Key: "k2", Store: "store-88", State: accounts.AttemptPlaced},
 		}
-	}
-}
-
-func TestCardListOffersWoltsDefaultCardAndSelectsItWhenNoneIsChosen(t *testing.T) {
-	t.Parallel()
-	ch := fakeChoices{cards: []wolt.Card{{ID: "c1", Scheme: "visa", Last4: "1234", Enabled: true, Default: true}}}
-	none := linkedRig(t, true, ch, accounts.Settings{}).get(t, "alex@example.com", access.Site)
-	contains(t, none, `<option value="" selected>Yandex Eats' default card</option>`)
-	chosen := linkedRig(t, true, ch, accounts.Settings{CardID: "c1"}).get(t, "alex@example.com", access.Site)
-	contains(t, chosen, `<option value="">Yandex Eats' default card</option>`, `value="c1" selected`)
-}
-
-func TestTheOnlySavedAddressIsShownAsTheChosenOne(t *testing.T) {
-	t.Parallel()
-	ch := fakeChoices{addrs: []wolt.Address{{ID: "a1", Name: "Home"}}}
-	for _, set := range []accounts.Settings{{}, {AddressID: "a1", AddressName: "Old name"}} {
-		contains(t, linkedRig(t, false, ch, set).get(t, "alex@example.com", access.Site), "Deliver to: <b>Home</b>")
-	}
-}
-
-func TestAStoreBlockedByAnUnclearOrderIsShownWithHowToSettleIt(t *testing.T) {
-	t.Parallel()
-	set := accounts.Settings{Ordering: true}
-	g := linkedRig(t, true, fakeChoices{}, set)
-	rec := g.accs.recs["idalexexample.com"]
-	rec.Attempts = []accounts.Attempt{
-		{Key: "k1", Store: "store-77", State: accounts.AttemptUnknown},
-		{Key: "k2", Store: "store-88", State: accounts.AttemptPlaced},
-	}
-	g.accs.recs["idalexexample.com"] = rec
-	w := g.get(t, "alex@example.com", access.Site)
-	contains(t, w, "store-77", "resolve_order")
-	if strings.Contains(w.Body.String(), "store-88") {
-		t.Error("a settled order was shown as blocking")
-	}
+	})
+	body := g.visit(t, alex, "/")
+	has(t, body, true, "Ordering at store store-77 is on hold")
+	has(t, body, false, "store-88")
 }
 
 func TestWhileALostRecordStandsAndOrderingIsOffThePageSaysToCheckTheHistory(t *testing.T) {
 	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
 	const line = "Check your Yandex Eats order history"
-	for _, c := range []struct{ lost, on, want bool }{{true, false, true}, {true, true, false}, {false, false, false}} {
-		g := linkedRig(t, true, fakeChoices{}, accounts.Settings{Ordering: c.on})
-		g.accs.lost = c.lost
-		if got := strings.Contains(g.visit(t, "/"), line); got != c.want {
-			t.Errorf("record lost %v, ordering on %v: said %v, want %v", c.lost, c.on, got, c.want)
-		}
-	}
+	has(t, g.visit(t, alex, "/"), false, line)
+	g.site.accounts = history{g.store}
+	has(t, g.visit(t, alex, "/"), true, line)
+	g.edit(t, func(r *accounts.Record) { r.Settings.Ordering = true })
+	has(t, g.visit(t, alex, "/"), false, line)
 }
 
-func linkedRig(t *testing.T, ordering bool, ch fakeChoices, set accounts.Settings) rig {
-	g := newRig(t, ordering, ch, 5)
-	g.accs.recs["idalexexample.com"] = accounts.Record{State: accounts.Linked, Session: &accounts.Session{Refresh: "made-up"}, LastUsed: noon.Add(-2 * time.Hour), Settings: set}
-	return g
-}
-
-func TestLinkedPageShowsUseConnectorUrlAndChoices(t *testing.T) {
+func TestANoticeShowsOnlyWhileTrueAndNothingFromTheQueryComesBack(t *testing.T) {
 	t.Parallel()
-	ch := fakeChoices{
-		addrs: []wolt.Address{{ID: "a1", Name: "Home"}, {ID: "a2", Name: "Office"}},
-		cards: []wolt.Card{{ID: "c1", Scheme: "visa", Last4: "1234", Enabled: true}},
+	g := newRig(t, true)
+	for _, code := range []string{"linked", "saved", "needs_limit", "expired", "needs_basket", "nonsense"} {
+		has(t, g.visit(t, alex, "/?notice="+code), false, `role="status"`)
 	}
-	g := linkedRig(t, true, ch, accounts.Settings{AddressID: "a2", Ordering: true, Limit: &wolt.Money{Amount: 2550, Currency: "EUR"}})
-	w := g.get(t, "alex@example.com", access.Site)
-	contains(t, w, "last used 2 hours ago", "Deliver to", `value="a2" selected`, "Visa ·· 1234", "https://yandex.example.test/mcp",
-		"Unlink Yandex account", `value="25.50"`, `value="off"`, "Settings → Connectors")
+	has(t, g.visit(t, alex, "/?notice=link_refused&Session_id=SECRETVALUE"), false, "SECRETVALUE")
+	has(t, g.log.String(), false, "SECRETVALUE")
+	g.linked(t, alex, devyandex.SessionA)
+	for _, code := range []string{"unlinked", "needs_limit", "not_linked", "expired"} {
+		has(t, g.visit(t, alex, "/?notice="+code), false, `role="status"`)
+	}
+	has(t, g.visit(t, alex, "/?notice=saved"), true, notices["saved"])
 }
 
-func TestOrderingControlsAppearOnlyWhenOrderingIsOn(t *testing.T) {
-	t.Parallel()
-	g := linkedRig(t, false, fakeChoices{}, accounts.Settings{})
-	w := g.get(t, "alex@example.com", access.Site)
-	contains(t, w, "Unlink Yandex account")
-	for _, s := range []string{`action="/ordering"`, `action="/limit"`, `action="/card"`} {
-		if strings.Contains(w.Body.String(), s) {
-			t.Errorf("ordering is off but the page has %s", s)
-		}
-	}
-}
+type stuck struct{ *accounts.Sessions }
 
-func TestWithoutABasketTheCardCannotBeChangedAndSaysWhy(t *testing.T) {
-	t.Parallel()
-	g := linkedRig(t, true, fakeChoices{err: ErrNoBasket}, accounts.Settings{CardID: "c1", CardLabel: "Visa ·· 1234"})
-	w := g.get(t, "alex@example.com", access.Site)
-	contains(t, w, "Visa ·· 1234", "Add a basket to change the card")
-	if strings.Contains(w.Body.String(), `action="/card"`) {
-		t.Error("a card form without cards")
-	}
-}
-
-func TestPageEscapesWhatWoltCalledAnAddress(t *testing.T) {
-	t.Parallel()
-	ch := fakeChoices{addrs: []wolt.Address{{ID: "a1", Name: "<b>x</b>"}, {ID: "a2", Name: "Work"}}}
-	g := linkedRig(t, false, ch, accounts.Settings{})
-	w := g.get(t, "alex@example.com", access.Site)
-	if strings.Contains(w.Body.String(), "<b>x</b>") {
-		t.Error("an address name was not escaped")
-	}
-	contains(t, w, "Choose an address")
-}
-
-func TestNoticeShowsOnlyKnownCodesAndNeverEchoesTheQuery(t *testing.T) {
-	t.Parallel()
-	g := newRig(t, false, fakeChoices{}, 5)
-	req := httptest.NewRequest("GET", "https://yandex.example.test/?notice=link_refused&link=SECRETVALUE", nil)
-	proof, _ := pretend.Proof("alex@example.com", access.Site)
-	req.Header.Set(access.Header, proof)
-	w := httptest.NewRecorder()
-	g.h.ServeHTTP(w, req)
-	contains(t, w, "Yandex Eats refused that sign-in")
-	if strings.Contains(w.Body.String(), "SECRETVALUE") || strings.Contains(g.log.String(), "SECRETVALUE") {
-		t.Error("a pasted value came back")
-	}
-}
-
-func TestMoneyWritesNegativesAndEachCurrencysDecimals(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		minor int64
-		cur   string
-		want  string
-	}{
-		{-50, "EUR", "-0.50"}, {-150, "EUR", "-1.50"}, {1234, "EUR", "12.34"}, {-7, "JPY", "-7"}, {500, "ISK", "500"}, {250, "XXX", "2.50"},
-	} {
-		if got := money(tc.minor, tc.cur); got != tc.want {
-			t.Errorf("money(%d, %s) = %q, want %q", tc.minor, tc.cur, got, tc.want)
-		}
-	}
-}
-
-type stuckChoices struct{ fakeChoices }
-
-func (stuckChoices) Addresses(ctx context.Context, _ string) ([]wolt.Address, error) {
+func (stuck) Addresses(ctx context.Context, _ string) (accounts.AddressChoices, error) {
 	<-ctx.Done()
-	return nil, ctx.Err()
+	return accounts.AddressChoices{}, ctx.Err()
 }
 
-func TestASlowWoltStillGivesAPageWithANotice(t *testing.T) {
+func TestASlowYandexStillGivesAPageWithANotice(t *testing.T) {
 	t.Parallel()
-	accs := &fakeAccounts{recs: map[string]accounts.Record{}, max: 5}
-	s, err := New(Config{URL: "https://yandex.example.test"}, access.New(team, audiences), fakeIDs{}, accs, stuckChoices{},
-		slog.New(slog.NewTextHandler(&strings.Builder{}, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.budget = 20 * time.Millisecond
-	h, err := s.Handler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	accs.recs["idalexexample.com"] = accounts.Record{ID: "idalexexample.com", State: accounts.Linked, LastUsed: noon}
-	g := rig{h: h, accs: accs}
-	has(t, g.visit(t, "/?notice=saved"), true, notices["saved"], notices["yandex_slow"])
+	g := newRig(t, false).linked(t, alex, devyandex.SessionA)
+	g.site.choices, g.site.budget = stuck{g.link.Sessions}, 20*time.Millisecond
+	has(t, g.visit(t, alex, "/"), true, notices["yandex_slow"], "Unlink Yandex account")
 }
 
-func TestABlockedStoreIsNamedWhenTheAttemptKeptItsName(t *testing.T) {
+func TestAmountsAndAgesAreWrittenForAPerson(t *testing.T) {
 	t.Parallel()
-	g := linkedRig(t, true, fakeChoices{}, accounts.Settings{Ordering: true})
-	rec := g.accs.recs["idalexexample.com"]
-	rec.Attempts = []accounts.Attempt{{Key: "k1", Store: "store-77", StoreName: "Pizza Place", State: accounts.AttemptUnknown}}
-	g.accs.recs["idalexexample.com"] = rec
-	w := g.get(t, "alex@example.com", access.Site)
-	contains(t, w, "Ordering at store Pizza Place is on hold")
-	if strings.Contains(w.Body.String(), "store-77") {
-		t.Error("the id was shown beside the name")
+	for minor, want := range map[int64]string{239300: "2,393", 123456750: "1,234,567.50", 5: "0.05", 10000: "100"} {
+		if got := grouped(money(yandex.Money{Amount: minor, Currency: "KZT"})); got != want {
+			t.Errorf("%d: %q, want %q", minor, got, want)
+		}
 	}
-}
-
-func TestTheLimitCaptionNeverContradictsALimitThatIsSet(t *testing.T) {
-	t.Parallel()
-	set := accounts.Settings{Ordering: true, Limit: &wolt.Money{Amount: 2550, Currency: "EUR"}}
-	w := linkedRig(t, true, fakeChoices{}, set).get(t, "alex@example.com", access.Site)
-	if strings.Contains(w.Body.String(), "ordering is refused") {
-		t.Error("a limit is set but the page says ordering is refused")
-	}
-	contains(t, linkedRig(t, true, fakeChoices{}, accounts.Settings{}).get(t, "alex@example.com", access.Site), "No limit is set, so ordering is refused")
-}
-
-func TestTheCookieFormIsOpenAfterABadCookieAndFoldedOtherwise(t *testing.T) {
-	t.Parallel()
-	g := newRig(t, false, fakeChoices{}, 5)
-	body := func(url string) string {
-		req := httptest.NewRequest("GET", url, nil)
-		proof, _ := pretend.Proof("alex@example.com", access.Site)
-		req.Header.Set(access.Header, proof)
-		w := httptest.NewRecorder()
-		g.h.ServeHTTP(w, req)
-		return w.Body.String()
-	}
-	if !strings.Contains(body("https://yandex.example.test/?notice=bad_cookie"), "<details open>") {
-		t.Error("the cookie form stayed folded after a bad cookie")
-	}
-	if strings.Contains(body("https://yandex.example.test/"), "<details open>") {
-		t.Error("the cookie form was open without a reason")
+	for d, want := range map[time.Duration]string{0: "just now", time.Minute: "a minute ago", 5 * time.Minute: "5 minutes ago",
+		3 * time.Hour: "today", 30 * time.Hour: "a day ago", 72 * time.Hour: "3 days ago"} {
+		if got := ago(d); got != want {
+			t.Errorf("%s: %q, want %q", d, got, want)
+		}
 	}
 }

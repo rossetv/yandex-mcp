@@ -1,26 +1,21 @@
-//go:build unported
-
 // Package site serves the one page where a person links their Yandex account and sets how Claude may use it.
 //
 // The page only reads. Each form on it posts to a handler another file adds with Site.Handle; the paths and
 // field names are fixed here:
 //
-//	POST /link     field "link"      the sign-in link pasted from the Yandex email, and the five browser fields
-//	POST /cookie   field "cookie"    the value of the __wrtoken cookie, and the five browser fields
+//	POST /link     fields "Session_id" and "sessionid2", the two cookie values, and the five browser fields
 //	POST /unlink   no fields
-//	POST /browser  the five browser fields
-//	POST /device   field "do", "save" or "forget"; with "save", field "device", the ravelinDeviceId cookie's value
 //	POST /address  field "address_id"
 //	POST /card     field "card_id"
 //	POST /ordering field "ordering"  "on" or "off"
-//	POST /limit    fields "limit" (a decimal amount such as 25.50) and "currency" (such as EUR)
+//	POST /limit    fields "limit" (a decimal amount such as 2500) and "currency" (such as KZT)
 //
 // The five browser fields, hidden and filled by static/browser.js, are "screen_width", "screen_height",
 // "colour_depth", "tz_offset" and "tz_name".
 //
 // A handler gets the person from Site.Person, answers with a redirect to "/" and, to say how it went, adds
 // ?notice=<code> with one of the codes in notices; a refused limit also sends back what was typed, and a
-// failed cookie form asks to stay open. Pasted values must never be echoed back or logged.
+// failed link asks for its form to stay open. Pasted values must never be echoed back or logged.
 package site
 
 import (
@@ -31,11 +26,11 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/rossetv/yandex-mcp/internal/access"
 	"github.com/rossetv/yandex-mcp/internal/accounts"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
 )
 
 //go:embed templates/*.html
@@ -43,9 +38,6 @@ var templateFiles embed.FS
 
 //go:embed static
 var staticFiles embed.FS
-
-// ErrNoBasket is what Choices.Cards answers when Yandex Eats lists cards only for a basket and the person has none.
-var ErrNoBasket = errors.New("site: no basket to list cards for")
 
 // Accounts is the account store as the page uses it.
 type Accounts interface {
@@ -64,18 +56,19 @@ type Identifier interface {
 	AccountID(email string) string
 }
 
-// Choices is what the page asks Yandex Eats for, as the signed-in person.
+// Choices is what the page asks Yandex Eats for, as the signed-in person: *accounts.Sessions fits.
 type Choices interface {
-	Addresses(ctx context.Context, id string) ([]wolt.Address, error)
-	// Cards fails with ErrNoBasket when the person has no basket to list cards for.
-	Cards(ctx context.Context, id string) ([]wolt.Card, error)
+	Addresses(ctx context.Context, id string) (accounts.AddressChoices, error)
+	Cards(ctx context.Context, id string, list accounts.CardList) (accounts.CardChoices, error)
 }
 
 // Config is what the site needs to know about the server.
 type Config struct {
-	URL      string // such as https://yandex.example.test, no slash at the end
+	URL      string // such as https://yandex.example.com, no slash at the end
+	Host     string // the Yandex Eats site the server talks to, such as eda.yandex.kz
 	Ordering bool   // whether ordering can be turned on at all
-	Language string // the language Yandex Eats is asked in, such as en
+	// Cards gives the way to read the cards the person can pay with; needed where Ordering is true.
+	Cards func(accounts.Record) accounts.CardList
 }
 
 // Site is safe for concurrent use.
@@ -90,11 +83,12 @@ type Site struct {
 	budget   time.Duration // the most a page may spend waiting on Yandex Eats, under the proxy's own limit
 	tmpl     *template.Template
 	mux      *http.ServeMux
+	linking  sync.Map // the ids of the people whose linking is running
 }
 
 // New gets the site ready. Handlers for the forms are added with Handle before Handler is used.
 func New(cfg Config, check *access.Checker, ids Identifier, accts Accounts, choices Choices, log *slog.Logger) (*Site, error) {
-	tmpl, err := template.New("").Funcs(template.FuncMap{"money": money}).ParseFS(templateFiles, "templates/*.html")
+	tmpl, err := template.ParseFS(templateFiles, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}

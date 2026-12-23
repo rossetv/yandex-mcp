@@ -1,9 +1,8 @@
-//go:build unported
-
 package site
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,40 +13,30 @@ import (
 	"unicode"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
-
-const forgotDevice = " The device id you pasted was forgotten: paste it again if orders should still carry it."
 
 // notices are the only messages the page shows after an action; the query holds a code, never text.
 var notices = map[string]string{
-	"browser_saved":      "This browser is now the one Yandex Eats sees.",
-	"browser_unreadable": "This browser's details could not be read, so nothing changed.",
-	"device_saved":       "Orders now carry the device id of your browser.",
-	"device_bad":         "That is not a ravelinDeviceId cookie value, so nothing was saved.",
-	"device_forgotten":   "Orders carry an id made on this server again.",
-	"device_unlinked":    "Nothing was saved: your Yandex account is not linked.",
-	"bad_link":           "That is not a Yandex sign-in link. Copy the link from the email exactly as it is, without opening it.",
-	"bad_cookie":         "That is not a Yandex cookie value. Copy the value of the __wrtoken cookie exactly as it is.",
-	"link_refused":       "Yandex Eats refused that sign-in. Get a new sign-in link, or copy the cookie again, and try again.",
-	"link_unchecked":     "Your Yandex account is linked, but Yandex Eats could not be reached to check it. Reload in a moment.",
-	"linked":             "Your Yandex account is linked.",
-	"unlinked":           "Your Yandex account is unlinked.",
-	"saved":              "Saved.",
-	"bad_limit":          "That limit was not saved. Write the currency as its three-letter code, such as EUR, and an amount above zero such as 25.50 or 25,50, with no spaces, thousands separators or currency sign.",
-	"yandex_failed":      "Yandex Eats did not answer. Try again in a moment.",
-	"yandex_refused":     "Yandex Eats refused that request, so nothing was changed.",
-	"yandex_busy":        "Yandex Eats is limiting requests right now. Wait a minute and try again.",
-	"not_saved":          "That was not saved: this server could not write it. Try again in a moment.",
-	"expired":            "Your Yandex sign-in has expired. Link your account again.",
-	"not_linked":         "No Yandex account is linked. Link one first.",
-	"yandex_slow":        "Yandex Eats is slow right now. Reload in a moment to see the rest.",
-	"needs_limit":        "Set a limit first: ordering stays refused until you do.",
-	"needs_choice":       "Pick one of the saved options.",
-	"order_held":         "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Yandex Eats order history first.",
-
-	"linked_forgot":         "Your Yandex account is linked." + forgotDevice,
-	"link_unchecked_forgot": "Your Yandex account is linked, but Yandex Eats could not be reached to check it. Reload in a moment." + forgotDevice,
+	"linked":         "Your Yandex account is linked.",
+	"unlinked":       "Your Yandex account is unlinked.",
+	"bad_cookie":     "Those are not Yandex cookie values, so nothing was changed. Copy the values of Session_id and sessionid2 exactly as they are.",
+	"link_refused":   "Those values are not signed in to Yandex Eats, so nothing was changed. Sign in there, then copy both again.",
+	"link_busy":      "A linking of your account is already running. Wait for it to finish.",
+	"saved":          "Saved.",
+	"bad_limit":      "That limit was not saved. Write the currency as its three-letter code, such as KZT, and an amount above zero such as 2500 or 25,50, with no spaces, thousands separators or currency sign.",
+	"yandex_failed":  "Yandex Eats did not answer, so nothing was changed. Try again in a moment.",
+	"yandex_refused": "Yandex Eats refused that request, so nothing was changed.",
+	"yandex_busy":    "Yandex Eats is limiting requests right now, so nothing was changed. Wait a minute and try again.",
+	"yandex_captcha": "Yandex asks for a robot check, which this server does not pass, so nothing was changed. Try again later.",
+	"not_saved":      "That was not saved: this server could not write it. Try again in a moment.",
+	"expired":        "Your Yandex sign-in has expired. Link your account again.",
+	"not_linked":     "No Yandex account is linked. Link one first.",
+	"yandex_slow":    "Yandex Eats is slow right now. Reload in a moment to see the rest.",
+	"needs_limit":    "Set a limit first: ordering stays refused until you do.",
+	"needs_choice":   "Pick one of the saved options.",
+	"needs_basket":   "Yandex Eats lists cards only while there is a basket. Add a basket to change the card.",
+	"order_held":     "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Yandex Eats order history first.",
 }
 
 // noticeFor gives the message of a code from the address bar, if it is still true of the page: the address
@@ -56,14 +45,10 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 	linked := rec.State == accounts.Linked
 	var fits bool
 	switch code {
-	case "linked", "link_unchecked", "saved", "needs_choice", "browser_saved", "browser_unreadable", "device_bad":
+	case "linked", "saved", "needs_choice":
 		fits = linked
-	case "device_saved":
-		fits = linked && s.cfg.Ordering && rec.Pasted != nil
-	case "device_forgotten":
-		fits = linked && rec.Pasted == nil
-	case "device_unlinked":
-		fits = !linked
+	case "needs_basket":
+		fits = linked && s.cfg.Ordering
 	case "needs_limit":
 		fits = linked && s.cfg.Ordering && rec.Settings.Ordering && rec.Settings.Limit == nil
 	case "order_held":
@@ -74,16 +59,9 @@ func (s *Site) noticeFor(code string, rec accounts.Record) string {
 		fits = !linked && rec.State != accounts.Expired
 	case "expired":
 		fits = rec.State == accounts.Expired
-	case "bad_link", "bad_cookie", "link_refused":
-		fits = !linked
-	case "linked_forgot", "link_unchecked_forgot":
-		fits = linked && rec.Pasted == nil
-	case "yandex_failed", "yandex_refused", "yandex_busy", "not_saved":
+	// A failed link keeps what was linked before, so these are true in any state.
+	case "bad_cookie", "link_refused", "link_busy", "yandex_failed", "yandex_refused", "yandex_busy", "yandex_captcha", "not_saved":
 		fits = true
-	}
-	// Saved as linked but with nothing to sign in with: every call to Yandex Eats fails, and only linking again mends it.
-	if code == "not_linked" && linked && (rec.Session == nil || rec.Session.Refresh == "") {
-		return "Your Yandex sign-in can no longer be used. Unlink your account below, then link it again."
 	}
 	if !fits {
 		return ""
@@ -113,8 +91,8 @@ func fillRefused(v *view, amount, currency string) {
 	// The saved amount must not stay beside a currency it was not saved in.
 	v.LimitValue, v.CurrencyValue = "", currency
 	// An unknown currency says nothing about the amount, which is then read as one with two decimals.
-	if _, known := wolt.CurrencyExponent(strings.ToUpper(strings.TrimSpace(currency))); !known {
-		currency = "EUR"
+	if _, known := yandex.CurrencyExponent(strings.ToUpper(strings.TrimSpace(currency))); !known {
+		currency = "KZT"
 	}
 	if _, ok := parseLimit(amount, currency); !ok {
 		v.LimitValue = amount
@@ -124,14 +102,10 @@ func fillRefused(v *view, amount, currency string) {
 // badLimit says what a limit has to look like in the currency that was typed.
 func badLimit(currency string) string {
 	currency = strings.ToUpper(strings.TrimSpace(currency))
-	exp, ok := wolt.CurrencyExponent(currency)
-	switch {
-	case !ok:
+	if _, ok := yandex.CurrencyExponent(currency); !ok {
 		return notices["bad_limit"]
-	case exp == 0:
-		return "That limit was not saved. Write it in " + currency + " as a whole number above zero, such as 2500, with no spaces, separators or currency sign."
 	}
-	return "That limit was not saved. Write it in " + currency + " as an amount above zero, such as 25.50 or 25,50, with no spaces, thousands separators or currency sign."
+	return "That limit was not saved. Write it in " + currency + " as an amount above zero, such as 2500 or 25,50, with no spaces, thousands separators or currency sign."
 }
 
 type option struct {
@@ -140,35 +114,32 @@ type option struct {
 	Selected bool
 }
 
+type waiting struct {
+	Store string
+	Total string
+}
+
 type view struct {
-	State      string // unlinked, linked, expired, full or error
-	Email      string
-	Notice     string
-	CookieOpen bool // the cookie form is unfolded, after a cookie that was not accepted
+	State    string // unlinked, linked, expired, full or error
+	Email    string
+	Notice   string
+	LinkOpen bool   // the form to link again is unfolded, after a link that did not happen
+	Host     string // the Yandex Eats site the person signs in to
 
 	LastUsed string
-	URL      string
-
-	UserAgent   string // empty while no browser is recorded
-	BrowserLine string
-	// Elsewhere: the page is being shown to another user agent than the recorded one.
-	Elsewhere   bool
-	DeviceSaved string // the date a device id was saved, empty while none is; the id itself never reaches the page
-	DeviceOpen  bool   // the device id form is unfolded, after a value that was not accepted
 
 	Addresses    []option
-	AddressName  string // the saved choice, shown when the list is not
+	AddressName  string // the one delivered to, shown when the list is not
 	AddressError bool
 	AddressUnset bool // nothing in the list can be shown as chosen
 	AddressGone  bool // the chosen address is no longer saved at Yandex Eats
 	NoAddress    bool
 	Cards        []option
-	DefaultCard  bool     // Yandex Eats has a default card that can pay, so it can be offered
-	CardDefault  bool     // no card is chosen: Yandex Eats' default card is used
 	CardUnset    bool     // nothing in the list can be shown as chosen
 	CardGone     bool     // the chosen card cannot pay any more
 	NoCard       bool     // no saved card can pay
 	Blocked      []string // stores where an unsettled order stops a new one
+	Waiting      *waiting // the order waiting for the bank
 	CardLabel    string
 	CardsNeedBasket,
 	CardsError bool
@@ -202,7 +173,6 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v.Email = email
-	v.Elsewhere = r.UserAgent() != v.UserAgent
 	q := r.URL.Query()
 	code := q.Get("notice")
 	notice := s.noticeFor(code, rec)
@@ -214,14 +184,16 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 		notice = s.heldNotice(id, notice)
 	}
 	v.Notice = strings.TrimSpace(notice + " " + v.Notice)
-	v.CookieOpen = code == "bad_cookie" || q.Get("form") == "cookie"
-	v.DeviceOpen = code == "device_bad"
+	v.LinkOpen = q.Get("form") == "link"
 	s.render(w, http.StatusOK, v)
 }
 
 // view is the page for a record, with what Yandex Eats has to say about it. Its notice is only about loading it.
 func (s *Site) view(ctx context.Context, id string, rec accounts.Record) view {
-	v := view{State: string(rec.State), URL: s.cfg.URL + "/mcp"}
+	v := view{State: string(rec.State), Host: s.cfg.Host, Ordering: s.cfg.Ordering}
+	if s.cfg.Ordering {
+		v.Blocked = blockedStores(rec.Attempts)
+	}
 	switch rec.State {
 	case accounts.Linked:
 		ctx, cancel := context.WithTimeout(ctx, s.budget)
@@ -239,17 +211,10 @@ func (s *Site) view(ctx context.Context, id string, rec accounts.Record) view {
 
 func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Record) {
 	v.LastUsed = ago(s.now().Sub(rec.LastUsed))
-	if b := rec.Browser; b != nil {
-		v.UserAgent, v.BrowserLine = b.UserAgent, browserLine(*b, s.cfg.Language, s.now())
-	}
-	if p := rec.Pasted; p != nil {
-		v.DeviceSaved = p.SavedAt.Format("2 Jan 2006")
-	}
 	set := rec.Settings
-	v.Ordering = s.cfg.Ordering
 	v.OrderingOn = set.Ordering
 	if set.Limit != nil {
-		v.Limit = money(set.Limit.Amount, set.Limit.Currency)
+		v.Limit = money(*set.Limit)
 		v.LimitCurrent = set.Limit.Currency
 	}
 	v.LimitValue, v.CurrencyValue = v.Limit, v.LimitCurrent
@@ -259,17 +224,21 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 		v.AddressError = true
 	} else {
 		// As ordering reads it: the chosen address, or the only one when none is chosen.
-		found := slices.ContainsFunc(addrs, func(a wolt.Address) bool { return a.ID == set.AddressID })
-		v.AddressGone = set.AddressID != "" && !found
-		switch {
-		case len(addrs) == 0:
-			v.AddressName, v.NoAddress = "", true
-		case len(addrs) == 1 && !v.AddressGone:
-			v.AddressName = addrs[0].Name
-		default:
-			v.AddressUnset = !found
-			for _, a := range addrs {
-				v.Addresses = append(v.Addresses, option{ID: a.ID, Name: a.Name, Selected: a.ID == set.AddressID})
+		list := addrs.Addresses
+		i := slices.IndexFunc(list, func(a yandex.Address) bool { return a.ID == set.AddressID })
+		v.AddressGone = set.AddressID != "" && i < 0
+		if set.AddressID == "" && len(list) == 1 {
+			i = 0
+		}
+		v.AddressName = ""
+		if i >= 0 {
+			v.AddressName = addressLine(list[i])
+		}
+		v.NoAddress = len(list) == 0
+		if len(list) > 1 || v.AddressGone && len(list) > 0 {
+			v.AddressUnset = i < 0
+			for n, a := range list {
+				v.Addresses = append(v.Addresses, option{ID: a.ID, Name: addressLine(a), Selected: n == i})
 			}
 		}
 	}
@@ -279,51 +248,40 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 		return
 	}
 	v.CheckHistory = !set.Ordering && s.accounts.CheckHistory(id)
-	v.Blocked = blockedStores(rec.Attempts)
-	cards, err := s.choices.Cards(ctx, id)
+	// While an order waits for the bank the page only tells of it, and the card is not to be changed.
+	if v.Waiting = waitingOrder(rec.Attempts); v.Waiting != nil {
+		return
+	}
+	cards, err := s.choices.Cards(ctx, id, s.cfg.Cards(rec))
 	switch {
-	case errors.Is(err, ErrNoBasket):
-		v.CardsNeedBasket = true
 	case err != nil:
 		v.CardsError = true
+	case cards.NeedsBasket:
+		v.CardsNeedBasket = true
 	default:
-		// As ordering reads it: a card pays only when enabled, and Yandex Eats' default only when it is one of those.
 		found := false
-		for _, c := range usable(cards) {
+		for _, c := range cards.Cards {
 			chosen := c.ID == set.CardID
 			found = found || chosen
-			v.DefaultCard = v.DefaultCard || c.Default
-			v.Cards = append(v.Cards, option{ID: c.ID, Name: c.Label(), Selected: chosen})
+			v.Cards = append(v.Cards, option{ID: c.ID, Name: c.Label, Selected: chosen})
 		}
 		v.NoCard = len(v.Cards) == 0
 		v.CardGone = set.CardID != "" && !found
-		v.CardDefault = set.CardID == "" && v.DefaultCard
-		v.CardUnset = !found && !v.CardDefault
+		v.CardUnset = !found
 	}
 }
 
-// browserLine is the rest of what Yandex Eats is told of a browser, under its user agent.
-func browserLine(b accounts.Browser, configured string, at time.Time) string {
-	line := fmt.Sprintf("Screen %d × %d", b.ScreenWidth, b.ScreenHeight)
-	if lang := wolt.OrderLanguage(b.Language, configured); lang != "" {
-		line += " · language " + lang
+// addressLine is an address by its title and, when it says more, its street and house.
+func addressLine(a yandex.Address) string {
+	var full struct {
+		ShortText string `json:"short_text"`
 	}
-	return line + " · time zone " + timeZone(b.OffsetAt(at)) + " · recorded " + b.RecordedAt.Format("2 Jan 2006")
-}
-
-// timeZone writes an offset as JavaScript gives it, in minutes west of UTC, the usual way round.
-func timeZone(west int) string {
-	sign, minutes := "+", -west
-	switch {
-	case west == 0:
-		return "UTC"
-	case west > 0:
-		sign, minutes = "-", west
+	// The title alone still names the address when the rest cannot be read.
+	_ = json.Unmarshal(a.Full, &full)
+	if full.ShortText == "" || full.ShortText == a.Title {
+		return a.Title
 	}
-	if minutes%60 == 0 {
-		return fmt.Sprintf("UTC%s%d", sign, minutes/60)
-	}
-	return fmt.Sprintf("UTC%s%d:%02d", sign, minutes/60, minutes%60)
+	return a.Title + " · " + full.ShortText
 }
 
 // blockedStores lists the stores where an order may have gone through and is not settled, each by its name,
@@ -333,24 +291,27 @@ func blockedStores(attempts []accounts.Attempt) []string {
 	for _, a := range attempts {
 		if (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && !slices.Contains(seen, a.Store) {
 			seen = append(seen, a.Store)
-			if a.StoreName != "" {
-				out = append(out, a.StoreName)
-			} else {
-				out = append(out, a.Store)
-			}
+			out = append(out, storeName(a))
 		}
 	}
 	return out
 }
 
-func usable(cards []wolt.Card) []wolt.Card {
-	var out []wolt.Card
-	for _, c := range cards {
-		if c.Enabled {
-			out = append(out, c)
+// waitingOrder is the order waiting for the bank, of which there is at most one.
+func waitingOrder(attempts []accounts.Attempt) *waiting {
+	for _, a := range attempts {
+		if a.State == accounts.AttemptWaiting {
+			return &waiting{Store: storeName(a), Total: grouped(money(a.Total)) + " " + a.Total.Currency}
 		}
 	}
-	return out
+	return nil
+}
+
+func storeName(a accounts.Attempt) string {
+	if a.StoreName != "" {
+		return a.StoreName
+	}
+	return a.Store
 }
 
 func (s *Site) render(w http.ResponseWriter, status int, v view) {
@@ -361,42 +322,48 @@ func (s *Site) render(w http.ResponseWriter, status int, v view) {
 	}
 }
 
-// money writes an amount in minor units as a decimal with the currency's own number of decimals.
-func money(minor int64, currency string) string {
-	exp, ok := wolt.CurrencyExponent(currency)
+// money writes an amount in minor units as a decimal, with no decimals where they are all zero.
+func money(m yandex.Money) string {
+	exp, ok := yandex.CurrencyExponent(m.Currency)
 	if !ok {
 		exp = 2
 	}
-	if exp == 0 {
-		return strconv.FormatInt(minor, 10)
-	}
-	sign := ""
-	u := uint64(minor)
-	if minor < 0 {
-		sign, u = "-", -u
-	}
-	div := uint64(1)
+	div := int64(1)
 	for range exp {
 		div *= 10
 	}
-	return fmt.Sprintf("%s%d.%0*d", sign, u/div, exp, u%div)
+	whole := strconv.FormatInt(m.Amount/div, 10)
+	if m.Amount%div == 0 {
+		return whole
+	}
+	return fmt.Sprintf("%s.%0*d", whole, exp, m.Amount%div)
+}
+
+// grouped sets a comma between each three digits of the whole part of a decimal that is not negative.
+func grouped(amount string) string {
+	whole, frac, decimals := strings.Cut(amount, ".")
+	for i := len(whole) - 3; i > 0; i -= 3 {
+		whole = whole[:i] + "," + whole[i:]
+	}
+	if decimals {
+		return whole + "." + frac
+	}
+	return whole
 }
 
 func ago(d time.Duration) string {
-	plural := func(n int, unit string) string {
-		if n == 1 {
-			return fmt.Sprintf("1 %s ago", unit)
-		}
-		return fmt.Sprintf("%d %ss ago", n, unit)
-	}
 	switch {
 	case d < time.Minute:
 		return "just now"
+	case d < 2*time.Minute:
+		return "a minute ago"
 	case d < time.Hour:
-		return plural(int(d/time.Minute), "minute")
+		return fmt.Sprintf("%d minutes ago", int(d/time.Minute))
 	case d < 24*time.Hour:
-		return plural(int(d/time.Hour), "hour")
+		return "today"
+	case d < 48*time.Hour:
+		return "a day ago"
 	default:
-		return plural(int(d/(24*time.Hour)), "day")
+		return fmt.Sprintf("%d days ago", int(d/(24*time.Hour)))
 	}
 }

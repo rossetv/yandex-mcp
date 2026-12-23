@@ -29,16 +29,20 @@
 {{define "unlinked"}}
 <h1>Link your Yandex account</h1>
 <p><span class="pill warn">Not linked</span></p>
-{{template "steps"}}
+{{template "blocked" .}}
+<p class="notice"><b>This signs in to your whole Yandex account</b>, not only Yandex Eats: mail, files, taxi and payments too. This server sends it to Yandex Eats and nowhere else.</p>
+{{template "steps" .}}
 {{template "linkform" .}}
 {{end}}
 
 {{define "steps"}}<ol class="steps">
-<li>Open <b>wolt.com</b> and ask for a sign-in email.</li>
-<li>In the email, <b>copy</b> the sign-in link. Don't open it.</li>
-<li>Paste it here.</li>
-</ol>
-<p>Link the Yandex account you already order with. Yandex Eats treats a second account as a duplicate and can ban you for it.</p>{{end}}
+<li>Open <b>{{.Host}}</b> in a browser and sign in.</li>
+<li>Open the browser's developer tools, then <b>Application → Cookies → https://{{.Host}}</b>.</li>
+<li>Copy the values of <code>Session_id</code> and <code>sessionid2</code> and paste them here.</li>
+</ol>{{end}}
+
+{{define "blocked"}}{{range .Blocked}}<p class="notice">Ordering at store {{.}} is on hold: an earlier order there may have gone through. Ask Claude to settle it with <code>resolve_order</code>.</p>
+{{end}}{{end}}
 
 {{define "screen"}}<input type="hidden" name="screen_width">
 <input type="hidden" name="screen_height">
@@ -48,29 +52,21 @@
 
 {{define "linkform"}}
 <form method="post" action="/link" autocomplete="off">
-<label for="link">Sign-in link</label>
-<input id="link" name="link" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="https://wolt.com/en/me/magic_login?token=…">
+<label for="Session_id">Session_id</label>
+<input id="Session_id" name="Session_id" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
+<label for="sessionid2">sessionid2</label>
+<input id="sessionid2" name="sessionid2" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
 {{template "screen"}}
-<button class="btn p" type="submit">{{if eq .State "expired"}}Link again{{else}}Link account{{end}}</button>
+<button class="btn p" type="submit">{{if eq .State "unlinked"}}Link account{{else}}Link again{{end}}</button>
 </form>
-<details{{if .CookieOpen}} open{{end}}>
-<summary>Other way: paste the <code>__wrtoken</code> cookie from a browser signed in to Yandex Eats.</summary>
-<p class="cap">Prefer the sign-in link: it gives this server a sign-in of its own.</p>
-<form method="post" action="/cookie" autocomplete="off">
-<label for="cookie">Cookie value</label>
-<input id="cookie" name="cookie" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
-{{template "screen"}}
-<button class="btn" type="submit">Link with cookie</button>
-</form>
-<p class="cap">This uses up that browser's sign-in. Close Yandex Eats there and do not open it again in that browser, or Yandex Eats may end this link.</p>
-</details>
 {{end}}
 
 {{define "expired"}}
 <h1>Yandex account</h1>
 <p><span class="pill bad">Sign-in expired</span></p>
-<p>Yandex Eats ended this sign-in. Claude can't reach your baskets until you link again. Your baskets on Yandex Eats are untouched.</p>
-{{template "steps"}}
+{{template "blocked" .}}
+<p>Yandex ended this sign-in. Claude can't reach your carts until you link again. Your carts on Yandex are untouched.</p>
+{{template "steps" .}}
 {{template "linkform" .}}
 {{end}}
 
@@ -81,7 +77,7 @@
 <section>
 {{if .AddressGone}}<p class="notice">The address you chose is no longer saved in your Yandex account.</p>{{end}}
 {{if .NoAddress}}<p class="cap">Your Yandex account has no saved address. Add one in Yandex Eats.</p>{{end}}
-{{if .Addresses}}
+{{if and .Addresses (not .Waiting)}}
 <form method="post" action="/address">
 <label for="address_id">Deliver to</label>
 <select id="address_id" name="address_id" required>
@@ -90,53 +86,24 @@
 </select>
 <button class="btn" type="submit">Save</button>
 </form>
+<p class="cap">These are the addresses saved in your Yandex account. Add or change one in Yandex Eats.</p>
 {{else if .AddressName}}<p>Deliver to: <b>{{.AddressName}}</b></p>
 {{end}}
 {{if .AddressError}}<p class="cap">Yandex Eats' saved addresses can't be read right now.</p>{{end}}
 </section>
 
-<section>
-<h2>Browser</h2>
-{{if .UserAgent}}<p>Yandex Eats sees Claude as this browser:</p>
-<div class="field">{{.UserAgent}}</div>
-<p class="cap">{{.BrowserLine}}</p>
-{{if .Elsewhere}}<p class="cap">You are in a different browser, or a newer version of this one, right now.</p>{{end}}
-{{else}}<p>No browser is recorded yet, so Yandex Eats sees a standard one.</p>
-{{end}}
-<form method="post" action="/browser">
-{{template "screen"}}
-<button class="btn{{if not .UserAgent}} p{{end}}" type="submit">Use the browser I&#39;m in now</button>
-</form>
-{{if .DeviceSaved}}<p>Orders carry the device id of your browser, saved {{.DeviceSaved}}.</p>
-<form method="post" action="/device">
-<button class="btn" type="submit" name="do" value="forget">Forget device id</button>
-</form>
-{{else if .Ordering}}<details{{if .DeviceOpen}} open{{end}}>
-<summary>Optional: paste the <code>ravelinDeviceId</code> cookie from a browser where you order on Yandex Eats.</summary>
-<form method="post" action="/device" autocomplete="off">
-<label for="device">Cookie value</label>
-<input id="device" name="device" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="rjs-…">
-<p class="cap">Yandex Eats' payment check knows that browser by this id. Without it, orders carry an id made on this server.</p>
-<p class="cap">Paste it only from a browser where you use this same Yandex account. Orders from this server and from that browser then look like one device to Yandex Eats' payment check, so its distrust of one reaches the other.</p>
-<button class="btn" type="submit" name="do" value="save">Save device id</button>
-</form>
-</details>
-{{end}}
-</section>
-
 {{if .Ordering}}
 <section>
 <h2>Ordering</h2>
-{{range .Blocked}}<p class="notice">Ordering at store {{.}} is on hold: an earlier order there may have gone through. Ask Claude to settle it with <code>resolve_order</code>.</p>
-{{end}}
+{{with .Waiting}}<p class="notice"><b>An order at {{.Store}} is waiting for your bank.</b> Approve {{.Total}} in your banking app. Nothing else can be ordered until it is paid or given up.</p>
+{{end}}{{template "blocked" .}}
 {{if .CheckHistory}}<p class="notice">Check your Yandex Eats order history before you turn ordering on: an earlier record on this server could not be read, so an order you made here before may have gone through.</p>{{end}}
 {{if .CardGone}}<p class="notice">The card you chose{{with .CardLabel}}, {{.}}{{end}} can&#39;t be used any more.</p>{{end}}
 {{if .Cards}}
 <form method="post" action="/card">
 <label for="card_id">Pay with</label>
-<select id="card_id" name="card_id"{{if .CardUnset}} required{{end}}>
+<select id="card_id" name="card_id" required>
 {{if .CardUnset}}<option value="" disabled selected>Choose a card</option>{{end}}
-{{if .DefaultCard}}<option value=""{{if .CardDefault}} selected{{end}}>Yandex Eats' default card</option>{{end}}
 {{range .Cards}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
 </select>
 <button class="btn" type="submit">Save</button>
@@ -144,7 +111,7 @@
 {{else if .NoCard}}<p class="cap">Your Yandex account has no card that can be used. Add one in Yandex Eats before Claude can order.</p>
 {{else}}
 {{if .CardLabel}}<p>Pay with: <b>{{.CardLabel}}</b></p>{{end}}
-{{if .CardsNeedBasket}}<p class="cap">Yandex Eats lists cards only for a basket. Add a basket to change the card.</p>{{end}}
+{{if .CardsNeedBasket}}<p class="cap">Yandex Eats lists cards only while there is a basket. Add a basket to change the card.</p>{{end}}
 {{if .CardsError}}<p class="cap">Yandex Eats' saved cards can't be read right now.</p>{{end}}
 {{end}}
 
@@ -154,25 +121,28 @@
 {{else}}<button class="btn" type="submit" name="ordering" value="on">Turn ordering on</button>{{end}}
 </form>
 
+{{if not .Waiting}}
 <form method="post" action="/limit">
 <label for="limit">Limit for one order</label>
 <div class="row">
-<input id="limit" name="limit" inputmode="decimal" required autocomplete="off" value="{{.LimitValue}}" placeholder="25.00">
-<input id="currency" name="currency" aria-label="Currency" required maxlength="3" size="4" autocomplete="off" autocapitalize="characters" value="{{.CurrencyValue}}" placeholder="EUR">
+<input id="limit" name="limit" inputmode="decimal" required autocomplete="off" value="{{.LimitValue}}" placeholder="10000">
+<input id="currency" name="currency" aria-label="Currency" required maxlength="3" size="4" autocomplete="off" autocapitalize="characters" value="{{.CurrencyValue}}" placeholder="KZT">
 </div>
 {{if not .Limit}}<p class="cap">No limit is set, so ordering is refused until you set one.</p>{{end}}
 <button class="btn" type="submit">Save limit</button>
 </form>
+<p class="cap">If your bank asks you to approve a payment, Claude tells you and waits while you approve it in your banking app. Cancelling and refunds happen in Yandex Eats.</p>
+{{end}}
 </section>
 {{end}}
 
-<section>
-<p>Claude connector URL:</p>
-<div class="field">{{.URL}}</div>
-<p class="cap">In Claude: Settings → Connectors → Add custom connector, paste the URL.</p>
-</section>
-
+<details{{if .LinkOpen}} open{{end}}>
+<summary>Link again, or link another Yandex account</summary>
+{{if .Ordering}}<p class="cap">Linking again turns ordering off. Turn it back on here.</p>{{end}}
+{{template "steps" .}}
+{{template "linkform" .}}
 <form method="post" action="/unlink">
 <button class="btn" type="submit">Unlink Yandex account</button>
 </form>
+</details>
 {{end}}
