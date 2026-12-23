@@ -27,7 +27,7 @@ The server holds two cookies that sign in to a person's whole Yandex account.
 |---|---|
 | Getting past the sign-in, or from the site to `/mcp` | Running it without Cloudflare Access in front |
 | Reading another person's account | The operator reading accounts on their own server |
-| Ordering without a yes, over the limit, or twice | Yandex changing its calls or suspending an account |
+| Ordering without a yes, over the limit, or twice (Claude can change the limit, so it is only as firm as Claude's keeping to your words) | Yandex changing its calls or suspending an account |
 | Reading the stored records or the key | A key file that other users can read |
 | Making the server send a call that is not on its list, or a cookie to another host | Flaws in Yandex, Cloudflare or Claude themselves |
 | Cookies or emails in logs, or cookies in pages or answers | |
