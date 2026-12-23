@@ -579,3 +579,15 @@ func TestANewLineIsNotSentWhileTheOldOneStillHasItsChoices(t *testing.T) {
 		t.Errorf("basket %q", got)
 	}
 }
+
+func TestAskingForWhatTheBasketHoldsAlreadySaysHowToGetMore(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.update(t, noodles, Line{ItemID: tea})
+	for _, req := range []Line{{ItemID: tea}, {ItemID: tea, Quantity: n(1)}} {
+		o := e.update(t, noodles, req).Outcomes[0]
+		if o.Result != Unchanged || !strings.Contains(o.Reason, "new total") {
+			t.Errorf("%+v", o)
+		}
+	}
+}

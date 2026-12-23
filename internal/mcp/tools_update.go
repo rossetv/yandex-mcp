@@ -164,13 +164,21 @@ func outcomeSaid(i int, r lineResult) string {
 		if len(r.Groups) > 0 {
 			said += "; ask the person about the choices in option_groups"
 		}
-	case r.Quantity == nil:
-		said += ", how many the basket holds is unknown"
+	case r.Untrusted.Reason != "":
+		said += ", its reason is under untrusted"
+		fallthrough
 	default:
-		said += fmt.Sprintf(", the basket holds %d", *r.Quantity)
+		said += holds(r)
 	}
 	if r.QuantityBefore != nil {
 		said += fmt.Sprintf(", before it held %d", *r.QuantityBefore)
 	}
 	return said + "."
+}
+
+func holds(r lineResult) string {
+	if r.Quantity == nil {
+		return ", how many the basket holds is unknown"
+	}
+	return fmt.Sprintf(", the basket holds %d", *r.Quantity)
 }

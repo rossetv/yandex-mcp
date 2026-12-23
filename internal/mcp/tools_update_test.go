@@ -174,3 +174,9 @@ func TestAChangedOrRemovedLineSaysWhatItHeldBefore(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUnchangedLineWithAReasonPointsToIt(t *testing.T) {
+	t.Parallel()
+	said := outcomeSaid(0, lineResult{Result: shop.Unchanged, Untrusted: lineResultText{Reason: "why"}})
+	wantAll(t, said, "reason is under untrusted")
+}

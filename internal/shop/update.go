@@ -340,7 +340,12 @@ func (u *update) plan(cart yandex.Cart) {
 		switch p := l.open(); {
 		case p == nil:
 		case p.result == Unchanged:
-			l.conclude(Unchanged, "")
+			reason := ""
+			// Asked for by its item, "one more" reads the same as what is there.
+			if u.req[i].ItemID != "" {
+				reason = "the basket holds it already: set quantity to the new total"
+			}
+			l.conclude(Unchanged, reason)
 		// Less of what the line already is needs no leave from the menu.
 		case p.qty > 0 && (p.makes() || p.qty > p.was):
 			u.allowed(l, p.itemID, p.picks)
