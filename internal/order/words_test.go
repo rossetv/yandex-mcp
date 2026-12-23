@@ -240,3 +240,83 @@ func TestARefusedServerIsNotToldAsASignInNotAccepted(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 }
+
+// tooMany answers path with a 429, naming after as the seconds to wait when it is not empty.
+func (e *following) tooMany(path, after string, while func() bool) {
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != path || !while() {
+			return false
+		}
+		if after != "" {
+			w.Header().Set("Retry-After", after)
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+		return true
+	})
+}
+
+func TestTheNextReadingWaitsAsLongAsA429Asks(t *testing.T) {
+	for name, c := range map[string]struct {
+		after string
+		wait  time.Duration
+	}{
+		"asked":     {"120", 2 * time.Minute},
+		"not asked": {"", 6 * time.Second},
+	} {
+		t.Run("payment, "+name, func(t *testing.T) {
+			e := newFollowing(t)
+			limited := 1
+			e.tooMany(paymentPath, c.after, func() bool { limited--; return limited >= 0 })
+			want(t, e.settled(devyandex.Payment{Script: devyandex.PaidAtOnce}), accounts.AttemptPlaced, "")
+			if e.waits[0] != c.wait {
+				t.Fatalf("waited %v", e.waits)
+			}
+		})
+	}
+	t.Run("the look for an order", func(t *testing.T) {
+		e := newFollowing(t)
+		e.lost(devyandex.Payment{Script: devyandex.BankApproval}, sentNoAnswer)
+		e.tooMany(awaitingPath, "120", func() bool { return true })
+		e.followAgain()
+		if e.waits[0] != 2*time.Minute {
+			t.Fatalf("waited %v", e.waits)
+		}
+	})
+}
+
+func TestALongRetryAfterDoesNotPutOffTheReadingAtTheDeadline(t *testing.T) {
+	e := newFollowing(t)
+	var cancelledAt time.Time
+	// Late enough that the wait asked for ends well after the deadline.
+	e.tooMany(paymentPath, "900", func() bool {
+		since := e.clock().Sub(noon)
+		return since >= 10*time.Minute && since < payWithin-time.Second
+	})
+	limit := e.intercept
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/cancel") {
+			cancelledAt = e.clock()
+		}
+		return limit(w, r)
+	})
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptFailed, notPaidGiven)
+	if cancelledAt != noon.Add(payWithin) {
+		t.Fatalf("cancelled %v after the order", cancelledAt.Sub(noon))
+	}
+}
+
+func TestALongRetryAfterStillLeavesALastLook(t *testing.T) {
+	e := newFollowing(t)
+	e.lost(devyandex.Payment{Script: devyandex.BankApproval}, sentNoAnswer)
+	e.tooMany(awaitingPath, "900", func() bool { return true })
+	e.followAgain()
+	if e.waits[0] != lookFor-minPace {
+		t.Fatalf("waited %v", e.waits)
+	}
+}
+
+func TestNoVerificationLinkIsOfferedWhereThereIsNone(t *testing.T) {
+	if got := waitingNote(true, ""); strings.Contains(got, "verification link") {
+		t.Fatal(got)
+	}
+}

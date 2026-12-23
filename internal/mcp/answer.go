@@ -108,7 +108,8 @@ func problemText(err error, site string) string {
 		return "No delivery address is saved on the Yandex account. Ask the person to add one in Yandex Eats and choose it " +
 			chooseHow(site, "address") + "."
 	case errors.Is(err, shop.ErrChooseAddress):
-		return "Several delivery addresses are saved and none is chosen. Ask the person to choose where deliveries go " +
+		return "The address chosen for deliveries is no longer in Yandex Eats, or several are saved and none is chosen. " +
+			"Ask the person to choose where deliveries go " +
 			chooseHow(site, "address") + "."
 	case errors.Is(err, yandex.ErrCaptcha):
 		return "Yandex Eats asks for a robot check, which this server does not pass. Try again later, or use the Yandex Eats app."

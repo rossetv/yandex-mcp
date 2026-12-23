@@ -267,7 +267,11 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 	case status == http.StatusTooManyRequests:
 		c.hold(id.LoginKey, c.retryAfter(resp.Header),
 			&TransientError{Reason: "Yandex Eats is asking for fewer calls; try again later", cause: answered(status)})
-		return &TransientError{Reason: fmt.Sprintf("status %d", status), cause: answered(status)}
+		limited := &TransientError{Reason: fmt.Sprintf("status %d", status), cause: answered(status)}
+		if resp.Header.Get("Retry-After") != "" {
+			limited.RetryAfter = c.retryAfter(resp.Header)
+		}
+		return limited
 	case status == http.StatusRequestTimeout, status == http.StatusConflict, status == http.StatusLocked,
 		status < 200, status >= 500,
 		status == http.StatusForbidden && r.Path == pathLaunch:

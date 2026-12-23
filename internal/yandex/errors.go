@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -41,7 +42,9 @@ var (
 // login check, a redirect, a page that is not JSON. For a call that changes something, whether it happened is not known.
 type TransientError struct {
 	Reason string
-	cause  string
+	// RetryAfter is how long a 429 asked to wait; zero where it did not say.
+	RetryAfter time.Duration
+	cause      string
 }
 
 func (e *TransientError) Error() string { return "yandex: temporary failure: " + e.Reason }

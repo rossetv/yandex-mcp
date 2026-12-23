@@ -202,11 +202,16 @@ func (f *Follower) takeUp(baskets bool) error {
 
 // sought is true of an attempt without a number whose order is still looked for.
 func (f *Follower) sought(a accounts.Attempt) bool {
+	return a.State == accounts.AttemptUnknown && a.OrderNr == "" && f.lookLeft(a) > 0
+}
+
+// lookLeft is how much longer the order of an attempt is looked for.
+func (f *Follower) lookLeft(a accounts.Attempt) time.Duration {
 	since := a.FinishedAt
 	if since.IsZero() {
 		since = a.StartedAt
 	}
-	return a.State == accounts.AttemptUnknown && a.OrderNr == "" && f.p.now().Sub(since) < lookFor
+	return lookFor - f.p.now().Sub(since)
 }
 
 // Close stops following, and waits for what is under way until ctx ends.
@@ -297,13 +302,18 @@ type watch struct {
 	slow         time.Duration // the wait after the last reading, while they fail
 }
 
-// slower is the wait after a reading that would be usual: doubled each time readings fail, up to maxPause.
+// slower is the wait after a reading that would be usual: doubled each time readings fail, up to maxPause,
+// and never less than a 429 asked for.
 func (w *watch) slower(usual time.Duration, err error) time.Duration {
 	if err == nil {
 		w.slow = 0
 		return usual
 	}
 	w.slow = min(2*max(w.slow, usual), maxPause)
+	var passing *yandex.TransientError
+	if errors.As(err, &passing) {
+		return max(w.slow, passing.RetryAfter)
+	}
 	return w.slow
 }
 
@@ -610,7 +620,8 @@ func (f *Follower) look(account string, a accounts.Attempt, w *watch) time.Durat
 		// A later start looks again, if there is still time and the login is back.
 		return giveOver
 	}
-	wait := w.slower(maxPace, err)
+	// A long wait must still leave a last look.
+	wait := min(w.slower(maxPace, err), max(f.lookLeft(a)-minPace, maxPace))
 	if err != nil || found == nil || a.BasketID == "" || found.CartID != a.BasketID || found.Total == nil || *found.Total != a.Total {
 		return wait
 	}
