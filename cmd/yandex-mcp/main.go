@@ -513,18 +513,12 @@ func cookieValues(ctx context.Context, in io.Reader, out io.Writer, host string)
 
 func typedValues(ctx context.Context, in io.Reader, out io.Writer) (session, second string, err error) {
 	typed := &lines{in: in}
-	// An empty line is an Enter pressed early, or a blank line above the value: what follows is still the value.
-	for {
-		session, err = untilDone(ctx, typed.next)
-		if err != nil {
-			return "", "", err
-		}
-		if session != "" {
-			break
-		}
-		if _, err := fmt.Fprintln(out, "Nothing was pasted. Paste the value of Session_id and press Enter, or press Ctrl-C to stop."); err != nil {
-			return "", "", err
-		}
+	session, err = untilDone(ctx, typed.next)
+	if err != nil {
+		return "", "", err
+	}
+	if session == "" {
+		return "", "", errors.New("nothing was pasted for Session_id")
 	}
 	if _, err := fmt.Fprintln(out, "Session_id was read.\nPaste the value of sessionid2 and press Enter, or only Enter if there is none."); err != nil {
 		return "", "", err

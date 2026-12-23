@@ -68,11 +68,7 @@ func TestLinkAtATerminalShowsNothingPastedAndPutsTheTerminalBack(t *testing.T) {
 			session: "\x1b[200~" + devyandex.SessionA + "zz\x1b[201~\x7f\b\x1c\x1a\r\n", second: "wrong\x15second-value\n",
 			want: "linked", sent: map[string]string{"Session_id": devyandex.SessionA, "sessionid2": "second-value"}},
 		{name: "Ctrl-C", session: "half-a-value\x03", want: "No account was linked"},
-		{name: "Enter before the value is pasted", session: "\r\r" + devyandex.SessionA + "\r", second: "\r",
-			want: "linked", sent: map[string]string{"Session_id": devyandex.SessionA}},
-		// Far more than a terminal holds, so that most of it is still on its way when the two values are in.
-		{name: "a long paste with a blank line in it", session: devyandex.SessionA + "\r\r" + strings.Repeat("w", 20000) + "\r",
-			want: "linked", sent: map[string]string{"Session_id": devyandex.SessionA}},
+		{name: "nothing for the first", session: "\r", want: "nothing was pasted"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, pretend := localYandex(t)
@@ -148,7 +144,7 @@ func TestLinkAtATerminalShowsNothingPastedAndPutsTheTerminalBack(t *testing.T) {
 			}
 			_ = slave.Close()
 			<-read
-			for _, secret := range []string{"vvvv", devyandex.SessionA, "second-value", "half-a-value", "wwww"} {
+			for _, secret := range []string{"vvvv", devyandex.SessionA, "second-value", "half-a-value"} {
 				if strings.Contains(shown.text(), secret) {
 					t.Errorf("the terminal showed what was pasted: %q", shown.text())
 				}
