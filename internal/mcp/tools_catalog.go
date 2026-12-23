@@ -71,7 +71,7 @@ type itemOut struct {
 	ByWeight      *bool  `json:"sold_by_weight,omitempty"`
 	GramsPerStep  int    `json:"grams_per_step,omitempty"`
 	PricePerKg    *Money `json:"price_per_kg,omitempty"`
-	Restricted    bool   `json:"age_restricted"`
+	Restricted    bool   `json:"age_restricted,omitempty"`
 	ChoiceOnly    bool   `json:"matched_a_choice_only,omitempty"`
 	// ByWeight, HasChoices and MustChoose are left out where a search does not say.
 	HasChoices *bool    `json:"has_choices,omitempty"`

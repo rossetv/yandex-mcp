@@ -218,6 +218,18 @@ func TestSearchItemsAnswersAWholeListForAShop(t *testing.T) {
 	wantUnmarked(t, got, "Whole milk", "Red apples", "500 g")
 }
 
+// false would read as a promise that anyone may buy it.
+func TestSearchItemsSaysAnItemIsAgeRestrictedOnlyWhenYandexDoes(t *testing.T) {
+	t.Parallel()
+	out, got := ask[searchItemsOut](t, newShopRig(t), "search_items", `{"store":"green_crate","searches":["milk","lager"]}`)
+	if beer := byName(out.Results[1].Items)["Lager beer"]; !beer.Restricted {
+		t.Errorf("beer %+v", beer)
+	}
+	if strings.Contains(string(got.raw), `"age_restricted":false`) {
+		t.Errorf("%s", got.raw)
+	}
+}
+
 func TestSearchItemsSaysWhichDishesNeedAChoice(t *testing.T) {
 	t.Parallel()
 	out, _ := ask[searchItemsOut](t, newShopRig(t), "search_items", `{"store":"paper_lantern_north","searches":["lunch set","jasmine"]}`)
