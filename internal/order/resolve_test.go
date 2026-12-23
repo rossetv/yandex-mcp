@@ -344,6 +344,29 @@ func TestAnOrderOfTheStoreOrTotalIsRuledOutByTimeOnlyADayAway(t *testing.T) {
 	}
 }
 
+func TestEveryTimeToldOfAnOrderIsTheStoresWithItsOffset(t *testing.T) {
+	e := newEnvAt(t, kazakhstan)
+	e.put(accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptUnknown, StartedAt: noon, FinishedAt: noon, Total: kzt(1000)})
+	const started = "started 2030-01-02 17:00 UTC+05:00"
+	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
+	refused(t, err, "no earlier than 17:00:50 UTC+05:00")
+	_, err = e.p.Prepare(ctx, person, noodles, false)
+	refused(t, err, started)
+	e.put(accounts.Attempt{Key: "w", Store: grocer, State: accounts.AttemptPlaced, StartedAt: noon.Add(-time.Hour), Total: kzt(500)})
+	warned, err := e.p.Unclear(ctx, person, grocer)
+	must(t, err)
+	res, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	for said, want := range map[string]string{
+		warned[grocer]:               "started 2030-01-02 16:00 UTC+05:00",
+		strings.Join(res.Notes, " "): "started 2030-01-02 16:00 UTC+05:00",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("%q does not say %q", said, want)
+		}
+	}
+}
+
 // noon is 12:00 UTC: each host's list words it in its own country's time.
 func TestTheListDateIsReadInTheHostsCountry(t *testing.T) {
 	const then, before = "2030-01-02T12:00:00Z", "2029-12-01T12:00:00Z"
@@ -435,7 +458,7 @@ func TestEveryOrderThatMayBeItIsNamedAndRuledOutByNumberAlone(t *testing.T) {
 		[4]string{"1-2", "Lantern", "5.00", "2 January 17:05"},
 		[4]string{"1-1", "Lantern", "1000.00", "2 January 17:00"})
 	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
-	refused(t, err, "1-2", "KZT 5.00", "1-1", "KZT 1000.00", "2030-01-02 12:00 UTC", "other_order_numbers 1-2, 1-1")
+	refused(t, err, "1-2", "KZT 5.00", "1-1", "KZT 1000.00", "2030-01-02 17:00 UTC+05:00", "other_order_numbers 1-2, 1-1")
 	_, err = e.p.Resolve(WithOtherOrder(WithPersonChecked(ctx), "1-2", "9-9"), person, noodles, false, "seen")
 	refused(t, err, "order 1-1", "may be that order")
 	_, err = e.p.Resolve(WithOtherOrder(ctx, "1-2", "1-1"), person, noodles, false, "seen")

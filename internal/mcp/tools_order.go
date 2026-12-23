@@ -246,8 +246,6 @@ type resultText struct {
 	Reason string `json:"reason,omitempty"` // why nothing was ordered, which may quote Yandex Eats
 }
 
-const startedLayout = "2006-01-02 15:04 UTC-07:00"
-
 // inStoreTime is at as the clocks at the stores of host show it, and in UTC where their zone is not known.
 func inStoreTime(host string, at time.Time) time.Time {
 	if zone := yandex.StoreZone(host); zone != nil {
@@ -277,7 +275,7 @@ func resultAnswer(host string, res order.Result) (orderOut, string, error) {
 		sum += " at store " + res.Store
 	}
 	if !res.Started.IsZero() {
-		out.Started = inStoreTime(host, res.Started).Format(startedLayout)
+		out.Started = inStoreTime(host, res.Started).Format(order.ToldLayout)
 	}
 	var said string
 	switch res.Status {

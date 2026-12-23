@@ -51,7 +51,7 @@ func (p *Placer) Resolve(ctx context.Context, account, store string, ordered boo
 		over := a.StartedAt.Add(orDefault(p.SendTimeout, DefaultSendTimeout) + sendGrace)
 		if p.now().Before(over) {
 			return Result{}, &Refusal{Verb: VerbResolve, Reason: "that order may still be on its way to Yandex Eats",
-				Advice: "Call resolve_order again no earlier than " + over.UTC().Format("15:04:05 UTC") + "."}
+				Advice: "Call resolve_order again no earlier than " + over.In(clockAt(p.Preparer.Accounts.Client().Host())).Format("15:04:05 UTC-07:00") + "."}
 		}
 	}
 	if a.State == accounts.AttemptSending {
@@ -191,7 +191,7 @@ func (p *Placer) byNumber(ctx context.Context, account string, a accounts.Attemp
 	case ordered:
 		return accounts.AttemptPlaced, settledOrdered, nil
 	case errors.Is(err, errOtherLogin):
-		return "", "", otherLogin(a)
+		return "", "", p.otherLogin(a)
 	case err != nil:
 		return "", "", err
 	}
@@ -199,8 +199,8 @@ func (p *Placer) byNumber(ctx context.Context, account string, a accounts.Attemp
 		Advice: "Try again shortly, or ask the person to look in the Yandex Eats app; call resolve_order with ordered if it is there or you cannot tell."}
 }
 
-func otherLogin(a accounts.Attempt) error {
-	return &Refusal{Verb: VerbResolve, Reason: mayHaveGone(a) + ", and it was made with another Yandex login than the one linked now, whose orders prove nothing about it",
+func (p *Placer) otherLogin(a accounts.Attempt) error {
+	return &Refusal{Verb: VerbResolve, Reason: p.mayHaveGone(a) + ", and it was made with another Yandex login than the one linked now, whose orders prove nothing about it",
 		Advice: "Do not order the same things here again. Ask the person to link the Yandex login that made that order, then call resolve_order again. " +
 			"Once you know that the order went through, resolve_order with ordered works under any login."}
 }
@@ -233,7 +233,7 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 	})
 	switch {
 	case errors.Is(err, errOtherLogin):
-		return nil, otherLogin(a)
+		return nil, p.otherLogin(a)
 	case errors.Is(err, accounts.ErrExpired) || errors.Is(err, accounts.ErrNotLinked):
 		return nil, err
 	case err != nil:
@@ -283,14 +283,6 @@ const clockSlack = 5 * time.Minute
 // farOff is how far from the sending an order's date must be to rule out by itself one of the same
 // store or total: the date may be read wrongly, or be that of the delivery.
 const farOff = 24 * time.Hour
-
-// listZones are the time zones, by host, in which Yandex Eats words the dates of its order list.
-var listZones = map[string]*time.Location{
-	"eda.yandex.kz": time.FixedZone("Asia/Almaty", 5*60*60),
-	"eda.yandex.ru": time.FixedZone("Europe/Moscow", 3*60*60),
-	"eda.yandex.by": time.FixedZone("Europe/Minsk", 3*60*60),
-	"eda.yandex.kg": time.FixedZone("Asia/Bishkek", 6*60*60),
-}
 
 // span is a stretch of time.
 type span struct{ from, to time.Time }
@@ -343,7 +335,7 @@ type candidate struct {
 // passed over and given in others.
 func mayBeIt(ctx context.Context, c *yandex.Client, token string, a accounts.Attempt, held []accounts.Attempt,
 	history []yandex.Order, sent span, said []string) (found []candidate, others []string, err error) {
-	zone := listZones[c.Host()]
+	zone := yandex.StoreZone(c.Host())
 	for _, o := range history {
 		if o.Number != "" && slices.ContainsFunc(held, func(x accounts.Attempt) bool { return x.OrderNr == o.Number }) {
 			continue
@@ -371,7 +363,7 @@ func mayBeIt(ctx context.Context, c *yandex.Client, token string, a accounts.Att
 		case layout == "2 January":
 			made = ", made on " + when.to.Add(-time.Hour).In(zone).Format("2006-01-02")
 		default:
-			made = ", made " + when.from.Add(time.Minute).UTC().Format("2006-01-02 15:04 UTC")
+			made = ", made " + when.from.Add(time.Minute).In(clockAt(c.Host())).Format(ToldLayout)
 		}
 		if !asks {
 			found = append(found, candidate{o, made})

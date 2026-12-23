@@ -224,7 +224,7 @@ func (p *Placer) Prepare(ctx context.Context, account, store string, faster bool
 	})
 	last, placedLately := p.justPlacedAt(rec, store)
 	if ref, ok := IsRefusal(err); ok && ref.Reason == noBasket && placedLately {
-		ref.Advice = "An order was placed here: " + startedFor(last) + ". Add items only if the person wants to order something more."
+		ref.Advice = "An order was placed here: " + p.startedFor(last) + ". Add items only if the person wants to order something more."
 	}
 	if err != nil {
 		return Quote{}, err
@@ -236,7 +236,7 @@ func (p *Placer) Prepare(ctx context.Context, account, store string, faster bool
 	}
 	q, err = p.Preparer.Quotes.Add(q)
 	if placedLately && err == nil {
-		q.Earlier = "An order was placed here: " + startedFor(last) + ". Make sure that this is meant to be another one."
+		q.Earlier = "An order was placed here: " + p.startedFor(last) + ". Make sure that this is meant to be another one."
 	}
 	return q, err
 }
@@ -252,9 +252,24 @@ func (p *Placer) justPlacedAt(rec accounts.Record, store string) (accounts.Attem
 	return last, last.State == accounts.AttemptPlaced && p.now().Sub(last.StartedAt) < justPlaced
 }
 
+// ToldLayout is how the time of an order is written: by the store's clocks, with their offset.
+const ToldLayout = "2006-01-02 15:04 UTC-07:00"
+
+// clockAt is the zone of the stores at host, UTC where it is not known.
+func clockAt(host string) *time.Location {
+	if zone := yandex.StoreZone(host); zone != nil {
+		return zone
+	}
+	return time.UTC
+}
+
+func (p *Placer) told(at time.Time) string {
+	return at.In(clockAt(p.Preparer.Accounts.Client().Host())).Format(ToldLayout)
+}
+
 // startedFor names the order of an attempt, with when it was started and its total.
-func startedFor(a accounts.Attempt) string {
-	return fmt.Sprintf("%s, started %s for %s", named("order", a.OrderNr), a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total))
+func (p *Placer) startedFor(a accounts.Attempt) string {
+	return fmt.Sprintf("%s, started %s for %s", named("order", a.OrderNr), p.told(a.StartedAt), moneyText(a.Total))
 }
 
 // gate refuses while an order may still be on its way: one being sent or waiting for its payment, at
@@ -271,10 +286,10 @@ func (p *Placer) gate(ctx context.Context, account, store, verb string) error {
 			return &Refusal{Verb: verb, Reason: "an order at " + named("outlet", a.Store) + " is still being sent",
 				Advice: "Call check_payment to see what becomes of it, and order nothing until then."}
 		case a.State == accounts.AttemptWaiting:
-			return &Refusal{Verb: verb, Reason: "an order at " + named("outlet", a.Store) + waits(a) + startedFor(a),
+			return &Refusal{Verb: verb, Reason: "an order at " + named("outlet", a.Store) + waits(a) + p.startedFor(a),
 				Advice: adviceFor(a)}
 		case a.State == accounts.AttemptUnknown && a.Store == store:
-			return &Refusal{Verb: verb, Reason: mayHaveGone(a), Advice: findOut}
+			return &Refusal{Verb: verb, Reason: p.mayHaveGone(a), Advice: findOut}
 		}
 	}
 	for _, a := range rec.Attempts {
@@ -539,7 +554,7 @@ func (p *Placer) begin(account, key string, q Quote, started time.Time) error {
 		for _, a := range r.Attempts {
 			if a.Store == q.Store && a.State == accounts.AttemptPlaced && !slices.Contains(q.placed, a.Key) {
 				return &Refusal{Advice: onlyIfAnother, Reason: "this code was made before it was known that an earlier " +
-					"order at this store went through: " + startedFor(a)}
+					"order at this store went through: " + p.startedFor(a)}
 			}
 		}
 		select {
@@ -750,7 +765,7 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 	}
 	res := p.fromAttempt(account, last)
 	for _, a := range unclear {
-		at, started := named("outlet", a.Store), a.StartedAt.UTC().Format("2006-01-02 15:04 UTC")
+		at, started := named("outlet", a.Store), p.told(a.StartedAt)
 		if a.State == accounts.AttemptUnknown {
 			res.Notes = append(res.Notes, fmt.Sprintf("Another order is still unclear, at %s, started %s for %s: it is not the one told "+
 				"of here. Find out whether it went through, then call resolve_order for that store.", at, started, moneyText(a.Total)))
@@ -837,10 +852,7 @@ func GivingUp(a accounts.Attempt) bool { return givingUp(a) }
 
 // fromAttempt answers from an attempt as the record has it.
 func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
-	zone := listZones[p.Preparer.Accounts.Client().Host()]
-	if zone == nil {
-		zone = time.UTC
-	}
+	zone := clockAt(p.Preparer.Accounts.Client().Host())
 	r := Result{Store: a.Store, StoreName: a.StoreName, OrderNr: a.OrderNr, Total: a.Total, Started: a.StartedAt.In(zone)}
 	switch a.State {
 	case accounts.AttemptPlaced:
@@ -894,13 +906,13 @@ const (
 )
 
 // mayHaveGone says which earlier order's outcome is not known.
-func mayHaveGone(a accounts.Attempt) string {
+func (p *Placer) mayHaveGone(a accounts.Attempt) string {
 	id := ""
 	if shapedID.MatchString(a.OrderNr) {
 		id = ": Yandex Eats named it order " + a.OrderNr
 	}
 	return fmt.Sprintf("an earlier order at this store, started %s for %s, may have gone through%s",
-		a.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), moneyText(a.Total), id)
+		p.told(a.StartedAt), moneyText(a.Total), id)
 }
 
 // Unclear gives the warnings to show, keyed by the ids asked about, which are those of baskets that
@@ -927,9 +939,9 @@ func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[
 			if givingUp(a) {
 				next = givingUpAdvice
 			}
-			out[a.Store] = "An order of this basket" + waits(a) + startedFor(a) + ". " + next
+			out[a.Store] = "An order of this basket" + waits(a) + p.startedFor(a) + ". " + next
 		case (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && slices.Contains(ids, a.Store):
-			out[a.Store] = "A" + strings.TrimPrefix(mayHaveGone(a), "a") + ". " + settle
+			out[a.Store] = "A" + strings.TrimPrefix(p.mayHaveGone(a), "a") + ". " + settle
 		case a.State == accounts.AttemptPlaced && a.BasketPending && slices.Contains(ids, a.BasketID):
 			out[a.BasketID] = "This basket was already ordered as " + named("order", a.OrderNr) + ": " + leftover
 		}
@@ -937,7 +949,7 @@ func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[
 	for _, id := range ids {
 		last, ok := p.justPlacedAt(rec, id)
 		if ok && out[id] == "" && (!last.BasketPending || !slices.Contains(ids, last.BasketID)) {
-			out[id] = "An order was placed here: " + startedFor(last) + ". See it with order_history, and make sure that this basket is meant to be another one."
+			out[id] = "An order was placed here: " + p.startedFor(last) + ". See it with order_history, and make sure that this basket is meant to be another one."
 		}
 	}
 	return out, nil

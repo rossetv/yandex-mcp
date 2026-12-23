@@ -513,7 +513,7 @@ func TestCheckPaymentDatesTheOrderItTellsOfAndCallsASettledOneTheLastOnRecord(t 
 	placed := r.place(t, ann, q)
 	check := r.tool(t, ann, "check_payment", `{}`)
 	started := decode[orderOut](t, check).Started
-	if _, err := time.Parse(startedLayout, started); err != nil {
+	if _, err := time.Parse(order.ToldLayout, started); err != nil {
 		t.Fatalf("started %q: %v", started, err)
 	}
 	wantAll(t, check.said, "started "+started, "last one on record", "may have sent nothing")
