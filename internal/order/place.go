@@ -62,6 +62,8 @@ type Result struct {
 	Notes []string
 	// VerifyURL is the bank's page, on a waiting order, once it is known.
 	VerifyURL string
+	// GivingUp is set on a waiting order that is being cancelled: nobody may approve its payment now.
+	GivingUp bool
 	// Reused is set when the code was used before: nothing new was sent.
 	Reused bool
 	// BasketLeft is set on a placed order whose basket is not known to be gone.
@@ -251,8 +253,8 @@ func (p *Placer) gate(ctx context.Context, account, store, verb string) error {
 			return &Refusal{Verb: verb, Reason: "an order at " + named("outlet", a.Store) + " is still being sent",
 				Advice: "Call check_payment to see what becomes of it, and order nothing until then."}
 		case a.State == accounts.AttemptWaiting:
-			return &Refusal{Verb: verb, Reason: "an order at " + named("outlet", a.Store) + " waits for the bank: " + startedFor(a),
-				Advice: waitAdvice}
+			return &Refusal{Verb: verb, Reason: "an order at " + named("outlet", a.Store) + waits(a) + startedFor(a),
+				Advice: adviceFor(a)}
 		case a.State == accounts.AttemptUnknown && a.Store == store:
 			return &Refusal{Verb: verb, Reason: mayHaveGone(a), Advice: findOut}
 		}
@@ -529,7 +531,9 @@ func (p *Placer) sent(account, key string, q Quote, nr string, started time.Time
 	// Whatever becomes of the record, an order that left is to be looked after.
 	defer p.Follow(account, key)
 	unclear := Result{Status: StatusUnknown, Store: q.Store, StoreName: q.StoreName, OrderNr: nr, Total: q.Total, Notes: []string{unknownNote}}
-	change := func(x *accounts.Attempt) { x.State, x.FinishedAt = accounts.AttemptUnknown, p.now() }
+	change := func(x *accounts.Attempt) {
+		x.State, x.FinishedAt, x.Outcome = accounts.AttemptUnknown, p.now(), sentNoAnswer
+	}
 	from := []accounts.AttemptState{accounts.AttemptSending}
 	var refusal *yandex.StatusError
 	switch {
@@ -555,6 +559,7 @@ func (p *Placer) sent(account, key string, q Quote, nr string, started time.Time
 		from = append(from, accounts.AttemptUnknown)
 	default:
 		slog.Warn("order: an order was sent and its outcome is not known", "account", accounts.ShortID(account))
+		from = append(from, accounts.AttemptUnknown)
 	}
 	werr := p.record(account, key, from, change)
 	for try, pause := 0, orDefault(p.recordPause, recordPause); werr != nil && try < recordRetries; try, pause = try+1, pause*2 {
@@ -637,6 +642,11 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 			if err != nil {
 				return Result{}, err
 			}
+			// Another process may follow the order, and then only it holds the bank's link.
+			if a.State == accounts.AttemptWaiting && !givingUp(a) && p.verifyURL(account, a.Key) == "" {
+				// A reading that fails leaves the answer without the link, as it was.
+				_, _, _ = p.readPayment(ctx, account, a)
+			}
 			return p.fromAttempt(account, a), nil
 		case accounts.AttemptUnknown:
 			unclear = append(unclear, a)
@@ -686,6 +696,10 @@ const (
 		"checkout while the order waits, as that cancels it."
 	waitingNote = "The order is made and not yet paid: the bank is asking the person. " + waitAdvice +
 		" If no prompt has come after about a minute, offer the verification link. Do not place the order again."
+	// givingUpAdvice takes the place of waitAdvice once a cancel was sent.
+	givingUpAdvice = "It was not paid, so this server is giving it up and a cancel was sent: tell the person not to approve the " +
+		"payment now, in their banking app or on any link. Call check_payment in a minute or two to learn how it ends."
+	givingUpNote  = "The order is made and not paid. " + givingUpAdvice + " Do not place the order again."
 	placedNote    = "The order is placed. Do not place it again. Cancelling and refunds are done in the Yandex Eats app."
 	notYetEmptied = "Its basket is not known to be emptied yet: do not pay for that one."
 	// unrecordedNote goes with an order that was made and is not on the record, which check_payment reads.
@@ -694,6 +708,21 @@ const (
 		"Do not place the order again."
 	givenUpNote = "Nothing is ordered under that order. The basket is not put back: say so, and offer to fill it again."
 )
+
+// waits and adviceFor say what a waiting attempt waits for, and what to tell the person about it.
+func waits(a accounts.Attempt) string {
+	if givingUp(a) {
+		return " is being given up: "
+	}
+	return " waits for the bank: "
+}
+
+func adviceFor(a accounts.Attempt) string {
+	if givingUp(a) {
+		return givingUpAdvice
+	}
+	return waitAdvice
+}
 
 // fromAttempt answers from an attempt as the record has it.
 func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
@@ -709,8 +738,15 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 		if a.OrderNr != "" {
 			r.Notes = []string{givenUpNote}
 		}
+		// The reason may quote Yandex, so what the person has to do is said among the notes too.
+		if a.Outcome == cancelledCharged {
+			r.Notes = append(r.Notes, cancelledCharged)
+		}
 	case accounts.AttemptWaiting:
 		r.Status, r.Notes, r.VerifyURL = StatusWaiting, []string{waitingNote}, p.verifyURL(account, a.Key)
+		if givingUp(a) {
+			r.GivingUp, r.Notes, r.VerifyURL = true, []string{givingUpNote}, ""
+		}
 	default:
 		r.Status, r.Notes = StatusUnknown, []string{unknownNote}
 		if a.Outcome != "" {
@@ -764,8 +800,11 @@ func (p *Placer) Unclear(_ context.Context, account string, ids ...string) (map[
 	for _, a := range rec.Attempts {
 		switch {
 		case a.State == accounts.AttemptWaiting && slices.Contains(ids, a.Store):
-			out[a.Store] = "An order of this basket waits for the bank: " + startedFor(a) + ". Do not open Yandex Eats' checkout " +
-				"for it, which would cancel it. The person approves the payment in their banking app."
+			next := "Do not open Yandex Eats' checkout for it, which would cancel it. The person approves the payment in their banking app."
+			if givingUp(a) {
+				next = givingUpAdvice
+			}
+			out[a.Store] = "An order of this basket" + waits(a) + startedFor(a) + ". " + next
 		case (a.State == accounts.AttemptSending || a.State == accounts.AttemptUnknown) && slices.Contains(ids, a.Store):
 			out[a.Store] = "A" + strings.TrimPrefix(mayHaveGone(a), "a") + ". " + settle
 		case a.State == accounts.AttemptPlaced && a.BasketPending && slices.Contains(ids, a.BasketID):

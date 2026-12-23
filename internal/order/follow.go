@@ -75,6 +75,9 @@ func cancelStood(a accounts.Attempt) bool {
 	return a.Outcome == cancelAsked || a.Outcome == paidCancelled
 }
 
+// givingUp is true of a waiting attempt for whose order the cancel was sent.
+func givingUp(a accounts.Attempt) bool { return cancelStood(a) || a.Outcome == cancelRefused }
+
 // Follower reads the payment of each order that is waiting, until it is settled or left unknown. One
 // process at a time follows an order, among all that share the data folder.
 type Follower struct {
@@ -426,7 +429,7 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 	cancelled := err == nil && pay.State == yandex.PaymentCancelled
 	wait := min(max(pause, minPace), maxPace)
 
-	if cancelStood(a) || a.Outcome == cancelRefused {
+	if givingUp(a) {
 		if w.cancelSince.IsZero() {
 			w.cancelSince = start
 		}

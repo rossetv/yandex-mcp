@@ -289,7 +289,7 @@ func TestFollowStopsLookingForAnOrderNeverListed(t *testing.T) {
 	e := newFollowing(t)
 	e.dev.LoseOrderAnswer(500, devyandex.NeverListed)
 	a := e.settled(devyandex.Payment{Script: devyandex.BankApproval})
-	want(t, a, accounts.AttemptUnknown, "")
+	want(t, a, accounts.AttemptUnknown, sentNoAnswer)
 	if a.OrderNr != "" || e.cancels() != 0 || e.readings() != 0 {
 		t.Fatalf("number %q, cancels %d, readings %d", a.OrderNr, e.cancels(), e.readings())
 	}
@@ -323,7 +323,7 @@ func TestFollowTakesNoOrderThatDiffersInBasketOrTotal(t *testing.T) {
 				return true
 			})
 			a := e.settled(devyandex.Payment{})
-			want(t, a, accounts.AttemptUnknown, "")
+			want(t, a, accounts.AttemptUnknown, sentNoAnswer)
 			if a.OrderNr != "" {
 				t.Fatalf("took %q", a.OrderNr)
 			}
@@ -903,5 +903,126 @@ func TestGiveUpNeverAFoundOrderThatMayBeThePersonsOwn(t *testing.T) {
 	want(t, e.only(), accounts.AttemptUnknown, foundUnsure)
 	if e.cancels() != 0 || e.only().OrderNr == "" {
 		t.Fatalf("cancels %d, number %q", e.cancels(), e.only().OrderNr)
+	}
+}
+
+func TestFollowRecordsThatALostOrderCertainlyLeft(t *testing.T) {
+	e := newFollowing(t)
+	e.p.follow = nil
+	e.dev.LoseOrderAnswer(500, devyandex.NeverListed)
+	e.order(devyandex.Payment{})
+	if got := e.only().Outcome; got != sentNoAnswer {
+		t.Fatalf("outcome %q", got)
+	}
+}
+
+func TestGiveUpTellsNobodyToApproveWhileTheCancelIsOnItsWay(t *testing.T) {
+	e := newFollowing(t)
+	var told []string
+	var res Result
+	e.on(func(_ http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/cancel") {
+			return false
+		}
+		var err error
+		res, err = e.p.CheckPayment(ctx, person)
+		must(t, err)
+		told = append(told, res.Notes...)
+		warned, err := e.p.Unclear(ctx, person, noodles)
+		must(t, err)
+		_, prepareErr := e.p.Prepare(ctx, person, noodles, false)
+		_, resolveErr := e.p.Resolve(ctx, person, noodles, true, "seen")
+		refused(t, prepareErr)
+		refused(t, resolveErr)
+		told = append(told, warned[noodles], prepareErr.Error(), resolveErr.Error())
+		return false
+	})
+	e.settled(devyandex.Payment{Script: devyandex.NeverApproved})
+	if res.Status != StatusWaiting || !res.GivingUp || res.VerifyURL != "" {
+		t.Fatalf("result %+v", res)
+	}
+	for _, words := range told {
+		if !strings.Contains(words, "not to approve") || strings.Contains(words, "to approve the payment in") ||
+			strings.Contains(words, "approves the payment") {
+			t.Errorf("told: %s", words)
+		}
+	}
+}
+
+// bankAsks makes every reading say that the bank asks, with its page, and counts them.
+func (e *following) bankAsks(read *int) {
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != paymentPath {
+			return false
+		}
+		*read++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"order":{"payment":{"status":"3ds_required","payload":{"url":"https://trust-rs.yandex.kz/web/payment?purchase_token=x"}}}}`))
+		return true
+	})
+}
+
+func TestAWaitingCheckReadsTheBankLinkOnceWhenNoneIsHeld(t *testing.T) {
+	e := newFollowing(t)
+	e.waiting(devyandex.Payment{Script: devyandex.NeverApproved}) // followed by another process
+	read := 0
+	e.bankAsks(&read)
+	for range 2 {
+		res, err := e.p.CheckPayment(ctx, person)
+		must(t, err)
+		if !strings.HasPrefix(res.VerifyURL, "https://trust-rs.yandex.kz/") {
+			t.Fatalf("link %q", res.VerifyURL)
+		}
+	}
+	if read != 1 {
+		t.Fatalf("read %d times", read)
+	}
+}
+
+// cancelledAndPaid leaves an order unknown, its cancel accepted and its payment then taken, with the
+// tracking saying status.
+func cancelledAndPaid(t *testing.T, status string) *following {
+	t.Helper()
+	e := newFollowing(t)
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved, Cancel: devyandex.CancelAcceptedPaid}),
+		accounts.AttemptUnknown, paidCancelled)
+	e.answer("/eats/v1/eats-orders-tracking/v1/tracking-for-desktop", 200,
+		`{"tracked_order":{"order_nr":"`+e.only().OrderNr+`"},"analytics":{"order_status":"`+status+`"}}`)
+	return e
+}
+
+func TestGiveUpThenPaidIsNotSettledAsPlacedOnThePaymentAlone(t *testing.T) {
+	for name, c := range map[string]struct {
+		status           string
+		ordered, checked bool
+		state            accounts.AttemptState
+		outcome          string
+	}{
+		"not ordered, unchecked": {status: "created", state: accounts.AttemptUnknown, outcome: paidCancelled},
+		"not ordered, checked":   {status: "created", checked: true, state: accounts.AttemptFailed, outcome: cancelledCharged},
+		"tracking cancelled":     {status: "cancelled", state: accounts.AttemptFailed, outcome: cancelledCharged},
+		"tracking delivered":     {status: "delivered", state: accounts.AttemptPlaced, outcome: "Yandex Eats shows it delivered"},
+		"the person finds it":    {status: "created", ordered: true, state: accounts.AttemptPlaced, outcome: "settled as ordered"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := cancelledAndPaid(t, c.status)
+			in := ctx
+			if c.checked {
+				in = WithPersonChecked(in)
+			}
+			res, err := e.p.Resolve(in, person, noodles, c.ordered, "seen")
+			want(t, e.only(), c.state, c.outcome)
+			switch c.state {
+			case accounts.AttemptUnknown:
+				refused(t, err, "cancel", "charged", "bank", "support")
+			case accounts.AttemptFailed:
+				must(t, err)
+				if !slices.Contains(res.Notes, cancelledCharged) {
+					t.Fatalf("notes %q", res.Notes)
+				}
+			default:
+				must(t, err)
+			}
+		})
 	}
 }

@@ -488,8 +488,10 @@ func TestCheckPaymentTellsTheWaitingOrderThenTheLastSettledOne(t *testing.T) {
 	before := e.only()
 	calls := len(e.dev.Calls())
 	check(StatusWaiting, res.OrderNr)
-	if e.only() != before || len(e.dev.Calls()) != calls {
-		t.Fatal("checking changed something or called Yandex")
+	// No link is held, so the payment is read once for it: nothing else is asked.
+	made := e.dev.Calls()[calls:]
+	if e.only() != before || len(made) != 1 || made[0].Path != "/eats/v1/eats-payments/v1/order/tracking" {
+		t.Fatalf("checking changed something or asked too much: %+v", made)
 	}
 	_, _, err := e.p.Settle(person, before, accounts.AttemptFailed, "not paid", "")
 	must(t, err)
