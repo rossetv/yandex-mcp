@@ -375,7 +375,11 @@ func checkPayment(ctx context.Context, c *Call, _ struct{}) (any, string, error)
 	}
 	out, said, err := resultAnswer(c.d.Host, res)
 	if !res.JustSettled && (res.Status == order.StatusPlaced || res.Status == order.StatusNotOrdered) {
-		said += " This is the last one on record: a later place_order may have sent nothing, so it may not be the one just asked about."
+		if out.OrderNumber != "" {
+			said += " This is the last one on record: if this is not the order number that place_order gave, that call may have sent nothing."
+		} else {
+			said += " This is the last one on record: a later place_order may have sent nothing, so it may not be the one just asked about."
+		}
 	}
 	return out, said + signInGone(ctx, c), err
 }

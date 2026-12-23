@@ -707,3 +707,19 @@ func TestTheExampleLimitIsInTheHostsOwnCurrency(t *testing.T) {
 		t.Errorf("%s", got.said)
 	}
 }
+
+func TestASettledOrderWithANumberIsDoubtedOnlyByItsNumber(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	store := r.d.Accounts.(testAccounts).store
+	if err := store.Update(r.d.IDs.AccountID(ann), func(rec *accounts.Record) error {
+		rec.Attempts = []accounts.Attempt{{Key: accounts.AttemptKey("used"), State: accounts.AttemptPlaced, Store: north,
+			OrderNr: "261208-00000001", StartedAt: time.Now().Add(-time.Minute), FinishedAt: time.Now(),
+			Total: yandex.Money{Amount: 100, Currency: "KZT"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := r.tool(t, ann, "check_payment", `{}`)
+	wantAll(t, got.said, "PLACED", "not the order number that place_order gave", "may have sent nothing")
+}
