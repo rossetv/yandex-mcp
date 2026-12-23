@@ -10,7 +10,7 @@ Only the latest image, `ghcr.io/rossetv/yandex-mcp:latest`, gets fixes.
 
 The server holds two cookies that sign in to a person's whole Yandex account.
 
-<p align="center"><img src="docs/cookies.svg" alt="The pasted cookies go from the page to the server's memory, into an encrypted record, and to Yandex Eats. They never go to Claude, the log, an answer or any other site." width="830"></p>
+<p align="center"><img src="docs/cookies.svg" alt="The pasted cookies go from the page to the server's memory, into an encrypted record, and to Yandex Eats. They never go to Claude, the log, an answer or any other site, and no page shows them again." width="830"></p>
 
 - The record is encrypted with AES-256-GCM, and the server refuses a key file inside its data folder.
 - The one Yandex Eats host is taken from a fixed list, and redirects are never followed.
