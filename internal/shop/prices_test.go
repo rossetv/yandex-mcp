@@ -43,11 +43,8 @@ func TestADishRepricedSinceItWasFirstSeenIsSaid(t *testing.T) {
 	after := e.bill(t, noodles)
 	was, now := moneyText(before.Lines[0].UnitPrice), moneyText(after.Lines[0].UnitPrice)
 	got := priceWords(after)
-	if was == now || len(got) != 2 || !strings.Contains(got[0], "was "+was) || !strings.Contains(got[0], "is "+now) {
+	if was == now || len(got) != 1 || !strings.Contains(got[0], "was "+was) || !strings.Contains(got[0], "is "+now) {
 		t.Fatalf("was %s, is %s: %q", was, now, got)
-	}
-	if !strings.Contains(got[1], "Yandex reports updated prices") {
-		t.Error("Yandex's own word is not passed on:", got)
 	}
 	e.update(t, noodles, Line{Line: id, Quantity: n(2)})
 	if again := priceWords(e.bill(t, noodles)); len(again) == 0 || again[0] != got[0] {

@@ -158,3 +158,22 @@ func TestAnUnclearClearingIsNotToldAsNoStore(t *testing.T) {
 		t.Errorf("%+v", out)
 	}
 }
+
+func TestYandexsUpdatedPricesAreSaidOfTheBasketAndNotOfALine(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.fill(t, ann)
+	r.editCart(func(cart map[string]any) { cart["is_prices_updated"] = true })
+	view, got := ask[viewOut](t, r, "view_baskets", `{}`)
+	if view.Baskets[0].PricesNote == "" || view.Baskets[0].Lines[0].HasWarnings {
+		t.Errorf("%+v", view.Baskets[0])
+	}
+	wantAll(t, got.said, "updated prices")
+	if strings.Contains(got.said, "line(s)") {
+		t.Errorf("counted as a line's problem: %s", got.said)
+	}
+	q := r.prepare(t, ann, grocer)
+	if len(q.Untrusted.Warnings) != 1 || !strings.HasPrefix(q.Untrusted.Warnings[0], "Yandex reports updated prices") {
+		t.Errorf("%q", q.Untrusted.Warnings)
+	}
+}

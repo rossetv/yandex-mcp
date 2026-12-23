@@ -92,10 +92,12 @@ type basketView struct {
 	BelowMinimum string `json:"below_minimum,omitempty"`
 	Unchecked    string `json:"not_checked,omitempty"`
 	// NotListed says what the basket holds beside its lines.
-	NotListed string     `json:"not_listed,omitempty"`
-	Untrusted basketText `json:"untrusted"`
-	Warning   string     `json:"warning,omitempty"` // an earlier order stands in the way of paying
-	cartID    string
+	NotListed string `json:"not_listed,omitempty"`
+	// PricesNote is Yandex's word, of no one line, that prices in the basket were updated.
+	PricesNote string     `json:"prices_note,omitempty"`
+	Untrusted  basketText `json:"untrusted"`
+	Warning    string     `json:"warning,omitempty"` // an earlier order stands in the way of paying
+	cartID     string
 }
 
 // checkoutLink opens a store's checkout on the Yandex Eats site.
@@ -120,6 +122,9 @@ func renderChoices(choices []shop.Choice) ([]choiceOut, error) {
 func renderBill(host string, b shop.Bill) (basketView, error) {
 	v := basketView{Slug: b.Slug, cartID: b.ID, Kind: b.Kind, Link: checkoutLink(host, b.Slug), Lines: []lineView{}, Unchecked: b.Unchecked,
 		Untrusted: basketText{Name: shortened(b.StoreName)}}
+	if b.PricesUpdated {
+		v.PricesNote = pricesUpdated
+	}
 	if b.Combos {
 		v.NotListed = comboHeld
 	}
@@ -205,9 +210,14 @@ func warned(baskets ...basketView) string {
 
 const comboHeld = "The basket holds a combo that is not listed line by line."
 
-// combos says of each basket that holds a combo that its lines are not all of it.
-func combos(baskets ...basketView) (said string) {
+const pricesUpdated = "Yandex reports updated prices in this basket."
+
+// basketNotes says what holds of a whole basket and of no one line.
+func basketNotes(baskets ...basketView) (said string) {
 	for _, b := range baskets {
+		if b.PricesNote != "" {
+			said += " At " + shortened(b.Slug) + ": " + b.PricesNote + " Tell the person."
+		}
 		if b.NotListed != "" {
 			said += " At " + shortened(b.Slug) + ": " + b.NotListed + " Tell the person."
 		}
@@ -256,7 +266,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	case n == 0:
 		return out, "There are no open baskets.", nil
 	default:
-		return out, fmt.Sprintf("%d open basket(s), each with Yandex Eats' own bill.", n) + combos(out.Baskets...) + underMinimum(out.Baskets...) + warned(out.Baskets...) + orders, nil
+		return out, fmt.Sprintf("%d open basket(s), each with Yandex Eats' own bill.", n) + basketNotes(out.Baskets...) + underMinimum(out.Baskets...) + warned(out.Baskets...) + orders, nil
 	}
 }
 

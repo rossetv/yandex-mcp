@@ -69,10 +69,6 @@ func Quote(ctx context.Context, c *yandex.Client, token string, at yandex.Point,
 	for _, l := range cart.Lines {
 		bill.Checks = append(bill.Checks, m.check(l, firstSeen(c, token, cart, l)))
 	}
-	if cart.PricesUpdated {
-		// Said on a line, as that is what is read out before an order.
-		bill.Checks[0].Warnings = append(bill.Checks[0].Warnings, "Yandex reports updated prices in this basket")
-	}
 	if err != nil && yandex.HeldBack(err) {
 		return bill, nil
 	}

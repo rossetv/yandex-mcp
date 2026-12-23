@@ -221,6 +221,9 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 	for _, w := range q.Warnings {
 		out.Untrusted.Warnings = append(out.Untrusted.Warnings, shortened(w))
 	}
+	if q.Bill.PricesUpdated {
+		out.Untrusted.Warnings = append(out.Untrusted.Warnings, pricesUpdated)
+	}
 	if q.Offer.EtaMax > 0 {
 		out.Arrives = fmt.Sprintf("%d-%d", q.Offer.EtaMin, q.Offer.EtaMax)
 	}
@@ -238,7 +241,7 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 	if len(out.Untrusted.Acknowledgments) > 0 {
 		said += " Yandex Eats requires the acknowledgements, which placing the order gives because the person told you to order."
 	}
-	said += combos(bill)
+	said += basketNotes(bill)
 	if held || slices.ContainsFunc(q.Bill.Lines, func(l yandex.CartLine) bool { return l.Weight != nil }) {
 		said += " " + holdNote
 		out.Next += " " + holdNote
