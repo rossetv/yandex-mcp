@@ -365,7 +365,7 @@ func TestTheCookieDoesNotFollowARedirectElsewhere(t *testing.T) {
 	t.Cleanup(elsewhere.Close)
 	cfg := testConfig(t, false)
 	app, err := New(cfg, Options{Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Yandex: against(t, http.RedirectHandler(elsewhere.URL+"/", http.StatusTemporaryRedirect))})
+		Yandex: against(t, http.RedirectHandler(elsewhere.URL+"/", http.StatusFound))})
 	if err != nil {
 		t.Fatal(err)
 	}
