@@ -143,10 +143,10 @@ func TestAnOrderIsOnItsWayOnlyWhenBothTheListAndTheTrackingSaySo(t *testing.T) {
 		status           string
 		want             bool
 	}{
-		"listed as tracked":       {true, true, "call_center_confirmed", true},
+		"listed as tracked":       {true, true, "cooking", true},
 		"listed as tracked, over": {true, true, "delivered", false},
 		"listed with no tracking": {true, false, "some_old_word", false},
-		"not listed yet":          {false, false, "call_center_confirmed", true},
+		"not listed yet":          {false, false, "cooking", true},
 	} {
 		v := orderView{OnItsWay: c.onItsWay}
 		v.live("yandex.example.com", c.listed, yandex.Tracking{Number: "261208-00000001", Status: c.status})

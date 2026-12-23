@@ -422,7 +422,8 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 	res, err := c.d.Orders.Resolve(ctx, c.ID, in.Store, ordered, in.Evidence)
 	if err != nil {
 		refused := orderRefusal(err, c.d.Site)
-		if r, ok := refused.(refusal); ok {
+		var r refusal
+		if errors.As(refused, &r) {
 			r.msg += signInGone(ctx, c)
 			refused = r
 		}
