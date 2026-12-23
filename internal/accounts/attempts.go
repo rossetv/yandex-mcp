@@ -39,6 +39,8 @@ type Attempt struct {
 	StoreName string       `json:"store_name,omitempty"`
 	Total     yandex.Money `json:"total"`
 	BasketID  string       `json:"basket_id,omitempty"` // the Yandex Eats basket the order was made from
+	// CardLabel names the card the order was placed with, in the words Yandex Eats shows.
+	CardLabel string `json:"card_label,omitempty"`
 	// Lines is the LinesFingerprint of what was ordered, so that the basket can be told apart later.
 	Lines string `json:"lines,omitempty"`
 	// BasketPending is set on a placed attempt while its basket is not known to be gone.

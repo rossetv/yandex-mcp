@@ -1,6 +1,7 @@
 package site
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -125,6 +126,7 @@ type waiting struct {
 	Store    string
 	Total    string
 	GivingUp bool // a cancel was sent: the payment is not to be approved
+	Card     string
 }
 
 type view struct {
@@ -258,6 +260,8 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	v.CheckHistory = !set.Ordering && s.accounts.CheckHistory(id)
 	// While an order waits for the bank the page only tells of it, and the card is not to be changed.
 	if v.Waiting = waitingOrder(rec.Attempts); v.Waiting != nil {
+		// The card the order went with, which need not be a saved choice.
+		v.CardLabel = cmp.Or(v.Waiting.Card, v.CardLabel)
 		return
 	}
 	cards, err := s.choices.Cards(ctx, id, s.cfg.Cards(rec))
@@ -275,7 +279,8 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	default:
 		found := false
 		for _, c := range cards.Cards {
-			chosen := c.ID == set.CardID
+			// As ordering reads it: the chosen card, or the only one when none is chosen.
+			chosen := c.ID == set.CardID || set.CardID == "" && len(cards.Cards) == 1
 			found = found || chosen
 			v.Cards = append(v.Cards, option{ID: c.ID, Name: c.Label, Selected: chosen})
 		}
@@ -315,7 +320,7 @@ func blockedStores(attempts []accounts.Attempt) []string {
 func waitingOrder(attempts []accounts.Attempt) *waiting {
 	for _, a := range attempts {
 		if a.State == accounts.AttemptWaiting {
-			return &waiting{Store: storeName(a), Total: grouped(money(a.Total)) + " " + a.Total.Currency, GivingUp: order.GivingUp(a)}
+			return &waiting{Store: storeName(a), Total: grouped(money(a.Total)) + " " + a.Total.Currency, GivingUp: order.GivingUp(a), Card: a.CardLabel}
 		}
 	}
 	return nil

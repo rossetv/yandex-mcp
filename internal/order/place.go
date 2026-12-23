@@ -548,7 +548,8 @@ func (p *Placer) begin(account, key string, q Quote, started time.Time) error {
 		default:
 		}
 		return accounts.BeginAttempt(r, accounts.Attempt{Key: key, Store: q.Store, StoreName: q.StoreName, Total: q.Total,
-			BasketID: q.terms.Cart, Lines: q.terms.Lines, StartedAt: started, Login: q.terms.Login})
+			CardLabel: q.Offer.CardLabel,
+			BasketID:  q.terms.Cart, Lines: q.terms.Lines, StartedAt: started, Login: q.terms.Login})
 	})
 	if err == nil {
 		return nil

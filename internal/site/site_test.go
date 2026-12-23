@@ -432,6 +432,31 @@ func TestAnOrderWaitingForTheBankIsToldAndOnlyItsOwnChoicesStay(t *testing.T) {
 	has(t, g.after(t, "/unlink", nil), true, "Not linked", "Ordering at store Example Market is on hold", "resolve_order")
 }
 
+func TestAWaitingOrderNamesTheCardItWasPlacedWith(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.edit(t, func(r *accounts.Record) {
+		r.Settings.CardID, r.Settings.CardLabel = "c2", "Visa ·· 9999"
+		r.Attempts = []accounts.Attempt{{Key: "k", Store: "s1", State: accounts.AttemptWaiting, OrderNr: "n", CardLabel: "Visa ·· 1234",
+			Total: yandex.Money{Amount: 500000, Currency: "KZT"}}}
+	})
+	has(t, g.visit(t, alex, "/"), true, "Pay with: <b>Visa ·· 1234</b>")
+}
+
+func TestTheOnlyCardIsShownAsChosenAndOfSeveralOneIsAskedFor(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.cards = []accounts.Card{{ID: "c1", Label: "Visa ·· 1234"}}
+	body := g.visit(t, alex, "/")
+	has(t, body, true, `<option value="c1" selected>Visa ·· 1234</option>`)
+	has(t, body, false, "Choose a card")
+
+	g.cards = append(g.cards, accounts.Card{ID: "c2", Label: "Visa ·· 5678"})
+	body = g.visit(t, alex, "/")
+	has(t, body, true, `<option value="" disabled selected>Choose a card</option>`)
+	has(t, body, false, `"c1" selected`, `"c2" selected`)
+}
+
 func TestAnOrderBeingGivenUpIsNotToBeApprovedOnThePage(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, true).linked(t, alex, devyandex.SessionA)

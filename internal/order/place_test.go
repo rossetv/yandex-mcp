@@ -31,7 +31,7 @@ func TestPlaceSavesTheAttemptThenSendsOneOrder(t *testing.T) {
 		t.Fatalf("result: %+v", res)
 	}
 	if a.State != accounts.AttemptWaiting || a.OrderNr != res.OrderNr || !a.Deadline.Equal(noon.Add(15*time.Minute)) ||
-		a.Lines == "" || a.BasketID == "" || a.Login == "" || e.posts() != 1 {
+		a.Lines == "" || a.BasketID == "" || a.Login == "" || a.CardLabel == "" || a.CardLabel != q.Offer.CardLabel || e.posts() != 1 {
 		t.Fatalf("attempt: %+v", a)
 	}
 	if len(e.followed) != 1 || e.followed[0] != a.Key {
