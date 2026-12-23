@@ -412,7 +412,12 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 	ctx = order.WithOtherOrder(ctx, in.OtherOrders...)
 	res, err := c.d.Orders.Resolve(ctx, c.ID, in.Store, ordered, in.Evidence)
 	if err != nil {
-		return nil, "", lostRecord(orderRefusal(err, c.d.Site), c.d.Site, "This call recorded nothing, and the order "+lookFirst)
+		refused := orderRefusal(err, c.d.Site)
+		if r, ok := refused.(refusal); ok {
+			r.msg += signInGone(ctx, c)
+			refused = r
+		}
+		return nil, "", lostRecord(refused, c.d.Site, "This call recorded nothing, and the order "+lookFirst)
 	}
 	out, said, err := resultAnswer(c.d.Host, res)
 	return out, said + " Nothing was ordered or paid by this call." + signInGone(ctx, c), err

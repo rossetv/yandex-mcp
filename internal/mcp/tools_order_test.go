@@ -588,6 +588,11 @@ func TestOrderToolsSayThatTheSignInIsGone(t *testing.T) {
 				decode[orderOut](t, got)
 				wantAll(t, got.said, words[1], "link")
 			}
+			if got := r.tool(t, ann, "resolve_order", `{"store":"green_crate","outcome":"ordered"}`); !got.isError {
+				t.Errorf("an order not on record: %s", got.said)
+			} else {
+				wantAll(t, got.said, words[1])
+			}
 		})
 	}
 }
