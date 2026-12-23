@@ -596,7 +596,7 @@ func TestTheCurrencyExamplesAreTheHostsOwn(t *testing.T) {
 	for host, want := range map[string]string{"eda.yandex.kz": "KZT", "eda.yandex.ru": "RUB", "eats.yandex.com": "AMD"} {
 		g.site.cfg.Host = host
 		has(t, g.visit(t, alex, "/"), true, `placeholder="`+want+`"`)
-		has(t, g.after(t, "/limit", url.Values{"limit": {"9"}, "currency": {"EURO"}}), true, "such as "+want+" and")
+		has(t, g.after(t, "/limit", url.Values{"limit": {"9"}, "currency": {"EURO"}}), true, "such as "+want+", and")
 	}
 }
 
