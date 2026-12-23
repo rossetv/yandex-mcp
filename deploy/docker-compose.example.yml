@@ -1,0 +1,33 @@
+services:
+  yandex-mcp:
+    image: ghcr.io/rossetv/yandex-mcp:latest
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    env_file: .env # copy .env.example; the site's own address goes there, such as https://yandex.example.com
+    ports:
+      - "127.0.0.1:8080:8080" # plain HTTP: put the tunnel or proxy in front
+    volumes:
+      - yandex-mcp-data:/data
+    secrets:
+      - source: yandex-mcp-key
+        target: yandex_mcp_key # appears as /run/secrets/yandex_mcp_key
+        # uid, gid and mode are ignored by Compose outside Swarm: the file keeps the host's owner and mode,
+        # so deploy/yandex_mcp_key must be readable by user 65532 (chown 65532 with mode 0400; chmod 0444 only if chown is not possible, as it lets every host user read it).
+    # The image's own health check applies: /yandex-mcp health.
+
+secrets:
+  yandex-mcp-key:
+    file: ./yandex_mcp_key
+
+volumes:
+  yandex-mcp-data:

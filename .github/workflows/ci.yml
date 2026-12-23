@@ -1,0 +1,379 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Weekly run of main's latest commit: checks it again and republishes it. The build uses the cache
+  # and digest-pinned bases, so base-image fixes arrive only when Dependabot's new digest is merged.
+  schedule:
+    - cron: "52 4 * * 1"
+
+# A new run cancels the one in flight for the same pull request. Runs on main are not cancelled,
+# since one stopped between pushing the image's tags and signing them would leave an unsigned image.
+# Only one of them waits its turn, though: a newer one replaces it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Least-privilege default: jobs opt in to the permissions they need.
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.select.outputs.code }}
+      deps: ${{ steps.select.outputs.deps }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request's run checks out the merge commit, whose first parent is the base.
+          fetch-depth: 2
+
+      - name: What changed
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          # Only a pull request may skip a check: whatever can be published runs them all.
+          if [ "$EVENT" = pull_request ] && changed="$(git -c core.quotepath=false diff --no-renames --name-only HEAD^1 HEAD)"; then
+            echo "$changed"
+            # Documentation alone runs no code check.
+            if grep -qvE '^(docs/|.*\.md$|LICENSE$)' <<< "$changed"; then
+              echo "code=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "code=false" >> "$GITHUB_OUTPUT"
+            fi
+            # Only a change to what is installed needs the dependency review.
+            if grep -qE '^go\.(mod|sum)$' <<< "$changed"; then
+              echo "deps=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "deps=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            printf 'code=true\ndeps=true\n' >> "$GITHUB_OUTPUT"
+          fi
+
+  tests:
+    name: Tests
+    # Runs on pull requests and again on main, so an image is only published from tested code.
+    if: needs.changes.outputs.code == 'true'
+    needs: changes
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Before the tests' proxy, which would stop it.
+      - run: go mod download
+
+      # A proxy that refuses, loopback excepted: a test that forgets to replace a host fails instead of
+      # reaching it.
+      - run: go test -race -p 4 ./...
+        env:
+          HTTPS_PROXY: http://127.0.0.1:9
+          HTTP_PROXY: http://127.0.0.1:9
+          NO_PROXY: 127.0.0.1,localhost
+
+  lint:
+    name: Lint (gofmt, go vet, golangci-lint)
+    if: needs.changes.outputs.code == 'true'
+    needs: changes
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Dependabot moves the builder image's Go and not go.mod's, which the tests run on.
+      - name: Same Go in go.mod and Dockerfile
+        run: |
+          # A toolchain line, when there is one, is what setup-go installs.
+          tested="$(awk '$1 == "go" { go = $2 } $1 == "toolchain" { tc = substr($2, 3) } END { print tc ? tc : go }' go.mod)"
+          shipped="$(sed -nE 's/^FROM .*golang:([0-9][0-9a-z.]*).*/\1/p' Dockerfile)"
+          if [ -z "$shipped" ] || [ "$tested" != "$shipped" ]; then
+            echo "::error file=go.mod::CI tests Go '$tested' but the Dockerfile builds with Go '$shipped'. Raise the older one: the go (or toolchain) line of go.mod, or the golang image in Dockerfile."
+            exit 1
+          fi
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install golangci-lint
+        run: |
+          curl -fsSL --retry 3 -o golangci-lint.tar.gz \
+            https://github.com/golangci/golangci-lint/releases/download/v2.14.0/golangci-lint-2.14.0-linux-amd64.tar.gz
+          echo "ab90aeb7b066f92a33415b638a50fe5344bbb75a0d32ad30cc248d88f81032ab  golangci-lint.tar.gz" | sha256sum -c -
+          tar -xzf golangci-lint.tar.gz -C "${RUNNER_TEMP}" --strip-components=1 golangci-lint-2.14.0-linux-amd64/golangci-lint
+          sudo install "${RUNNER_TEMP}/golangci-lint" /usr/local/bin/golangci-lint
+          rm golangci-lint.tar.gz
+
+      - name: gofmt
+        run: |
+          test -z "$(gofmt -l .)" || { echo "run gofmt on:"; gofmt -l .; exit 1; }
+
+      - run: go vet ./...
+
+      - run: golangci-lint run ./...
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks
+        run: |
+          curl -fsSL --retry 3 -o gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz -C "${RUNNER_TEMP}" gitleaks
+          sudo install "${RUNNER_TEMP}/gitleaks" /usr/local/bin/gitleaks
+          rm gitleaks.tar.gz
+
+      - name: Look for secrets in the pull request's commits
+        # A pull request checkout is a merge commit GitHub makes; skip it and scan the branch's commits.
+        run: scripts/hooks/scan "HEAD^1..HEAD^2"
+
+  vulnerability-scan:
+    name: Vulnerability scan (govulncheck)
+    if: needs.changes.outputs.code == 'true'
+    needs: changes
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+      - name: govulncheck
+        run: |
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+  dependency-review:
+    name: Dependency review
+    needs: changes
+    # Only a pull request that changes what is installed: go.mod or go.sum.
+    if: github.event_name == 'pull_request' && needs.changes.outputs.deps == 'true'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Review dependency changes
+        # Fails the pull request when a change adds a dependency with a known
+        # moderate-or-worse advisory. Free on public repositories.
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
+        with:
+          fail-on-severity: moderate
+
+  docker-build:
+    name: Build (${{ matrix.platform.arch }})
+    # The PR build validates the Dockerfile alongside the checks; nothing publishes from a pull
+    # request. A docs-only change builds nothing: the condition is on the steps, because a skipped
+    # matrix job never expands its name, and the required checks would not report.
+    needs: changes
+    runs-on: ${{ matrix.platform.runner }}
+
+    permissions:
+      contents: read
+      # Push the per-arch images to GitHub Container Registry.
+      packages: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - arch: amd64
+            runner: ubuntu-latest
+            target: linux/amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: linux/arm64
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: needs.changes.outputs.code == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        if: needs.changes.outputs.code == 'true'
+
+      - name: Login to GitHub Container Registry
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (PR validation)
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform.target }}
+          push: false
+          # Per-arch gha cache scope so the two legs don't clobber each other.
+          cache-from: type=gha,scope=${{ matrix.platform.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.platform.arch }}
+          # Provenance/SBOM stays off: it fetches the PR's git context from the
+          # public endpoint, which 500s on Dependabot PRs, and it complicates
+          # the digest-pinned push below. PR builds only validate that the
+          # Dockerfile compiles natively on each arch.
+          provenance: false
+          sbom: false
+
+      - name: Build and push
+        id: build
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform.target }}
+          # Pushed by digest only, with no tag: nothing is tagged until the checks pass.
+          # docker-merge then tags the merged manifest list from these digests.
+          outputs: type=image,name=ghcr.io/rossetv/yandex-mcp,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.platform.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.platform.arch }}
+          provenance: false
+          sbom: false
+
+      - name: Export digest
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p "${{ runner.temp }}/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "${{ runner.temp }}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: digest-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Assemble the two per-arch digests into a single multi-arch manifest list and
+  # attach the human tags. Cheap (no build) — just a registry-side manifest op.
+  docker-merge:
+    name: Docker manifest push
+    needs: [docker-build, tests, lint, secret-scan, vulnerability-scan, dependency-review, changes]
+    # The tests, lint and vulnerability scan must have succeeded on this commit. The secret scan and
+    # dependency review are pull-request checks, so skipped is fine for them, but a failed or
+    # cancelled check still stops the publish.
+    if: >-
+      ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+          && needs.docker-build.result == 'success'
+          && needs.tests.result == 'success' && needs.lint.result == 'success'
+          && needs.vulnerability-scan.result == 'success'
+          && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      # Push the manifest list and its signature to GitHub Container Registry.
+      packages: write
+      # Keyless signing: cosign swaps this job's GitHub OIDC token for a
+      # short-lived Sigstore certificate. No other job can mint one.
+      id-token: write
+
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push manifest list
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          repo="ghcr.io/rossetv/yandex-mcp"
+          # Each file is named after a per-arch image digest; combine them into
+          # one manifest list under all tags so `docker pull` auto-selects the
+          # amd64 or arm64 variant per host.
+          args=()
+          for f in *; do args+=("${repo}@sha256:${f}"); done
+          docker buildx imagetools create \
+            -t "${repo}:latest" \
+            -t "${repo}:sha-${{ github.sha }}" \
+            -t "${repo}:$(date -u +%Y.%m.%d)" \
+            "${args[@]}"
+
+      - name: Inspect manifest
+        run: |
+          docker buildx imagetools inspect "ghcr.io/rossetv/yandex-mcp:sha-${{ github.sha }}"
+
+      # Sign by digest, never by tag: a tag can be moved after signing, a
+      # digest cannot. A weekly run or a re-run writes the sha- tag again, but
+      # runs on main never overlap, so here it still names the manifest list
+      # pushed above.
+      - name: Resolve manifest list digest
+        id: manifest
+        env:
+          REGISTRY_IMAGE: ghcr.io/rossetv/yandex-mcp
+        run: |
+          digest="$(docker buildx imagetools inspect "${REGISTRY_IMAGE}:sha-${GITHUB_SHA}" --format '{{json .Manifest}}' | jq -r '.digest')"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Unexpected manifest list digest: '${digest}'" >&2
+            exit 1
+          fi
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      # Whoever pulls the image can check that this workflow, on main, built
+      # it: cosign verify --certificate-identity
+      # https://github.com/rossetv/yandex-mcp/.github/workflows/ci.yml@refs/heads/main
+      - name: Sign manifest list (keyless)
+        env:
+          REGISTRY_IMAGE: ghcr.io/rossetv/yandex-mcp
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+        run: cosign sign --yes "${REGISTRY_IMAGE}@${DIGEST}"

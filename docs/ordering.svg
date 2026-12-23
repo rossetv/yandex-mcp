@@ -1,0 +1,179 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="854" viewBox="0 0 830 854" role="img" aria-label="Three switches must be on. Then Claude prepares the bill, you say yes to the store and total, and Claude orders once. If your bank asks, Claude waits while you approve in your banking app. The order is placed and paid, not ordered, or unclear; an unclear one puts the store on hold until you check.">
+<style>
+svg { --bg:#ffffff; --sub:#f6f8fa; --box:#ffffff; --you:#ddf4ff; --bd:#d1d9e0; --acc:#0969da; --tx:#1f2328; --qt:#59636e; --ln:#6e7781; --ok:#1a7f37; --bad:#cf222e; --warn:#9a6700 }
+@media (prefers-color-scheme: dark) { svg { --bg:#0d1117; --sub:#151b23; --box:#0d1117; --you:#121d2f; --bd:#3d444d; --acc:#4493f8; --tx:#f0f6fc; --qt:#9198a1; --ln:#7d8590; --ok:#3fb950; --bad:#f85149; --warn:#d29922 } }
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace }
+.tx { fill:var(--tx) } .qt { fill:var(--qt) } .acc { fill:var(--acc) } .okt { fill:var(--ok) } .badt { fill:var(--bad) } .warnt { fill:var(--warn) }
+.bg { fill:var(--bg) } .box { fill:var(--box); stroke:var(--bd) } .sub { fill:var(--sub); stroke:var(--bd) }
+.you { fill:var(--you); stroke:var(--acc) } .opt { fill:var(--box); stroke:var(--ln); stroke-dasharray:4 4 }
+.tab { fill:var(--bg); stroke:var(--bd) } .tabyou { fill:var(--bg); stroke:var(--acc) }
+.okb { fill:var(--box); stroke:var(--ok) } .badb { fill:var(--box); stroke:var(--bad) } .warnb { fill:var(--box); stroke:var(--warn) }
+.ln { stroke:var(--ln); stroke-width:1.3; fill:none; stroke-linecap:round; stroke-linejoin:round } .dash { stroke-dasharray:4 4 }
+.rule { stroke:var(--bd); fill:none } .ic { stroke:var(--qt); stroke-width:1.4; fill:none; stroke-linecap:round; stroke-linejoin:round }
+.dot { fill:var(--acc); opacity:0 } .glow { fill:none; stroke:var(--acc); stroke-width:2.2; opacity:0 } .cap { opacity:0 }
+.youopt { fill:var(--you); stroke:var(--acc); stroke-dasharray:4 4 }
+@keyframes c0 { 0% { opacity:0 } 1% { opacity:0 } 2.5% { opacity:1 } 28% { opacity:1 } 29.5% { opacity:0 } 100% { opacity:0 } }
+.c0 { animation:c0 20s linear infinite }
+@keyframes c1 { 0% { opacity:0 } 30.5% { opacity:0 } 32% { opacity:1 } 60% { opacity:1 } 61.5% { opacity:0 } 100% { opacity:0 } }
+.c1 { animation:c1 20s linear infinite }
+@keyframes c2 { 0% { opacity:0 } 62.5% { opacity:0 } 64% { opacity:1 } 97.5% { opacity:1 } 99% { opacity:0 } 100% { opacity:0 } }
+.c2 { animation:c2 20s linear infinite }
+@keyframes g3 { 0% { opacity:0 } 1.5% { opacity:0 } 3% { opacity:1 } 6.5% { opacity:1 } 8% { opacity:0 } 100% { opacity:0 } }
+.g3 { animation:g3 20s linear infinite }
+@keyframes d4 { 0%, 6.5% { transform:translate(266px,306px); opacity:0 } 8% { transform:translate(266px,306px); opacity:1 } 8.5% { transform:translate(290px,306px); opacity:1 } 10%, 100% { transform:translate(290px,306px); opacity:0 } }
+.d4 { animation:d4 20s linear infinite }
+@keyframes g5 { 0% { opacity:0 } 8.5% { opacity:0 } 10% { opacity:1 } 13.5% { opacity:1 } 15% { opacity:0 } 100% { opacity:0 } }
+.g5 { animation:g5 20s linear infinite }
+@keyframes d6 { 0%, 13.5% { transform:translate(540px,306px); opacity:0 } 15% { transform:translate(540px,306px); opacity:1 } 15.5% { transform:translate(564px,306px); opacity:1 } 17%, 100% { transform:translate(564px,306px); opacity:0 } }
+.d6 { animation:d6 20s linear infinite }
+@keyframes g7 { 0% { opacity:0 } 15.5% { opacity:0 } 17% { opacity:1 } 20% { opacity:1 } 21.5% { opacity:0 } 31% { opacity:0 } 32.5% { opacity:1 } 35.5% { opacity:1 } 37% { opacity:0 } 63% { opacity:0 } 64.5% { opacity:1 } 67.5% { opacity:1 } 69% { opacity:0 } 100% { opacity:0 } }
+.g7 { animation:g7 20s linear infinite }
+@keyframes d8 { 0%, 20% { transform:translate(689px,350px); opacity:0 } 21.5% { transform:translate(689px,350px); opacity:1 } 23.5% { transform:translate(689px,584px); opacity:1 } 25%, 100% { transform:translate(689px,584px); opacity:0 } }
+.d8 { animation:d8 20s linear infinite }
+@keyframes g9 { 0% { opacity:0 } 23.5% { opacity:0 } 25% { opacity:1 } 28% { opacity:1 } 29.5% { opacity:0 } 56% { opacity:0 } 57.5% { opacity:1 } 60% { opacity:1 } 61.5% { opacity:0 } 100% { opacity:0 } }
+.g9 { animation:g9 20s linear infinite }
+@keyframes d10 { 0%, 35.5% { transform:translate(689px,350px); opacity:0 } 37% { transform:translate(689px,350px); opacity:1 } 37.84% { transform:translate(689px,458px); opacity:1 } 39% { transform:translate(540px,458px); opacity:1 } 40.5%, 100% { transform:translate(540px,458px); opacity:0 } }
+.d10 { animation:d10 20s linear infinite }
+@keyframes g11 { 0% { opacity:0 } 39% { opacity:0 } 40.5% { opacity:1 } 44.5% { opacity:1 } 46% { opacity:0 } 100% { opacity:0 } }
+.g11 { animation:g11 20s linear infinite }
+@keyframes d12 { 0%, 44.5% { transform:translate(290px,458px); opacity:0 } 46% { transform:translate(290px,458px); opacity:1 } 46% { transform:translate(266px,458px); opacity:1 } 47.5%, 100% { transform:translate(266px,458px); opacity:0 } }
+.d12 { animation:d12 20s linear infinite }
+@keyframes g13 { 0% { opacity:0 } 46% { opacity:0 } 47.5% { opacity:1 } 51% { opacity:1 } 52.5% { opacity:0 } 100% { opacity:0 } }
+.g13 { animation:g13 20s linear infinite }
+@keyframes d14 { 0%, 51% { transform:translate(141px,502px); opacity:0 } 52.5% { transform:translate(141px,502px); opacity:1 } 52.73% { transform:translate(141px,543px); opacity:1 } 55.77% { transform:translate(689px,543px); opacity:1 } 56% { transform:translate(689px,584px); opacity:1 } 57.5%, 100% { transform:translate(689px,584px); opacity:0 } }
+.d14 { animation:d14 20s linear infinite }
+@keyframes d15 { 0%, 67.5% { transform:translate(689px,350px); opacity:0 } 69% { transform:translate(689px,350px); opacity:1 } 70.11% { transform:translate(689px,543px); opacity:1 } 73.26% { transform:translate(141px,543px); opacity:1 } 73.5% { transform:translate(141px,584px); opacity:1 } 75%, 100% { transform:translate(141px,584px); opacity:0 } }
+.d15 { animation:d15 20s linear infinite }
+@keyframes g16 { 0% { opacity:0 } 73.5% { opacity:0 } 75% { opacity:1 } 78% { opacity:1 } 79.5% { opacity:0 } 100% { opacity:0 } }
+.g16 { animation:g16 20s linear infinite }
+@keyframes d17 { 0%, 78% { transform:translate(141px,672px); opacity:0 } 79.5% { transform:translate(141px,672px); opacity:1 } 80% { transform:translate(141px,712px); opacity:1 } 81.5%, 100% { transform:translate(141px,712px); opacity:0 } }
+.d17 { animation:d17 20s linear infinite }
+@keyframes g18 { 0% { opacity:0 } 80% { opacity:0 } 81.5% { opacity:1 } 84.5% { opacity:1 } 86% { opacity:0 } 100% { opacity:0 } }
+.g18 { animation:g18 20s linear infinite }
+@keyframes d19 { 0%, 84.5% { transform:translate(266px,756px); opacity:0 } 86% { transform:translate(266px,756px); opacity:1 } 86% { transform:translate(290px,756px); opacity:1 } 87.5%, 100% { transform:translate(290px,756px); opacity:0 } }
+.d19 { animation:d19 20s linear infinite }
+@keyframes g20 { 0% { opacity:0 } 86% { opacity:0 } 87.5% { opacity:1 } 90.5% { opacity:1 } 92% { opacity:0 } 100% { opacity:0 } }
+.g20 { animation:g20 20s linear infinite }
+@keyframes d21 { 0%, 90.5% { transform:translate(540px,756px); opacity:0 } 92% { transform:translate(540px,756px); opacity:1 } 92% { transform:translate(564px,756px); opacity:1 } 93.5%, 100% { transform:translate(564px,756px); opacity:0 } }
+.d21 { animation:d21 20s linear infinite }
+@keyframes g22 { 0% { opacity:0 } 92% { opacity:0 } 93.5% { opacity:1 } 97.5% { opacity:1 } 99% { opacity:0 } 100% { opacity:0 } }
+.g22 { animation:g22 20s linear infinite }
+
+@media (prefers-reduced-motion: reduce) { .dot, .glow { animation:none !important; opacity:0 !important } }
+</style>
+<rect x="0" y="0" width="830" height="854" class="bg"/>
+<text x="415" y="34" class="tx" font-size="17" font-weight="600" text-anchor="middle" textLength="383" lengthAdjust="spacingAndGlyphs">Claude orders only after your yes, and only once</text>
+<rect x="16" y="78" width="798" height="104" rx="12" class="sub"/>
+<rect x="32" y="68" width="168.5" height="20" rx="10" class="tab"/>
+<text x="52" y="82.3" class="qt" font-size="12" font-weight="600" textLength="128.5" lengthAdjust="spacingAndGlyphs">Three switches, all on</text>
+<rect x="32" y="102" width="242" height="64" rx="10" class="box"/>
+<text x="48" y="129" class="tx" font-size="14" font-weight="600" textLength="130.5" lengthAdjust="spacingAndGlyphs">The server allows it</text>
+<text x="48" y="151" class="qt" font-size="13" font-weight="400" textLength="138.7" lengthAdjust="spacingAndGlyphs">Set by whoever runs it.</text>
+<rect x="294" y="102" width="242" height="64" rx="10" class="you"/>
+<text x="310" y="129" class="tx" font-size="14" font-weight="600" textLength="89.7" lengthAdjust="spacingAndGlyphs">You turn it on</text>
+<text x="310" y="151" class="qt" font-size="13" font-weight="400" textLength="162.6" lengthAdjust="spacingAndGlyphs">For your own account only.</text>
+<rect x="556" y="102" width="242" height="64" rx="10" class="you"/>
+<text x="572" y="129" class="tx" font-size="14" font-weight="600" textLength="93.9" lengthAdjust="spacingAndGlyphs">You set a limit</text>
+<text x="572" y="151" class="qt" font-size="13" font-weight="400" textLength="181" lengthAdjust="spacingAndGlyphs">The most one order may cost.</text>
+<path d="M141 182 L141 262" class="ln"/>
+<path d="M136.5 256.5 L141 262 L145.5 256.5" class="ln"/>
+<path d="M689 262 L689 234 Q689 226 681 226 L189 226 Q181 226 181 234 L181 262" class="ln"/>
+<path d="M176.5 256.5 L181 262 L185.5 256.5" class="ln"/>
+<rect x="231" y="215" width="408.1" height="22" class="bg"/>
+<text x="435" y="230.5" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="388.1" lengthAdjust="spacingAndGlyphs">Did the basket, a fee, the card or the address change? Start again.</text>
+<rect x="16" y="262" width="250" height="88" rx="10" class="box"/>
+<text x="32" y="289" class="tx" font-size="14" font-weight="600" textLength="111" lengthAdjust="spacingAndGlyphs">Claude prepares</text>
+<text x="250" y="289" class="qt mono" font-size="12" font-weight="400" text-anchor="end" textLength="93.9" lengthAdjust="spacingAndGlyphs">prepare_order</text>
+<text x="32" y="311" class="qt" font-size="13" font-weight="400" textLength="139" lengthAdjust="spacingAndGlyphs">The final bill with every</text>
+<text x="32" y="329" class="qt" font-size="13" font-weight="400" textLength="144.7" lengthAdjust="spacingAndGlyphs">fee, good for 5 minutes.</text>
+<rect x="290" y="262" width="250" height="88" rx="10" class="you"/>
+<text x="306" y="289" class="tx" font-size="14" font-weight="600" textLength="78.8" lengthAdjust="spacingAndGlyphs">You say yes</text>
+<text x="306" y="311" class="qt" font-size="13" font-weight="400" textLength="121.3" lengthAdjust="spacingAndGlyphs">To exactly this store</text>
+<text x="306" y="329" class="qt" font-size="13" font-weight="400" textLength="129.3" lengthAdjust="spacingAndGlyphs">and exactly this total.</text>
+<rect x="564" y="262" width="250" height="88" rx="10" class="box"/>
+<text x="580" y="289" class="tx" font-size="14" font-weight="600" textLength="94.7" lengthAdjust="spacingAndGlyphs">Claude orders</text>
+<text x="798" y="289" class="qt mono" font-size="12" font-weight="400" text-anchor="end" textLength="79.5" lengthAdjust="spacingAndGlyphs">place_order</text>
+<text x="580" y="311" class="qt" font-size="13" font-weight="400" textLength="144" lengthAdjust="spacingAndGlyphs">It is sent to Yandex Eats</text>
+<text x="580" y="329" class="qt" font-size="13" font-weight="400" textLength="164.6" lengthAdjust="spacingAndGlyphs">once and never tried again.</text>
+<path d="M266 306 L290 306" class="ln"/>
+<path d="M284.5 301.5 L290 306 L284.5 310.5" class="ln"/>
+<path d="M540 306 L564 306" class="ln"/>
+<path d="M558.5 301.5 L564 306 L558.5 310.5" class="ln"/>
+<path d="M689 350 L689 584" class="ln"/>
+<path d="M684.5 578.5 L689 584 L693.5 578.5" class="ln"/>
+<path d="M689 458 L540 458" class="ln dash"/>
+<path d="M545.5 453.5 L540 458 L545.5 462.5" class="ln"/>
+<text x="614.5" y="450" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="98.7" lengthAdjust="spacingAndGlyphs">if your bank asks</text>
+<rect x="290" y="414" width="250" height="88" rx="10" class="youopt"/>
+<text x="306" y="441" class="tx" font-size="14" font-weight="600" textLength="95.9" lengthAdjust="spacingAndGlyphs">You approve it</text>
+<text x="306" y="463" class="qt" font-size="13" font-weight="400" textLength="181.7" lengthAdjust="spacingAndGlyphs">Claude says so and waits. You</text>
+<text x="306" y="481" class="qt" font-size="13" font-weight="400" textLength="175.1" lengthAdjust="spacingAndGlyphs">approve in your banking app.</text>
+<rect x="16" y="414" width="250" height="88" rx="10" class="opt"/>
+<text x="32" y="441" class="tx" font-size="14" font-weight="600" textLength="98.5" lengthAdjust="spacingAndGlyphs">Claude checks</text>
+<text x="250" y="441" class="qt mono" font-size="12" font-weight="400" text-anchor="end" textLength="93.9" lengthAdjust="spacingAndGlyphs">check_payment</text>
+<text x="32" y="463" class="qt" font-size="13" font-weight="400" textLength="184.2" lengthAdjust="spacingAndGlyphs">For up to 15 minutes. It cannot</text>
+<text x="32" y="481" class="qt" font-size="13" font-weight="400" textLength="187.8" lengthAdjust="spacingAndGlyphs">order anything else meanwhile.</text>
+<path d="M290 458 L266 458" class="ln dash"/>
+<path d="M271.5 453.5 L266 458 L271.5 462.5" class="ln"/>
+<path d="M141 502 L141 584" class="ln"/>
+<path d="M136.5 578.5 L141 584 L145.5 578.5" class="ln"/>
+<path d="M149 543 L681 543" class="ln"/>
+<path d="M415 543 L415 584" class="ln"/>
+<path d="M410.5 578.5 L415 584 L419.5 578.5" class="ln"/>
+<path d="M141 543 h8 M681 543 h8" class="ln"/>
+<rect x="564" y="584" width="250" height="88" rx="10" class="okb"/>
+<text x="580" y="611" class="okt" font-size="14" font-weight="600" textLength="107.1" lengthAdjust="spacingAndGlyphs">Placed and paid</text>
+<text x="580" y="633" class="qt" font-size="13" font-weight="400" textLength="143.7" lengthAdjust="spacingAndGlyphs">Claude tells you when it</text>
+<text x="580" y="651" class="qt" font-size="13" font-weight="400" textLength="172.8" lengthAdjust="spacingAndGlyphs">arrives and where to track it.</text>
+<rect x="290" y="584" width="250" height="88" rx="10" class="box"/>
+<text x="306" y="611" class="tx" font-size="14" font-weight="600" textLength="81.1" lengthAdjust="spacingAndGlyphs">Not ordered</text>
+<text x="306" y="633" class="qt" font-size="13" font-weight="400" textLength="153.9" lengthAdjust="spacingAndGlyphs">It was refused, or nobody</text>
+<text x="306" y="651" class="qt" font-size="13" font-weight="400" textLength="183.9" lengthAdjust="spacingAndGlyphs">approved the payment in time.</text>
+<rect x="16" y="584" width="250" height="88" rx="10" class="warnb"/>
+<text x="32" y="611" class="warnt" font-size="14" font-weight="600" textLength="52.3" lengthAdjust="spacingAndGlyphs">Unclear</text>
+<text x="32" y="633" class="qt" font-size="13" font-weight="400" textLength="190.1" lengthAdjust="spacingAndGlyphs">Nothing shows what became of</text>
+<text x="32" y="651" class="qt" font-size="13" font-weight="400" textLength="187.9" lengthAdjust="spacingAndGlyphs">it. Claude stops ordering there.</text>
+<path d="M141 672 L141 712" class="ln"/>
+<path d="M136.5 706.5 L141 712 L145.5 706.5" class="ln"/>
+<rect x="16" y="712" width="250" height="88" rx="10" class="you"/>
+<text x="32" y="739" class="tx" font-size="14" font-weight="600" textLength="69.1" lengthAdjust="spacingAndGlyphs">You check</text>
+<text x="32" y="761" class="qt" font-size="13" font-weight="400" textLength="196.4" lengthAdjust="spacingAndGlyphs">In Yandex Eats and at your bank.</text>
+<text x="32" y="779" class="qt" font-size="13" font-weight="400" textLength="186.7" lengthAdjust="spacingAndGlyphs">Claude reads the order history.</text>
+<rect x="290" y="712" width="250" height="88" rx="10" class="box"/>
+<text x="306" y="739" class="tx" font-size="14" font-weight="600" textLength="115.2" lengthAdjust="spacingAndGlyphs">Claude records it</text>
+<text x="524" y="739" class="qt mono" font-size="12" font-weight="400" text-anchor="end" textLength="93.9" lengthAdjust="spacingAndGlyphs">resolve_order</text>
+<text x="306" y="761" class="qt" font-size="13" font-weight="400" textLength="144.1" lengthAdjust="spacingAndGlyphs">Ordered or not ordered,</text>
+<text x="306" y="779" class="qt" font-size="13" font-weight="400" textLength="123.6" lengthAdjust="spacingAndGlyphs">with what showed it.</text>
+<rect x="564" y="712" width="250" height="88" rx="10" class="box"/>
+<text x="580" y="739" class="tx" font-size="14" font-weight="600" textLength="149.1" lengthAdjust="spacingAndGlyphs">The store opens again</text>
+<text x="580" y="761" class="qt" font-size="13" font-weight="400" textLength="183.1" lengthAdjust="spacingAndGlyphs">You can order there as before.</text>
+<path d="M266 756 L290 756" class="ln"/>
+<path d="M284.5 751.5 L290 756 L284.5 760.5" class="ln"/>
+<path d="M540 756 L564 756" class="ln"/>
+<path d="M558.5 751.5 L564 756 L558.5 760.5" class="ln"/>
+<text x="415" y="832" class="qt" font-size="13" font-weight="400" text-anchor="middle" textLength="488.1" lengthAdjust="spacingAndGlyphs">An unclear order holds only its own store. Claude can still order everywhere else.</text>
+<text x="415" y="56" class="acc cap c0" font-size="13" text-anchor="middle" textLength="142.3" lengthAdjust="spacingAndGlyphs">Playing: the usual order</text>
+<text x="415" y="56" class="acc cap c1" font-size="13" text-anchor="middle" textLength="141.7" lengthAdjust="spacingAndGlyphs">Playing: your bank asks</text>
+<text x="415" y="56" class="acc cap c2" font-size="13" text-anchor="middle" textLength="240.9" lengthAdjust="spacingAndGlyphs">Playing: nobody can tell what happened</text>
+<rect x="16" y="262" width="250" height="88" rx="10" class="glow g3"/>
+<circle r="5" class="dot d4"/>
+<rect x="290" y="262" width="250" height="88" rx="10" class="glow g5"/>
+<circle r="5" class="dot d6"/>
+<rect x="564" y="262" width="250" height="88" rx="10" class="glow g7"/>
+<circle r="5" class="dot d8"/>
+<rect x="564" y="584" width="250" height="88" rx="10" class="glow g9"/>
+<circle r="5" class="dot d10"/>
+<rect x="290" y="414" width="250" height="88" rx="10" class="glow g11"/>
+<circle r="5" class="dot d12"/>
+<rect x="16" y="414" width="250" height="88" rx="10" class="glow g13"/>
+<circle r="5" class="dot d14"/>
+<circle r="5" class="dot d15"/>
+<rect x="16" y="584" width="250" height="88" rx="10" class="glow g16"/>
+<circle r="5" class="dot d17"/>
+<rect x="16" y="712" width="250" height="88" rx="10" class="glow g18"/>
+<circle r="5" class="dot d19"/>
+<rect x="290" y="712" width="250" height="88" rx="10" class="glow g20"/>
+<circle r="5" class="dot d21"/>
+<rect x="564" y="712" width="250" height="88" rx="10" class="glow g22"/>
+</svg>

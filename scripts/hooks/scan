@@ -1,0 +1,20 @@
+#!/bin/sh
+# Looks for secrets, IBANs and real email addresses in the commits of a git range (all history
+# when none is given): in the files they change, in their messages, and in their author and
+# committer fields, which gitleaks does not read. Identity fields skip the email-address rule,
+# since public git identity is not a secret; messages and files still check it.
+set -eu
+set -f
+cd "$(git rev-parse --show-toplevel)"
+range="${1:-}"
+flags="--redact --no-banner --log-level warn --verbose"
+config="--config .gitleaks.toml"
+
+# Naming a range replaces gitleaks' default of all history, so that is spelled out here.
+all="--full-history --all --diff-filter=tuxdb"
+# gitleaks and the pipes below can pass when git fails, so first read all they will read.
+git log -p --diff-merges=first-parent ${range:-$all} -- >/dev/null
+# A merge's own lines show only when it is diffed against its first parent.
+gitleaks git $flags $config --log-opts "--diff-merges=first-parent ${range:-$all}"
+git log --format='%B' ${range:---all} | gitleaks stdin $flags $config
+git log --format='%an%n%ae%n%cn%n%ce' ${range:---all} | gitleaks stdin $flags --config .gitleaks-metadata.toml

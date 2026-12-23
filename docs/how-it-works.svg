@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="802" viewBox="0 0 830 802" role="img" aria-label="You ask Claude for a burger combo. Claude asks about the side, drink, sauce and extras in one message, you choose, and it fills your Yandex Eats basket with the bill. You pay in Yandex Eats, or let Claude order.">
+<style>
+svg { --bg:#ffffff; --sub:#f6f8fa; --box:#ffffff; --you:#ddf4ff; --bd:#d1d9e0; --acc:#0969da; --tx:#1f2328; --qt:#59636e; --ln:#6e7781; --ok:#1a7f37; --bad:#cf222e; --warn:#9a6700 }
+@media (prefers-color-scheme: dark) { svg { --bg:#0d1117; --sub:#151b23; --box:#0d1117; --you:#121d2f; --bd:#3d444d; --acc:#4493f8; --tx:#f0f6fc; --qt:#9198a1; --ln:#7d8590; --ok:#3fb950; --bad:#f85149; --warn:#d29922 } }
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace }
+.tx { fill:var(--tx) } .qt { fill:var(--qt) } .acc { fill:var(--acc) } .okt { fill:var(--ok) } .badt { fill:var(--bad) } .warnt { fill:var(--warn) }
+.bg { fill:var(--bg) } .box { fill:var(--box); stroke:var(--bd) } .sub { fill:var(--sub); stroke:var(--bd) }
+.you { fill:var(--you); stroke:var(--acc) } .opt { fill:var(--box); stroke:var(--ln); stroke-dasharray:4 4 }
+.tab { fill:var(--bg); stroke:var(--bd) } .tabyou { fill:var(--bg); stroke:var(--acc) }
+.okb { fill:var(--box); stroke:var(--ok) } .badb { fill:var(--box); stroke:var(--bad) } .warnb { fill:var(--box); stroke:var(--warn) }
+.ln { stroke:var(--ln); stroke-width:1.3; fill:none; stroke-linecap:round; stroke-linejoin:round } .dash { stroke-dasharray:4 4 }
+.rule { stroke:var(--bd); fill:none } .ic { stroke:var(--qt); stroke-width:1.4; fill:none; stroke-linecap:round; stroke-linejoin:round }
+.dot { fill:var(--acc); opacity:0 } .glow { fill:none; stroke:var(--acc); stroke-width:2.2; opacity:0 } .cap { opacity:0 }
+@keyframes g0 { 0% { opacity:0 } 2.22% { opacity:0 } 3.89% { opacity:1 } 18.89% { opacity:1 } 20.56% { opacity:0 } 100% { opacity:0 } }
+.g0 { animation:g0 18s linear infinite }
+@keyframes g1 { 0% { opacity:0 } 21.67% { opacity:0 } 23.33% { opacity:1 } 38.33% { opacity:1 } 40% { opacity:0 } 100% { opacity:0 } }
+.g1 { animation:g1 18s linear infinite }
+@keyframes g2 { 0% { opacity:0 } 41.11% { opacity:0 } 42.78% { opacity:1 } 57.78% { opacity:1 } 59.44% { opacity:0 } 100% { opacity:0 } }
+.g2 { animation:g2 18s linear infinite }
+@keyframes g3 { 0% { opacity:0 } 60.56% { opacity:0 } 62.22% { opacity:1 } 77.22% { opacity:1 } 78.89% { opacity:0 } 100% { opacity:0 } }
+.g3 { animation:g3 18s linear infinite }
+@keyframes g4 { 0% { opacity:0 } 80% { opacity:0 } 81.67% { opacity:1 } 96.67% { opacity:1 } 98.33% { opacity:0 } 100% { opacity:0 } }
+.g4 { animation:g4 18s linear infinite }
+
+@media (prefers-reduced-motion: reduce) { .dot, .glow { animation:none !important; opacity:0 !important } }
+</style>
+<rect x="0" y="0" width="830" height="802" class="bg"/>
+<text x="415" y="36" class="tx" font-size="17" font-weight="600" text-anchor="middle" textLength="421.8" lengthAdjust="spacingAndGlyphs">From “get me a burger combo” to dinner at your door</text>
+<rect x="16" y="60" width="798" height="80" rx="12" class="you"/>
+<circle cx="44" cy="91" r="13" class="tabyou"/>
+<text x="44" y="95.6" class="acc" font-size="13" font-weight="600" text-anchor="middle" textLength="6.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="68" y="96" class="tx" font-size="16" font-weight="600" textLength="58.6" lengthAdjust="spacingAndGlyphs">You ask</text>
+<text x="68" y="119" class="qt" font-size="13" font-weight="400" textLength="192.3" lengthAdjust="spacingAndGlyphs">In Claude, on the web or phone.</text>
+<rect x="412" y="78" width="382" height="44" rx="16" class="box"/>
+<text x="430" y="105" class="tx" font-size="14" font-weight="400" textLength="287.5" lengthAdjust="spacingAndGlyphs">Get me a Classic Combo from Burger Corner</text>
+<rect x="16" y="164" width="798" height="174" rx="12" class="sub"/>
+<circle cx="44" cy="195" r="13" class="tab"/>
+<text x="44" y="199.6" class="qt" font-size="13" font-weight="600" text-anchor="middle" textLength="8.1" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="68" y="200" class="tx" font-size="16" font-weight="600" textLength="208.3" lengthAdjust="spacingAndGlyphs">Claude asks what you’d like</text>
+<text x="68" y="223" class="qt" font-size="13" font-weight="400" textLength="147.2" lengthAdjust="spacingAndGlyphs">The dish’s choices, all in</text>
+<text x="68" y="241" class="qt" font-size="13" font-weight="400" textLength="136.1" lengthAdjust="spacingAndGlyphs">one message, with the</text>
+<text x="68" y="259" class="qt" font-size="13" font-weight="400" textLength="138.4" lengthAdjust="spacingAndGlyphs">price of each paid one.</text>
+<rect x="330" y="178" width="464" height="146" rx="8" class="box"/>
+<text x="346" y="204" class="tx" font-size="14" font-weight="600" textLength="307" lengthAdjust="spacingAndGlyphs">The Classic Combo is 4,300 ₸. A few choices:</text>
+<text x="346" y="228" class="qt" font-size="13" font-weight="400" textLength="26.6" lengthAdjust="spacingAndGlyphs">Side</text>
+<text x="422" y="228" class="tx" font-size="13" font-weight="400" textLength="282.8" lengthAdjust="spacingAndGlyphs">fries, country potatoes +260, onion rings +200</text>
+<text x="346" y="248" class="qt" font-size="13" font-weight="400" textLength="31.9" lengthAdjust="spacingAndGlyphs">Drink</text>
+<text x="422" y="248" class="tx" font-size="13" font-weight="400" textLength="189.3" lengthAdjust="spacingAndGlyphs">Coca-Cola, Sprite, Fanta, water</text>
+<text x="346" y="268" class="qt" font-size="13" font-weight="400" textLength="37.4" lengthAdjust="spacingAndGlyphs">Sauce</text>
+<text x="422" y="268" class="tx" font-size="13" font-weight="400" textLength="133.2" lengthAdjust="spacingAndGlyphs">ketchup, BBQ, cheese</text>
+<text x="346" y="288" class="qt" font-size="13" font-weight="400" textLength="37.8" lengthAdjust="spacingAndGlyphs">Extras</text>
+<text x="422" y="288" class="tx" font-size="13" font-weight="400" textLength="172.4" lengthAdjust="spacingAndGlyphs">cheese +230, jalapeño +250</text>
+<text x="346" y="308" class="qt" font-size="13" font-weight="400" textLength="58.6" lengthAdjust="spacingAndGlyphs">Leave out</text>
+<text x="422" y="308" class="tx" font-size="13" font-weight="400" textLength="73.1" lengthAdjust="spacingAndGlyphs">onion, mayo</text>
+<rect x="16" y="362" width="798" height="80" rx="12" class="you"/>
+<circle cx="44" cy="393" r="13" class="tabyou"/>
+<text x="44" y="397.6" class="acc" font-size="13" font-weight="600" text-anchor="middle" textLength="8.4" lengthAdjust="spacingAndGlyphs">3</text>
+<text x="68" y="398" class="tx" font-size="16" font-weight="600" textLength="87.2" lengthAdjust="spacingAndGlyphs">You choose</text>
+<text x="68" y="421" class="qt" font-size="13" font-weight="400" textLength="113.7" lengthAdjust="spacingAndGlyphs">In your own words.</text>
+<rect x="352" y="380" width="442" height="44" rx="16" class="box"/>
+<text x="370" y="407" class="tx" font-size="14" font-weight="400" textLength="372.1" lengthAdjust="spacingAndGlyphs">Country potatoes, Sprite, ketchup, extra cheese, no onion</text>
+<rect x="16" y="466" width="798" height="190" rx="12" class="sub"/>
+<circle cx="44" cy="497" r="13" class="tab"/>
+<text x="44" y="501.6" class="qt" font-size="13" font-weight="600" text-anchor="middle" textLength="8.7" lengthAdjust="spacingAndGlyphs">4</text>
+<text x="68" y="502" class="tx" font-size="16" font-weight="600" textLength="167.6" lengthAdjust="spacingAndGlyphs">Claude fills the basket</text>
+<text x="68" y="525" class="qt" font-size="13" font-weight="400" textLength="202.4" lengthAdjust="spacingAndGlyphs">It is your real Yandex Eats basket,</text>
+<text x="68" y="543" class="qt" font-size="13" font-weight="400" textLength="159.3" lengthAdjust="spacingAndGlyphs">with Yandex Eats’ own bill.</text>
+<rect x="330" y="480" width="464" height="162" rx="8" class="box"/>
+<text x="346" y="504" class="tx" font-size="13" font-weight="400" textLength="149.7" lengthAdjust="spacingAndGlyphs">Classic Combo, no onion</text>
+<text x="778" y="504" class="tx" font-size="13" font-weight="400" text-anchor="end" textLength="47.2" lengthAdjust="spacingAndGlyphs">4,300 ₸</text>
+<text x="362" y="525" class="tx" font-size="13" font-weight="400" textLength="105.4" lengthAdjust="spacingAndGlyphs">Country potatoes</text>
+<text x="778" y="525" class="tx" font-size="13" font-weight="400" text-anchor="end" textLength="43.9" lengthAdjust="spacingAndGlyphs">+260 ₸</text>
+<text x="362" y="546" class="tx" font-size="13" font-weight="400" textLength="78.2" lengthAdjust="spacingAndGlyphs">Extra cheese</text>
+<text x="778" y="546" class="tx" font-size="13" font-weight="400" text-anchor="end" textLength="43.8" lengthAdjust="spacingAndGlyphs">+230 ₸</text>
+<text x="362" y="567" class="tx" font-size="13" font-weight="400" textLength="92" lengthAdjust="spacingAndGlyphs">Sprite, ketchup</text>
+<text x="778" y="567" class="tx" font-size="13" font-weight="400" text-anchor="end" textLength="27.9" lengthAdjust="spacingAndGlyphs">+0 ₸</text>
+<text x="346" y="588" class="qt" font-size="13" font-weight="400" textLength="145" lengthAdjust="spacingAndGlyphs">Delivery and service fee</text>
+<text x="778" y="588" class="qt" font-size="13" font-weight="400" text-anchor="end" textLength="36.2" lengthAdjust="spacingAndGlyphs">690 ₸</text>
+<path d="M346 602 H778" class="rule"/>
+<text x="346" y="626" class="tx" font-size="14" font-weight="600" textLength="33.1" lengthAdjust="spacingAndGlyphs">Total</text>
+<text x="778" y="626" class="tx" font-size="14" font-weight="600" text-anchor="end" textLength="52.9" lengthAdjust="spacingAndGlyphs">5,480 ₸</text>
+<rect x="16" y="680" width="798" height="106" rx="12" class="you"/>
+<circle cx="44" cy="711" r="13" class="tabyou"/>
+<text x="44" y="715.6" class="acc" font-size="13" font-weight="600" text-anchor="middle" textLength="8.4" lengthAdjust="spacingAndGlyphs">5</text>
+<text x="68" y="716" class="tx" font-size="16" font-weight="600" textLength="59.6" lengthAdjust="spacingAndGlyphs">You pay</text>
+<text x="68" y="739" class="qt" font-size="13" font-weight="400" textLength="211.2" lengthAdjust="spacingAndGlyphs">Nothing is bought until you decide.</text>
+<rect x="330" y="694" width="224" height="78" rx="10" class="box"/>
+<text x="346" y="721" class="tx" font-size="14" font-weight="600" textLength="97.9" lengthAdjust="spacingAndGlyphs">In Yandex Eats</text>
+<text x="346" y="743" class="qt" font-size="13" font-weight="400" textLength="163.2" lengthAdjust="spacingAndGlyphs">The same basket is waiting</text>
+<text x="346" y="761" class="qt" font-size="13" font-weight="400" textLength="142.9" lengthAdjust="spacingAndGlyphs">there. Check it and pay.</text>
+<rect x="570" y="694" width="224" height="78" rx="10" class="opt"/>
+<text x="586" y="721" class="tx" font-size="14" font-weight="600" textLength="128.1" lengthAdjust="spacingAndGlyphs">Or let Claude order</text>
+<text x="586" y="743" class="qt" font-size="13" font-weight="400" textLength="147.9" lengthAdjust="spacingAndGlyphs">Off until you turn it on. It</text>
+<text x="586" y="761" class="qt" font-size="13" font-weight="400" textLength="172.9" lengthAdjust="spacingAndGlyphs">asks for your yes every time.</text>
+<path d="M44 140 L44 164" class="ln"/>
+<path d="M39.5 158.5 L44 164 L48.5 158.5" class="ln"/>
+<path d="M44 338 L44 362" class="ln"/>
+<path d="M39.5 356.5 L44 362 L48.5 356.5" class="ln"/>
+<path d="M44 442 L44 466" class="ln"/>
+<path d="M39.5 460.5 L44 466 L48.5 460.5" class="ln"/>
+<path d="M44 656 L44 680" class="ln"/>
+<path d="M39.5 674.5 L44 680 L48.5 674.5" class="ln"/>
+<rect x="16" y="60" width="798" height="80" rx="12" class="glow g0"/>
+<rect x="16" y="164" width="798" height="174" rx="12" class="glow g1"/>
+<rect x="16" y="362" width="798" height="80" rx="12" class="glow g2"/>
+<rect x="16" y="466" width="798" height="190" rx="12" class="glow g3"/>
+<rect x="16" y="680" width="798" height="106" rx="12" class="glow g4"/>
+</svg>

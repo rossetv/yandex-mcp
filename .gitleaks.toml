@@ -1,0 +1,54 @@
+title = "yandex-mcp"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "email-address"
+description = "email address that is not an example"
+regex = '''[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'''
+keywords = ["@"]
+
+[[rules.allowlists]]
+description = "reserved example names, the GitHub no-reply address and git's and Dependabot's own addresses"
+regexTarget = "match"
+regexes = [
+  '''(?i)@(?:[A-Za-z0-9-]+\.)*(?:example\.(?:com|net|org)|example|test|invalid|localhost)$''',
+  '''(?i)@users\.noreply\.github\.com$''',
+  '''(?i)^git@github\.com$''',
+  '''(?i)^support@github\.com$''',
+]
+
+# Test fixtures that look like secrets but are made up. Each is matched by
+# its file, its exact line and the one rule it trips, so nothing else is skipped.
+[[allowlists]]
+description = "fake credentials in the credential-stripping test URL"
+targetRules = ["email-address"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''internal/images/images_test\.go$''']
+regexes = ['''https://user:[^@\s"]+@imageproxy\.[a-z]+\.com/a\.jpg''']
+
+[[allowlists]]
+description = "base64 filler string in the vault test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''internal/vault/vault_test\.go$''']
+regexes = ['''secret := "c3VwZXJzZWNyZXRzdXBlcnNlY3JldA=="''']
+
+[[allowlists]]
+description = "made-up user and password in the refused address of the allowlist test"
+targetRules = ["email-address"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''internal/[a-z]+/allowlist_test\.go$''']
+regexes = ['''"https://user:pw@consumer-api\.[a-z]+\.com/order-xp/web/v1/pages/baskets"''']
+
+[[allowlists]]
+description = "made-up user part in a refused verification link of the payment test"
+targetRules = ["email-address"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''internal/yandex/payment_test\.go$''']
+regexes = ['''^\s*"https://trust-rs\.yandex\.kz@example\.com/x", "https://someone@trust-rs\.yandex\.kz/x", "https://trust-rs\.yandex\.kz:8443/x",$''']

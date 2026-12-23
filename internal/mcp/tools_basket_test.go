@@ -1,0 +1,131 @@
+package mcp
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func viewOf(t *testing.T, r *shopRig, email, args string) viewOut {
+	t.Helper()
+	got := r.tool(t, email, "view_baskets", args)
+	var out viewOut
+	if err := json.Unmarshal(got.raw, &out); err != nil || got.isError {
+		t.Fatalf("%q %v", got.said, err)
+	}
+	return out
+}
+
+func storesOf(v viewOut) string {
+	var slugs []string
+	for _, b := range v.Baskets {
+		slugs = append(slugs, b.Slug)
+	}
+	return strings.Join(slugs, " ")
+}
+
+func TestViewBasketsShowsYandexsBillTheChoicesAndTheStoresCheckout(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	addMilk(t, r, 2)
+	ask[updateOut](t, r, "update_basket", bowl(`,{"group":"1032","option":"1322","count":1}`))
+	view, got := ask[viewOut](t, r, "view_baskets", `{}`)
+	if storesOf(view) != "green_crate "+north {
+		t.Fatalf("%q", storesOf(view))
+	}
+	shop, dish := view.Baskets[0], view.Baskets[1]
+	if shop.Subtotal.Amount != "1120.00" || shop.Total == nil || len(shop.Charges) == 0 || shop.Link != "https://yandex.example.com/checkout?placeSlug=green_crate" {
+		t.Errorf("%+v", shop)
+	}
+	line := dish.Lines[0]
+	if line.Quantity != 1 || line.Total.Amount != "2650.00" || len(line.Options) != 2 || line.Options[1].Adds.Amount != "150.00" || line.Options[1].Untrusted.Name != "Nori" {
+		t.Errorf("%+v", line)
+	}
+	wantUnmarked(t, got, "Whole milk", "Nori", "Green Crate Market", "Build your bowl")
+	if one := viewOf(t, r, ann, `{"store":"`+north+`"}`); storesOf(one) != north {
+		t.Errorf("one store: %q", storesOf(one))
+	}
+}
+
+func TestOnePersonsBasketIsNeverShownToOrClearedByAnother(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	addMilk(t, r, 1)
+	if theirs := viewOf(t, r, bob, `{}`); len(theirs.Baskets) != 0 {
+		t.Errorf("bob sees %+v", theirs)
+	}
+	if theirs := viewOf(t, r, bob, `{"store":"green_crate"}`); len(theirs.Baskets) != 0 {
+		t.Errorf("bob sees %+v", theirs)
+	}
+	if got := r.tool(t, bob, "clear_baskets", `{"all":true}`); got.isError {
+		t.Fatal(got.said)
+	}
+	if mine := viewOf(t, r, ann, `{}`); storesOf(mine) != "green_crate" {
+		t.Errorf("ann has %q", storesOf(mine))
+	}
+}
+
+func TestClearBasketsEmptiesOnlyTheStoresNamed(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	addMilk(t, r, 1)
+	ask[updateOut](t, r, "update_basket", bowl(""))
+	out, got := ask[clearOut](t, r, "clear_baskets", `{"stores":["green_crate","blue_door"]}`)
+	if len(out.Stores) != 2 || !out.Stores[0].Emptied || out.Stores[1].Emptied || out.Stores[1].Reason == "" {
+		t.Errorf("%+v", out)
+	}
+	if !strings.Contains(got.said, "Emptied: green_crate.") || !strings.Contains(got.said, "NOT known to be emptied: blue_door") {
+		t.Errorf("said %q", got.said)
+	}
+	if left := viewOf(t, r, ann, `{}`); storesOf(left) != north {
+		t.Errorf("left %q", storesOf(left))
+	}
+}
+
+func TestClearBasketsWantsStoresOrAllAndNotBoth(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	addMilk(t, r, 1)
+	for _, args := range []string{`{}`, `{"all":true,"stores":["green_crate"]}`} {
+		if got := r.tool(t, ann, "clear_baskets", args); !got.isError {
+			t.Errorf("%s: %q", args, got.said)
+		}
+	}
+	if left := viewOf(t, r, ann, `{}`); storesOf(left) != "green_crate" {
+		t.Errorf("left %q", storesOf(left))
+	}
+}
+
+func TestAStoreThatDoesNotExistIsSaidToBeNoStore(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	for tool, args := range map[string]string{
+		"update_basket": `{"store":"no_such_store","lines":[{"item_id":"1001"}]}`,
+		"view_baskets":  `{"store":"no_such_store"}`,
+	} {
+		if got := r.tool(t, ann, tool, args); !got.isError || !strings.Contains(got.said, "No store with that name") {
+			t.Errorf("%s: %q", tool, got.said)
+		}
+	}
+	out, _ := ask[clearOut](t, r, "clear_baskets", `{"stores":["no_such_store"]}`)
+	if len(out.Stores) != 1 || out.Stores[0].Emptied || out.Stores[0].Reason != noStoreNamed {
+		t.Errorf("clear_baskets: %+v", out)
+	}
+}
+
+func TestABasketUnderTheStoresMinimumIsSaidWithItsAmounts(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	const short = "goods come to KZT 600.00, this store's minimum is KZT 2000.00, so KZT 1400.00 more is needed"
+	out, got := ask[updateOut](t, r, "update_basket", `{"store":"paper_lantern_north","lines":[{"item_id":"1001"}]}`)
+	if out.Basket.BelowMinimum != "the "+short {
+		t.Errorf("basket %+v", out.Basket)
+	}
+	wantAll(t, got.said, short)
+	_, got = ask[viewOut](t, r, "view_baskets", `{}`)
+	wantAll(t, got.said, "paper_lantern_north", short)
+	out, got = ask[updateOut](t, r, "update_basket", `{"store":"paper_lantern_north","lines":[{"item_id":"1001","quantity":4}]}`)
+	if out.Basket.BelowMinimum != "" || strings.Contains(got.said, "minimum") {
+		t.Errorf("over the minimum: %s", got.said)
+	}
+}

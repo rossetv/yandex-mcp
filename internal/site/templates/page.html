@@ -1,0 +1,148 @@
+{{define "page.html"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Yandex Eats for Claude</title>
+<link rel="stylesheet" href="/static/site.css">
+<script src="/static/browser.js" defer></script>
+</head>
+<body>
+<main class="screen">
+{{with .Email}}<p class="who">Signed in as {{.}}</p>{{end}}
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{if eq .State "unlinked"}}{{template "unlinked" .}}
+{{else if eq .State "linked"}}{{template "linked" .}}
+{{else if eq .State "expired"}}{{template "expired" .}}
+{{else if eq .State "full"}}
+<h1>No room for another account</h1>
+<p>This server is full. Ask whoever runs it to make room.</p>
+{{else}}
+<h1>Something went wrong</h1>
+<p>The page could not be shown. Try again in a moment.</p>
+{{end}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "unlinked"}}
+<h1>Link your Yandex account</h1>
+<p><span class="pill warn">Not linked</span></p>
+{{template "blocked" .}}
+<p class="notice"><b>This signs in to your whole Yandex account</b>, not only Yandex Eats: mail, files, taxi and payments too. This server sends it to Yandex Eats and nowhere else.</p>
+{{template "steps" .}}
+{{template "linkform" .}}
+{{end}}
+
+{{define "steps"}}<ol class="steps">
+<li>Open <b>{{.Host}}</b> in a browser and sign in.</li>
+<li>Open the browser's developer tools, then <b>Application → Cookies → https://{{.Host}}</b>.</li>
+<li>Copy the values of <code>Session_id</code> and <code>sessionid2</code> and paste them here.</li>
+</ol>{{end}}
+
+{{define "blocked"}}{{range .Blocked}}<p class="notice">Ordering at store {{.}} is on hold: an earlier order there may have gone through. Ask Claude to settle it with <code>resolve_order</code>.</p>
+{{end}}{{end}}
+
+{{define "screen"}}<input type="hidden" name="screen_width">
+<input type="hidden" name="screen_height">
+<input type="hidden" name="colour_depth">
+<input type="hidden" name="tz_offset">
+<input type="hidden" name="tz_name">{{end}}
+
+{{define "linkform"}}
+<form method="post" action="/link" autocomplete="off">
+<label for="Session_id">Session_id</label>
+<input id="Session_id" name="Session_id" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
+<label for="sessionid2">sessionid2</label>
+<input id="sessionid2" name="sessionid2" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
+{{template "screen"}}
+<button class="btn p" type="submit">{{if eq .State "unlinked"}}Link account{{else}}Link again{{end}}</button>
+</form>
+{{end}}
+
+{{define "expired"}}
+<h1>Yandex account</h1>
+<p><span class="pill bad">Sign-in expired</span></p>
+{{template "blocked" .}}
+<p>Yandex ended this sign-in. Claude can't reach your carts until you link again. Your carts on Yandex are untouched.</p>
+{{template "steps" .}}
+{{template "linkform" .}}
+{{end}}
+
+{{define "linked"}}
+<h1>Yandex account</h1>
+<p><span class="pill ok">Linked</span> · last used {{.LastUsed}}</p>
+
+<section>
+{{if .AddressGone}}<p class="notice">The address you chose is no longer saved in your Yandex account.</p>{{end}}
+{{if .NoAddress}}<p class="cap">Your Yandex account has no saved address. Add one in Yandex Eats.</p>{{end}}
+{{if and .Addresses (not .Waiting)}}
+<form method="post" action="/address">
+<label for="address_id">Deliver to</label>
+<select id="address_id" name="address_id" required>
+{{if .AddressUnset}}<option value="" disabled selected>Choose an address</option>{{end}}
+{{range .Addresses}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
+</select>
+<button class="btn" type="submit">Save</button>
+</form>
+<p class="cap">These are the addresses saved in your Yandex account. Add or change one in Yandex Eats.</p>
+{{else if .AddressName}}<p>Deliver to: <b>{{.AddressName}}</b></p>
+{{end}}
+{{if .AddressError}}<p class="cap">Yandex Eats' saved addresses can't be read right now.</p>{{end}}
+</section>
+
+{{if .Ordering}}
+<section>
+<h2>Ordering</h2>
+{{with .Waiting}}{{if .GivingUp}}<p class="notice"><b>An order at {{.Store}} is being given up.</b> Do not approve {{.Total}} in your banking app. Nothing else can be ordered until this is settled.</p>{{else}}<p class="notice"><b>An order at {{.Store}} is not yet paid.</b> If your banking app shows a prompt, approve {{.Total}} there, and don't open Yandex Eats' checkout meanwhile, as that could cancel the order. Nothing else can be ordered until it is paid or given up.</p>{{end}}
+{{end}}{{template "blocked" .}}
+{{if .CheckHistory}}<p class="notice">Check your Yandex Eats order history before you turn ordering on: an earlier record on this server could not be read, so an order you made here before may have gone through.</p>{{end}}
+{{if .CardGone}}<p class="notice">The card you chose{{with .CardLabel}}, {{.}}{{end}} can&#39;t be used any more.</p>{{end}}
+{{if .Cards}}
+<form method="post" action="/card">
+<label for="card_id">Pay with</label>
+<select id="card_id" name="card_id" required>
+{{if .CardUnset}}<option value="" disabled selected>Choose a card</option>{{end}}
+{{range .Cards}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
+</select>
+<button class="btn" type="submit">Save</button>
+</form>
+{{else if .NoCard}}<p class="cap">Your Yandex account has no card that can be used. Add one in Yandex Eats before Claude can order.</p>
+{{else}}
+{{if .CardLabel}}<p>Pay with: <b>{{.CardLabel}}</b></p>{{end}}
+{{if .CardsNeedBasket}}<p class="cap">Yandex Eats lists cards only while there is a basket. Add a basket to change the card.</p>{{end}}
+{{if .CardsError}}<p class="cap">Yandex Eats' saved cards can't be read right now.</p>{{end}}
+{{end}}
+
+<form method="post" action="/ordering">
+<p>Ordering by Claude is <b>{{if .OrderingOn}}on{{else}}off{{end}}</b>.</p>
+{{if .OrderingOn}}<button class="btn" type="submit" name="ordering" value="off">Turn ordering off</button>
+{{else}}<button class="btn" type="submit" name="ordering" value="on">Turn ordering on</button>{{end}}
+</form>
+
+{{if not .Waiting}}
+<form method="post" action="/limit">
+<label for="limit">Limit for one order</label>
+<div class="row">
+<input id="limit" name="limit" inputmode="decimal" required autocomplete="off" value="{{.LimitValue}}" placeholder="10000">
+<input id="currency" name="currency" aria-label="Currency" required maxlength="3" size="4" autocomplete="off" autocapitalize="characters" value="{{.CurrencyValue}}" placeholder="KZT">
+</div>
+{{if not .Limit}}<p class="cap">No limit is set, so ordering is refused until you set one.</p>{{end}}
+<button class="btn" type="submit">Save limit</button>
+</form>
+<p class="cap">If your bank asks you to approve a payment, Claude tells you and waits while you approve it in your banking app. Cancelling and refunds happen in Yandex Eats.</p>
+{{end}}
+</section>
+{{end}}
+
+<details{{if .LinkOpen}} open{{end}}>
+<summary>Link again, or link another Yandex account</summary>
+{{if .Ordering}}<p class="cap">Linking again turns ordering off. Turn it back on here.</p>{{end}}
+{{template "steps" .}}
+{{template "linkform" .}}
+<form method="post" action="/unlink">
+<button class="btn" type="submit">Unlink Yandex account</button>
+</form>
+</details>
+{{end}}
