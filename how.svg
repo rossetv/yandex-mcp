@@ -1,0 +1,280 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="972" viewBox="0 0 830 972" role="img" aria-label="How an order stays yours. Claude and your browser pass Cloudflare Access to reach yandex-mcp. The linking page keeps your account encrypted, Shopping fills the basket in Yandex Eats, the Order guard sends an order once and only after your yes, and the Payment watcher follows it while your bank asks. Over the limit or changed: nothing is sent. No clear answer: never sent again. Not approved in 15 minutes: given up, and Claude says so.">
+<style>
+svg { --bg:#ffffff; --sub:#f6f8fa; --box:#ffffff; --new:#ddf4ff; --bd:#d1d9e0; --acc:#0969da; --tx:#1f2328; --qt:#59636e; --ln:#6e7781; --bad:#cf222e }
+@media (prefers-color-scheme: dark) { svg { --bg:#0d1117; --sub:#151b23; --box:#0d1117; --new:#121d2f; --bd:#3d444d; --acc:#4493f8; --tx:#f0f6fc; --qt:#9198a1; --ln:#7d8590; --bad:#f85149 } }
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif }
+.tx { fill:var(--tx) } .qt { fill:var(--qt) } .acc { fill:var(--acc) } .badt { fill:var(--bad) }
+.bg { fill:var(--bg) } .box { fill:var(--box); stroke:var(--bd) } .sub { fill:var(--sub); stroke:var(--bd) } .you { fill:var(--sub); stroke:var(--bd) }
+.new { fill:var(--new); stroke:var(--acc) } .frame { fill:var(--sub); stroke:var(--acc) } .tab { fill:var(--bg); stroke:var(--acc) }
+.ln { stroke:var(--ln); stroke-width:1.3; fill:none; stroke-linecap:round; stroke-linejoin:round } .bad { stroke:var(--bad) }
+.rule { stroke:var(--bd); fill:none } .ic { stroke:var(--qt); stroke-width:1.5; fill:none; stroke-linecap:round; stroke-linejoin:round }
+.dot { fill:var(--acc); opacity:0 } .dotbad { fill:var(--bad) } .glow { fill:none; stroke:var(--acc); stroke-width:2.4; opacity:0 } .cap { opacity:0 }
+.old { stroke:var(--ln) }
+.dark { display:none }
+@media (prefers-color-scheme: dark) { .light { display:none } .dark { display:inline } }
+@keyframes c0 { 0% { opacity:0 } 1% { opacity:0 } 2.5% { opacity:1 } 27% { opacity:1 } 28.5% { opacity:0 } 100% { opacity:0 } }
+.c0 { animation:c0 20s linear infinite }
+@keyframes c1 { 0% { opacity:0 } 29.5% { opacity:0 } 31% { opacity:1 } 64% { opacity:1 } 65.5% { opacity:0 } 100% { opacity:0 } }
+.c1 { animation:c1 20s linear infinite }
+@keyframes c2 { 0% { opacity:0 } 66.5% { opacity:0 } 68% { opacity:1 } 98% { opacity:1 } 99.5% { opacity:0 } 100% { opacity:0 } }
+.c2 { animation:c2 20s linear infinite }
+@keyframes g3 { 0% { opacity:0 } 1% { opacity:0 } 2.5% { opacity:1 } 4.5% { opacity:1 } 6% { opacity:0 } 25% { opacity:0 } 26.5% { opacity:1 } 28% { opacity:1 } 29.5% { opacity:0 } 100% { opacity:0 } }
+.g3 { animation:g3 20s linear infinite }
+@keyframes d4 { 0%, 4.5% { transform:translate(348px,228px); opacity:0 } 6% { transform:translate(348px,228px); opacity:1 } 6.5% { transform:translate(348px,264px); opacity:1 } 8%, 100% { transform:translate(348px,264px); opacity:0 } }
+.d4 { animation:d4 20s linear infinite }
+@keyframes g5 { 0% { opacity:0 } 7% { opacity:0 } 8.5% { opacity:1 } 9% { opacity:1 } 10.5% { opacity:0 } 100% { opacity:0 } }
+.g5 { animation:g5 20s linear infinite }
+@keyframes d6 { 0%, 9% { transform:translate(348px,326px); opacity:0 } 10.5% { transform:translate(348px,326px); opacity:1 } 11% { transform:translate(348px,398px); opacity:1 } 12.5%, 100% { transform:translate(348px,398px); opacity:0 } }
+.d6 { animation:d6 20s linear infinite }
+@keyframes g7 { 0% { opacity:0 } 11.5% { opacity:0 } 13% { opacity:1 } 14% { opacity:1 } 15.5% { opacity:0 } 20.5% { opacity:0 } 22% { opacity:1 } 22.5% { opacity:1 } 24% { opacity:0 } 100% { opacity:0 } }
+.g7 { animation:g7 20s linear infinite }
+@keyframes d8 { 0%, 14% { transform:translate(326px,562px); opacity:0 } 15.5% { transform:translate(326px,562px); opacity:1 } 16.5% { transform:translate(326px,872px); opacity:1 } 18%, 100% { transform:translate(326px,872px); opacity:0 } }
+.d8 { animation:d8 20s linear infinite }
+@keyframes g9 { 0% { opacity:0 } 17% { opacity:0 } 18.5% { opacity:1 } 18.5% { opacity:1 } 20% { opacity:0 } 100% { opacity:0 } }
+.g9 { animation:g9 20s linear infinite }
+@keyframes d10 { 0%, 18.5% { transform:translate(370px,872px); opacity:0 } 20% { transform:translate(370px,872px); opacity:1 } 20.5% { transform:translate(370px,562px); opacity:1 } 22%, 100% { transform:translate(370px,562px); opacity:0 } }
+.d10 { animation:d10 20s linear infinite }
+@keyframes d11 { 0%, 22% { transform:translate(348px,398px); opacity:0 } 23.5% { transform:translate(348px,398px); opacity:1 } 23% { transform:translate(348px,326px); opacity:1 } 24.5%, 100% { transform:translate(348px,326px); opacity:0 } }
+.d11 { animation:d11 20s linear infinite }
+@keyframes d12 { 0%, 23.5% { transform:translate(348px,264px); opacity:0 } 25% { transform:translate(348px,264px); opacity:1 } 24.5% { transform:translate(348px,228px); opacity:1 } 26%, 100% { transform:translate(348px,228px); opacity:0 } }
+.d12 { animation:d12 20s linear infinite }
+@keyframes g13 { 0% { opacity:0 } 29.5% { opacity:0 } 31% { opacity:1 } 32% { opacity:1 } 33.5% { opacity:0 } 100% { opacity:0 } }
+.g13 { animation:g13 20s linear infinite }
+@keyframes d14 { 0%, 32% { transform:translate(348px,228px); opacity:0 } 33.5% { transform:translate(348px,228px); opacity:1 } 33.5% { transform:translate(348px,264px); opacity:1 } 35%, 100% { transform:translate(348px,264px); opacity:0 } }
+.d14 { animation:d14 20s linear infinite }
+@keyframes g15 { 0% { opacity:0 } 34% { opacity:0 } 35.5% { opacity:1 } 35.5% { opacity:1 } 37% { opacity:0 } 100% { opacity:0 } }
+.g15 { animation:g15 20s linear infinite }
+@keyframes d16 { 0%, 35.5% { transform:translate(530px,326px); opacity:0 } 37% { transform:translate(530px,326px); opacity:1 } 37% { transform:translate(530px,398px); opacity:1 } 38.5%, 100% { transform:translate(530px,398px); opacity:0 } }
+.d16 { animation:d16 20s linear infinite }
+@keyframes g17 { 0% { opacity:0 } 37.5% { opacity:0 } 39% { opacity:1 } 40.5% { opacity:1 } 42% { opacity:0 } 100% { opacity:0 } }
+.g17 { animation:g17 20s linear infinite }
+@keyframes d18 { 0%, 40.5% { transform:translate(526px,562px); opacity:0 } 42% { transform:translate(526px,562px); opacity:1 } 43% { transform:translate(526px,872px); opacity:1 } 44.5%, 100% { transform:translate(526px,872px); opacity:0 } }
+.d18 { animation:d18 20s linear infinite }
+@keyframes g19 { 0% { opacity:0 } 43.5% { opacity:0 } 45% { opacity:1 } 45.5% { opacity:1 } 47% { opacity:0 } 100% { opacity:0 } }
+.g19 { animation:g19 20s linear infinite }
+@keyframes d20 { 0%, 42.5% { transform:translate(640px,562px); opacity:0 } 44% { transform:translate(640px,562px); opacity:1 } 44% { transform:translate(640px,622px); opacity:1 } 45.5%, 100% { transform:translate(640px,622px); opacity:0 } }
+.d20 { animation:d20 20s linear infinite }
+@keyframes d21 { 0%, 45.5% { transform:translate(300px,912px); opacity:0 } 47% { transform:translate(300px,912px); opacity:1 } 47% { transform:translate(200px,912px); opacity:1 } 48.5%, 100% { transform:translate(200px,912px); opacity:0 } }
+.d21 { animation:d21 20s linear infinite }
+@keyframes g22 { 0% { opacity:0 } 47.5% { opacity:0 } 49% { opacity:1 } 50.5% { opacity:1 } 52% { opacity:0 } 100% { opacity:0 } }
+.g22 { animation:g22 20s linear infinite }
+@keyframes g23 { 0% { opacity:0 } 44.5% { opacity:0 } 46% { opacity:1 } 58% { opacity:1 } 59.5% { opacity:0 } 100% { opacity:0 } }
+.g23 { animation:g23 20s linear infinite }
+@keyframes d24 { 0%, 51% { transform:translate(200px,912px); opacity:0 } 52.5% { transform:translate(200px,912px); opacity:1 } 52.5% { transform:translate(300px,912px); opacity:1 } 54%, 100% { transform:translate(300px,912px); opacity:0 } }
+.d24 { animation:d24 20s linear infinite }
+@keyframes g25 { 0% { opacity:0 } 53% { opacity:0 } 54.5% { opacity:1 } 55% { opacity:1 } 56.5% { opacity:0 } 100% { opacity:0 } }
+.g25 { animation:g25 20s linear infinite }
+@keyframes d26 { 0%, 54.5% { transform:translate(594px,872px); opacity:0 } 56% { transform:translate(594px,872px); opacity:1 } 56% { transform:translate(594px,760px); opacity:1 } 57.5%, 100% { transform:translate(594px,760px); opacity:0 } }
+.d26 { animation:d26 20s linear infinite }
+@keyframes d27 { 0%, 57.5% { transform:translate(784px,686px); opacity:0 } 59% { transform:translate(784px,686px); opacity:1 } 59.06% { transform:translate(812px,686px); opacity:1 } 60.25% { transform:translate(812px,110px); opacity:1 } 61% { transform:translate(448px,110px); opacity:1 } 62.5%, 100% { transform:translate(448px,110px); opacity:0 } }
+.d27 { animation:d27 20s linear infinite }
+@keyframes g28 { 0% { opacity:0 } 61.5% { opacity:0 } 63% { opacity:1 } 64% { opacity:1 } 65.5% { opacity:0 } 100% { opacity:0 } }
+.g28 { animation:g28 20s linear infinite }
+@keyframes g29 { 0% { opacity:0 } 66.5% { opacity:0 } 68% { opacity:1 } 69% { opacity:1 } 70.5% { opacity:0 } 100% { opacity:0 } }
+.g29 { animation:g29 20s linear infinite }
+@keyframes d30 { 0%, 69% { transform:translate(348px,228px); opacity:0 } 70.5% { transform:translate(348px,228px); opacity:1 } 70.5% { transform:translate(348px,264px); opacity:1 } 72%, 100% { transform:translate(348px,264px); opacity:0 } }
+.d30 { animation:d30 20s linear infinite }
+@keyframes g31 { 0% { opacity:0 } 71% { opacity:0 } 72.5% { opacity:1 } 72.5% { opacity:1 } 74% { opacity:0 } 100% { opacity:0 } }
+.g31 { animation:g31 20s linear infinite }
+@keyframes d32 { 0%, 72.5% { transform:translate(530px,326px); opacity:0 } 74% { transform:translate(530px,326px); opacity:1 } 74% { transform:translate(530px,398px); opacity:1 } 75.5%, 100% { transform:translate(530px,398px); opacity:0 } }
+.d32 { animation:d32 20s linear infinite }
+@keyframes g33 { 0% { opacity:0 } 74.5% { opacity:0 } 76% { opacity:1 } 77.5% { opacity:1 } 79% { opacity:0 } 100% { opacity:0 } }
+.g33 { animation:g33 20s linear infinite }
+@keyframes d34 { 0%, 77.5% { transform:translate(526px,562px); opacity:0 } 79% { transform:translate(526px,562px); opacity:1 } 80% { transform:translate(526px,872px); opacity:1 } 81.5%, 100% { transform:translate(526px,872px); opacity:0 } }
+.d34 { animation:d34 20s linear infinite }
+@keyframes g35 { 0% { opacity:0 } 80.5% { opacity:0 } 82% { opacity:1 } 82.5% { opacity:1 } 84% { opacity:0 } 100% { opacity:0 } }
+.g35 { animation:g35 20s linear infinite }
+@keyframes d36 { 0%, 79.5% { transform:translate(640px,562px); opacity:0 } 81% { transform:translate(640px,562px); opacity:1 } 81% { transform:translate(640px,622px); opacity:1 } 82.5%, 100% { transform:translate(640px,622px); opacity:0 } }
+.d36 { animation:d36 20s linear infinite }
+@keyframes d37 { 0%, 82.5% { transform:translate(300px,912px); opacity:0 } 84% { transform:translate(300px,912px); opacity:1 } 84% { transform:translate(200px,912px); opacity:1 } 85.5%, 100% { transform:translate(200px,912px); opacity:0 } }
+.d37 { animation:d37 20s linear infinite }
+@keyframes g38 { 0% { opacity:0 } 84.5% { opacity:0 } 86% { opacity:1 } 87.5% { opacity:1 } 89% { opacity:0 } 100% { opacity:0 } }
+.g38 { animation:g38 20s linear infinite }
+@keyframes g39 { 0% { opacity:0 } 81.5% { opacity:0 } 83% { opacity:1 } 92% { opacity:1 } 93.5% { opacity:0 } 100% { opacity:0 } }
+.g39 { animation:g39 20s linear infinite }
+@keyframes d40 { 0%, 88% { transform:translate(676px,760px); opacity:0 } 89.5% { transform:translate(676px,760px); opacity:1 } 90% { transform:translate(676px,872px); opacity:1 } 91.5%, 100% { transform:translate(676px,872px); opacity:0 } }
+.d40 { animation:d40 20s linear infinite }
+@keyframes g41 { 0% { opacity:0 } 90.5% { opacity:0 } 92% { opacity:1 } 92.5% { opacity:1 } 94% { opacity:0 } 100% { opacity:0 } }
+.g41 { animation:g41 20s linear infinite }
+@keyframes d42 { 0%, 92% { transform:translate(784px,686px); opacity:0 } 93.5% { transform:translate(784px,686px); opacity:1 } 93.54% { transform:translate(812px,686px); opacity:1 } 94.44% { transform:translate(812px,110px); opacity:1 } 95% { transform:translate(448px,110px); opacity:1 } 96.5%, 100% { transform:translate(448px,110px); opacity:0 } }
+.d42 { animation:d42 20s linear infinite }
+@keyframes g43 { 0% { opacity:0 } 95.5% { opacity:0 } 97% { opacity:1 } 98% { opacity:1 } 99.5% { opacity:0 } 100% { opacity:0 } }
+.g43 { animation:g43 20s linear infinite }
+
+@media (prefers-reduced-motion: reduce) { .dot, .glow { animation:none !important; opacity:0 !important } .msg { animation:none !important } }
+</style>
+<rect x="0" y="0" width="830" height="972" class="bg"/>
+<text x="415" y="34" class="tx" font-size="20" font-weight="600" text-anchor="middle" textLength="232" lengthAdjust="spacingAndGlyphs">How an order stays yours</text>
+<rect x="8" y="366" width="788" height="410" rx="12" class="frame"/>
+<rect x="158" y="356" width="102.6" height="20" rx="10" class="tab"/>
+<text x="209.3" y="370.4" class="tx" font-size="13" font-weight="600" text-anchor="middle" textLength="78.6" lengthAdjust="spacingAndGlyphs">yandex-mcp</text>
+<g class="ic" transform="translate(130 124)"><circle cx="0" cy="0" r="9"/><path d="M-17 32 v-3 a17 15 0 0 1 34 0 v3 z"/></g>
+<text x="130" y="178" class="tx" font-size="13" font-weight="600" text-anchor="middle" textLength="121.3" lengthAdjust="spacingAndGlyphs">You, in the browser</text>
+<text x="130" y="196" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="115.4" lengthAdjust="spacingAndGlyphs">to link your account</text>
+<rect x="248" y="86" width="200" height="142" rx="10" class="box"/>
+<text x="264" y="113" class="tx" font-size="14" font-weight="600" textLength="47.2" lengthAdjust="spacingAndGlyphs">Claude</text>
+<text x="264" y="135" class="qt" font-size="13" font-weight="400" textLength="121.4" lengthAdjust="spacingAndGlyphs">You talk to it. It asks</text>
+<text x="264" y="153" class="qt" font-size="13" font-weight="400" textLength="130.7" lengthAdjust="spacingAndGlyphs">about choices, shows</text>
+<text x="264" y="171" class="qt" font-size="13" font-weight="400" textLength="105.1" lengthAdjust="spacingAndGlyphs">you the price and</text>
+<text x="264" y="189" class="qt" font-size="13" font-weight="400" textLength="110.2" lengthAdjust="spacingAndGlyphs">waits for your yes.</text>
+<rect x="20" y="264" width="546" height="62" rx="10" class="box"/>
+<text x="36" y="291" class="tx" font-size="14" font-weight="600" textLength="122.2" lengthAdjust="spacingAndGlyphs">Cloudflare Access</text>
+<text x="36" y="313" class="qt" font-size="13" font-weight="400" textLength="417.1" lengthAdjust="spacingAndGlyphs">Lets in only the people on your list. Its proof goes with every request.</text>
+<rect x="20" y="398" width="210" height="164" rx="10" class="new"/>
+<text x="36" y="425" class="tx" font-size="14" font-weight="600" textLength="86.1" lengthAdjust="spacingAndGlyphs">Linking page</text>
+<text x="36" y="447" class="qt" font-size="13" font-weight="400" textLength="135.3" lengthAdjust="spacingAndGlyphs">You paste two cookies</text>
+<text x="36" y="465" class="qt" font-size="13" font-weight="400" textLength="128.5" lengthAdjust="spacingAndGlyphs">once. It tries them on</text>
+<text x="36" y="483" class="qt" font-size="13" font-weight="400" textLength="116.2" lengthAdjust="spacingAndGlyphs">Yandex Eats before</text>
+<text x="36" y="501" class="qt" font-size="13" font-weight="400" textLength="111.9" lengthAdjust="spacingAndGlyphs">keeping them. You</text>
+<text x="36" y="519" class="qt" font-size="13" font-weight="400" textLength="122.9" lengthAdjust="spacingAndGlyphs">choose the address,</text>
+<text x="36" y="537" class="qt" font-size="13" font-weight="400" textLength="119.5" lengthAdjust="spacingAndGlyphs">the card and a limit.</text>
+<rect x="248" y="398" width="200" height="164" rx="10" class="new"/>
+<text x="264" y="425" class="tx" font-size="14" font-weight="600" textLength="64.3" lengthAdjust="spacingAndGlyphs">Shopping</text>
+<text x="264" y="447" class="qt" font-size="13" font-weight="400" textLength="139.7" lengthAdjust="spacingAndGlyphs">Finds stores, searches,</text>
+<text x="264" y="465" class="qt" font-size="13" font-weight="400" textLength="137.2" lengthAdjust="spacingAndGlyphs">reads a dish’s choices,</text>
+<text x="264" y="483" class="qt" font-size="13" font-weight="400" textLength="129.4" lengthAdjust="spacingAndGlyphs">and changes only the</text>
+<text x="264" y="501" class="qt" font-size="13" font-weight="400" textLength="145.8" lengthAdjust="spacingAndGlyphs">basket lines you named.</text>
+<rect x="486" y="398" width="298" height="164" rx="10" class="new"/>
+<text x="502" y="425" class="tx" font-size="14" font-weight="600" textLength="81.8" lengthAdjust="spacingAndGlyphs">Order guard</text>
+<text x="502" y="447" class="qt" font-size="13" font-weight="400" textLength="218.4" lengthAdjust="spacingAndGlyphs">Prices the order, then sends it once:</text>
+<text x="502" y="465" class="qt" font-size="13" font-weight="400" textLength="215.9" lengthAdjust="spacingAndGlyphs">only after your yes to that store and</text>
+<text x="502" y="483" class="qt" font-size="13" font-weight="400" textLength="216.1" lengthAdjust="spacingAndGlyphs">that total, within your limit, and with</text>
+<text x="502" y="501" class="qt" font-size="13" font-weight="400" textLength="141.2" lengthAdjust="spacingAndGlyphs">nothing changed since.</text>
+<rect x="20" y="622" width="210" height="138" rx="10" class="new"/>
+<text x="36" y="649" class="tx" font-size="14" font-weight="600" textLength="166" lengthAdjust="spacingAndGlyphs">Your account, encrypted</text>
+<text x="36" y="671" class="qt" font-size="13" font-weight="400" textLength="125" lengthAdjust="spacingAndGlyphs">The sign-in and your</text>
+<text x="36" y="689" class="qt" font-size="13" font-weight="400" textLength="117.7" lengthAdjust="spacingAndGlyphs">choices, a separate</text>
+<text x="36" y="707" class="qt" font-size="13" font-weight="400" textLength="124.8" lengthAdjust="spacingAndGlyphs">one for each person.</text>
+<text x="36" y="725" class="qt" font-size="13" font-weight="400" textLength="120.4" lengthAdjust="spacingAndGlyphs">Sent to Yandex Eats</text>
+<text x="36" y="743" class="qt" font-size="13" font-weight="400" textLength="109.9" lengthAdjust="spacingAndGlyphs">and nowhere else.</text>
+<rect x="570" y="622" width="214" height="138" rx="10" class="new"/>
+<text x="586" y="649" class="tx" font-size="14" font-weight="600" textLength="117.3" lengthAdjust="spacingAndGlyphs">Payment watcher</text>
+<text x="586" y="671" class="qt" font-size="13" font-weight="400" textLength="161.9" lengthAdjust="spacingAndGlyphs">Follows an order that waits</text>
+<text x="586" y="689" class="qt" font-size="13" font-weight="400" textLength="127.4" lengthAdjust="spacingAndGlyphs">for the bank until it is</text>
+<text x="586" y="707" class="qt" font-size="13" font-weight="400" textLength="164.1" lengthAdjust="spacingAndGlyphs">settled, also after a restart.</text>
+<rect x="300" y="872" width="514" height="80" rx="10" class="box"/>
+<text x="316" y="899" class="tx" font-size="14" font-weight="600" textLength="81.8" lengthAdjust="spacingAndGlyphs">Yandex Eats</text>
+<text x="316" y="921" class="qt" font-size="13" font-weight="400" textLength="241" lengthAdjust="spacingAndGlyphs">Its stores, your basket and its checkout.</text>
+<rect x="8" y="872" width="192" height="80" rx="10" class="box"/>
+<text x="24" y="899" class="tx" font-size="14" font-weight="600" textLength="67.5" lengthAdjust="spacingAndGlyphs">Your bank</text>
+<text x="24" y="921" class="qt" font-size="13" font-weight="400" textLength="143.2" lengthAdjust="spacingAndGlyphs">May ask you to approve</text>
+<text x="24" y="939" class="qt" font-size="13" font-weight="400" textLength="125.3" lengthAdjust="spacingAndGlyphs">a payment in its app.</text>
+<path d="M130 206 L130 264" class="ln"/>
+<path d="M125.5 258.5 L130 264 L134.5 258.5" class="ln"/>
+<path d="M130 326 L130 398" class="ln"/>
+<path d="M125.5 392.5 L130 398 L134.5 392.5" class="ln"/>
+<path d="M348 228 L348 264" class="ln"/>
+<path d="M343.5 258.5 L348 264 L352.5 258.5" class="ln"/>
+<path d="M348 264 L348 228" class="ln"/>
+<path d="M343.5 233.5 L348 228 L352.5 233.5" class="ln"/>
+<path d="M348 326 L348 398" class="ln"/>
+<path d="M343.5 392.5 L348 398 L352.5 392.5" class="ln"/>
+<path d="M348 398 L348 326" class="ln"/>
+<path d="M343.5 331.5 L348 326 L352.5 331.5" class="ln"/>
+<path d="M530 326 L530 398" class="ln"/>
+<path d="M525.5 392.5 L530 398 L534.5 392.5" class="ln"/>
+<text x="358" y="250" class="qt" font-size="12.5" font-weight="400" textLength="106.1" lengthAdjust="spacingAndGlyphs">requests, answers</text>
+<text x="140" y="240" class="qt" font-size="12.5" font-weight="400" textLength="97.5" lengthAdjust="spacingAndGlyphs">cookies, choices</text>
+<text x="140" y="346" class="qt" font-size="12.5" font-weight="400" textLength="97.5" lengthAdjust="spacingAndGlyphs">cookies, choices</text>
+<text x="358" y="346" class="qt" font-size="12.5" font-weight="400" textLength="106.1" lengthAdjust="spacingAndGlyphs">requests, answers</text>
+<text x="540" y="346" class="qt" font-size="12.5" font-weight="400" textLength="85.8" lengthAdjust="spacingAndGlyphs">order requests</text>
+<path d="M130 562 L130 622" class="ln"/>
+<path d="M125.5 616.5 L130 622 L134.5 616.5" class="ln"/>
+<text x="140" y="596" class="qt" font-size="12.5" font-weight="400" textLength="93" lengthAdjust="spacingAndGlyphs">sign-in, choices</text>
+<path d="M326 562 L326 872" class="ln"/>
+<path d="M321.5 866.5 L326 872 L330.5 866.5" class="ln"/>
+<path d="M370 872 L370 562" class="ln"/>
+<path d="M365.5 567.5 L370 562 L374.5 567.5" class="ln"/>
+<text x="316" y="684" class="qt" font-size="12.5" font-weight="400" text-anchor="end" textLength="56.6" lengthAdjust="spacingAndGlyphs">searches,</text>
+<text x="316" y="700" class="qt" font-size="12.5" font-weight="400" text-anchor="end" textLength="39.1" lengthAdjust="spacingAndGlyphs">basket</text>
+<text x="316" y="716" class="qt" font-size="12.5" font-weight="400" text-anchor="end" textLength="27" lengthAdjust="spacingAndGlyphs">lines</text>
+<text x="380" y="700" class="qt" font-size="12.5" font-weight="400" textLength="35.9" lengthAdjust="spacingAndGlyphs">prices</text>
+<path d="M526 562 L526 872" class="ln"/>
+<path d="M521.5 866.5 L526 872 L530.5 866.5" class="ln"/>
+<text x="516" y="692" class="qt" font-size="12.5" font-weight="400" text-anchor="end" textLength="59.4" lengthAdjust="spacingAndGlyphs">one order,</text>
+<text x="516" y="708" class="qt" font-size="12.5" font-weight="400" text-anchor="end" textLength="75.9" lengthAdjust="spacingAndGlyphs">one payment</text>
+<path d="M640 562 L640 622" class="ln"/>
+<path d="M635.5 616.5 L640 622 L644.5 616.5" class="ln"/>
+<text x="650" y="596" class="qt" font-size="12.5" font-weight="400" textLength="109.4" lengthAdjust="spacingAndGlyphs">an order that waits</text>
+<path d="M594 760 L594 872" class="ln"/>
+<path d="M589.5 866.5 L594 872 L598.5 866.5" class="ln"/>
+<path d="M594 872 L594 760" class="ln"/>
+<path d="M589.5 765.5 L594 760 L598.5 765.5" class="ln"/>
+<text x="603" y="820" class="qt" font-size="12.5" font-weight="400" textLength="55.6" lengthAdjust="spacingAndGlyphs">is it paid?</text>
+<path d="M676 760 L676 872" class="bad ln"/>
+<path d="M671.5 866.5 L676 872 L680.5 866.5" class="bad ln"/>
+<text x="686" y="800" class="badt" font-size="12" font-weight="400" textLength="106.4" lengthAdjust="spacingAndGlyphs">Not approved in 15</text>
+<text x="686" y="816" class="badt" font-size="12" font-weight="400" textLength="111.7" lengthAdjust="spacingAndGlyphs">minutes: the unpaid</text>
+<text x="686" y="832" class="badt" font-size="12" font-weight="400" textLength="122.2" lengthAdjust="spacingAndGlyphs">order is given up, and</text>
+<text x="686" y="848" class="badt" font-size="12" font-weight="400" textLength="84.9" lengthAdjust="spacingAndGlyphs">Claude says so</text>
+<path d="M300 912 L200 912" class="ln"/>
+<path d="M205.5 907.5 L200 912 L205.5 916.5" class="ln"/>
+<path d="M200 912 L300 912" class="ln"/>
+<path d="M294.5 907.5 L300 912 L294.5 916.5" class="ln"/>
+<text x="250" y="903" class="qt" font-size="12.5" font-weight="400" text-anchor="middle" textLength="50.2" lengthAdjust="spacingAndGlyphs">approval</text>
+<path d="M784 686 L804 686 Q812 686 812 678 L812 118 Q812 110 804 110 L448 110" class="ln"/>
+<path d="M453.5 105.5 L448 110 L453.5 114.5" class="ln"/>
+<path d="M706 398 L706 168 Q706 160 698 160 L448 160" class="bad ln"/>
+<path d="M453.5 155.5 L448 160 L453.5 164.5" class="bad ln"/>
+<path d="M640 398 L640 220 Q640 212 632 212 L448 212" class="bad ln"/>
+<path d="M453.5 207.5 L448 212 L453.5 216.5" class="bad ln"/>
+<text x="464" y="102" class="qt" font-size="12.5" font-weight="400" textLength="215.9" lengthAdjust="spacingAndGlyphs">What came of it: paid, or not ordered</text>
+<text x="464" y="137" class="badt" font-size="12" font-weight="400" textLength="220.2" lengthAdjust="spacingAndGlyphs">No clear answer: never sent again; that</text>
+<text x="464" y="153" class="badt" font-size="12" font-weight="400" textLength="212" lengthAdjust="spacingAndGlyphs">store is blocked until you have looked</text>
+<text x="464" y="189" class="badt" font-size="12" font-weight="400" textLength="163.8" lengthAdjust="spacingAndGlyphs">Over your limit, or something</text>
+<text x="464" y="205" class="badt" font-size="12" font-weight="400" textLength="139.2" lengthAdjust="spacingAndGlyphs">changed: nothing is sent</text>
+<text x="415" y="60" class="acc cap c0" font-size="13" text-anchor="middle" textLength="119.9" lengthAdjust="spacingAndGlyphs">Playing: fill a basket</text>
+<text x="415" y="60" class="acc cap c1" font-size="13" text-anchor="middle" textLength="206.8" lengthAdjust="spacingAndGlyphs">Playing: order, and your bank asks</text>
+<text x="415" y="60" class="acc cap c2" font-size="13" text-anchor="middle" textLength="155.8" lengthAdjust="spacingAndGlyphs">Playing: nobody approves</text>
+<rect x="248" y="86" width="200" height="142" rx="10" class="old glow g3"/>
+<circle r="5" class="dot d4"/>
+<rect x="20" y="264" width="546" height="62" rx="10" class="old glow g5"/>
+<circle r="5" class="dot d6"/>
+<rect x="248" y="398" width="200" height="164" rx="10" class="glow g7"/>
+<circle r="5" class="dot d8"/>
+<rect x="300" y="872" width="514" height="80" rx="10" class="old glow g9"/>
+<circle r="5" class="dot d10"/>
+<circle r="5" class="dot d11"/>
+<circle r="5" class="dot d12"/>
+<rect x="248" y="86" width="200" height="142" rx="10" class="old glow g13"/>
+<circle r="5" class="dot d14"/>
+<rect x="20" y="264" width="546" height="62" rx="10" class="old glow g15"/>
+<circle r="5" class="dot d16"/>
+<rect x="486" y="398" width="298" height="164" rx="10" class="glow g17"/>
+<circle r="5" class="dot d18"/>
+<rect x="300" y="872" width="514" height="80" rx="10" class="old glow g19"/>
+<circle r="5" class="dot d20"/>
+<circle r="5" class="dot d21"/>
+<rect x="8" y="872" width="192" height="80" rx="10" class="old glow g22"/>
+<rect x="570" y="622" width="214" height="138" rx="10" class="glow g23"/>
+<circle r="5" class="dot d24"/>
+<rect x="300" y="872" width="514" height="80" rx="10" class="old glow g25"/>
+<circle r="5" class="dot d26"/>
+<circle r="5" class="dot d27"/>
+<rect x="248" y="86" width="200" height="142" rx="10" class="old glow g28"/>
+<rect x="248" y="86" width="200" height="142" rx="10" class="old glow g29"/>
+<circle r="5" class="dot d30"/>
+<rect x="20" y="264" width="546" height="62" rx="10" class="old glow g31"/>
+<circle r="5" class="dot d32"/>
+<rect x="486" y="398" width="298" height="164" rx="10" class="glow g33"/>
+<circle r="5" class="dot d34"/>
+<rect x="300" y="872" width="514" height="80" rx="10" class="old glow g35"/>
+<circle r="5" class="dot d36"/>
+<circle r="5" class="dot d37"/>
+<rect x="8" y="872" width="192" height="80" rx="10" class="old glow g38"/>
+<rect x="570" y="622" width="214" height="138" rx="10" class="glow g39"/>
+<circle r="5" class="dotbad dot d40"/>
+<rect x="300" y="872" width="514" height="80" rx="10" class="old glow g41"/>
+<circle r="5" class="dot d42"/>
+<rect x="248" y="86" width="200" height="142" rx="10" class="old glow g43"/>
+<rect x="175.8" y="388" width="40.2" height="20" rx="10" class="tab"/>
+<text x="195.9" y="402.2" class="acc" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="393.8" y="388" width="40.2" height="20" rx="10" class="tab"/>
+<text x="413.9" y="402.2" class="acc" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="729.8" y="388" width="40.2" height="20" rx="10" class="tab"/>
+<text x="749.9" y="402.2" class="acc" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="175.8" y="612" width="40.2" height="20" rx="10" class="tab"/>
+<text x="195.9" y="626.2" class="acc" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="729.8" y="612" width="40.2" height="20" rx="10" class="tab"/>
+<text x="749.9" y="626.2" class="acc" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+</svg>
