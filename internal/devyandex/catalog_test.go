@@ -192,3 +192,22 @@ func TestAShopPictureIsServedAtItsHostsPath(t *testing.T) {
 		t.Errorf("a size Yandex has not = %d", status)
 	}
 }
+
+// The real menu has no sold-out choice to show, so none is offered at a price only to be refused.
+func TestNoChoiceOnTheMenuIsOneACartRefuses(t *testing.T) {
+	t.Parallel()
+	_, v := start(t)
+	var m menuAnswer
+	v.call("GET", "/api/v2/menu/retrieve/paper_lantern_north", "", &m)
+	for _, c := range m.Payload.Categories {
+		for _, d := range c.Items {
+			for _, g := range d.Groups {
+				for _, o := range g.Options {
+					if d.ID == 1003 && o.ID == 1323 {
+						t.Error("the sold-out cashews are on the menu")
+					}
+				}
+			}
+		}
+	}
+}

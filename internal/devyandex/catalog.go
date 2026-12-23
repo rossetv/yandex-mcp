@@ -284,7 +284,7 @@ func (s *Server) menu(c *call) (int, any) {
 		for _, g := range it.groups {
 			options := []any{}
 			for _, o := range g.options {
-				if !o.gone {
+				if !o.soldOut {
 					options = append(options, map[string]any{
 						"id": o.id, "name": o.name, "price": o.price, "decimalPrice": strconv.Itoa(o.price), "multiplier": o.max,
 					})
