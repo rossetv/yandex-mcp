@@ -151,3 +151,26 @@ func TestAChangeThatStopsPartwayStillAnswersForEachLine(t *testing.T) {
 		t.Errorf("%q %+v", got.said, out)
 	}
 }
+
+func TestAChangedOrRemovedLineSaysWhatItHeldBefore(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	added := addMilk(t, r, 3)
+	if was := added.Results[0].QuantityBefore; was != nil {
+		t.Errorf("an added line held %d before", *was)
+	}
+	line := added.Results[0].Line
+	for _, step := range []struct {
+		to, was int
+		said    string
+	}{
+		{1, 3, "CHANGED, the basket holds 1, before it held 3."},
+		{0, 1, "REMOVED, the basket holds 0, before it held 1."},
+	} {
+		out, got := ask[updateOut](t, r, "update_basket",
+			`{"store":"green_crate","lines":[{"line":"`+line+`","quantity":`+strconv.Itoa(step.to)+`}]}`)
+		if was := out.Results[0].QuantityBefore; was == nil || *was != step.was || !strings.Contains(got.said, step.said) {
+			t.Errorf("to %d: %q %s", step.to, got.said, got.raw)
+		}
+	}
+}

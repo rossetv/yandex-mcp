@@ -138,8 +138,9 @@ func registerCatalog(r *registry) {
 		"Names are usually Russian or Kazakh, so search in those words, and try again so before saying a store does not have something. "+
 		"It does not say what is sold by weight: the price of loose goods may be for a weight step, so look the item up with search_items before adding it. "+
 		"Prices leave out delivery, the service fee and the store's minimum, which only a basket shows. To compare whole costs, first say that this "+
-		"fills a basket at each store, and ask. Afterwards put back with update_basket only the lines you added or changed, to what they were; "+
-		"never use clear_baskets for that, as it also removes what was there before.",
+		"fills a basket at each store, and ask. Before filling, look with view_baskets and note what each store's basket holds: add beside it, "+
+		"never lower or replace what the person has; a store's total includes it, so say so or allow for it when comparing. Afterwards put back "+
+		"with update_basket only the lines you added or changed, to what they were; never use clear_baskets for that, as it also removes what was there before.",
 		searchAllStores)
 	registerItemImages(r)
 }

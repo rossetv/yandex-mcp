@@ -38,10 +38,12 @@ type lineResult struct {
 	Line   string      `json:"line,omitempty"`
 	Result shop.Result `json:"result"`
 	// Quantity is what the basket holds of the line; null when that is not known.
-	Quantity  *int           `json:"quantity"`
-	Options   []choiceOut    `json:"options,omitempty"`
-	Groups    []groupOut     `json:"option_groups,omitempty"` // the item's choices, when the line is refused over them
-	Untrusted lineResultText `json:"untrusted"`
+	Quantity *int `json:"quantity"`
+	// QuantityBefore is what a line that was changed or removed held, or may have been.
+	QuantityBefore *int           `json:"quantity_before,omitempty"`
+	Options        []choiceOut    `json:"options,omitempty"`
+	Groups         []groupOut     `json:"option_groups,omitempty"` // the item's choices, when the line is refused over them
+	Untrusted      lineResultText `json:"untrusted"`
 }
 
 type updateOut struct {
@@ -107,7 +109,8 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	unclear := false
 	for i, o := range got.Outcomes {
 		res := lineResult{ItemID: shortened(o.ItemID), Line: shortened(o.Line), Result: o.Result, Quantity: o.Quantity,
-			Untrusted: lineResultText{Name: shortened(o.Name), Reason: shortened(o.Reason), Words: shortened(o.Words)}}
+			QuantityBefore: o.Was,
+			Untrusted:      lineResultText{Name: shortened(o.Name), Reason: shortened(o.Reason), Words: shortened(o.Words)}}
 		if res.Options, err = renderChoices(o.Options); err != nil {
 			c.d.Log.Warn("mcp choices unshown", "cause", causeClass(err))
 		}
@@ -165,6 +168,9 @@ func outcomeSaid(i int, r lineResult) string {
 		said += ", how many the basket holds is unknown"
 	default:
 		said += fmt.Sprintf(", the basket holds %d", *r.Quantity)
+	}
+	if r.QuantityBefore != nil {
+		said += fmt.Sprintf(", before it held %d", *r.QuantityBefore)
 	}
 	return said + "."
 }

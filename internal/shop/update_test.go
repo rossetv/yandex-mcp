@@ -226,6 +226,16 @@ func TestAnOutcomeSaysWhatTheBasketHolds(t *testing.T) {
 			t.Error("two lines:", shown(got))
 		}
 	})
+	t.Run("an unclear change keeps what the line held", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		e.update(t, noodles, Line{ItemID: tea, Quantity: n(3)})
+		e.once("PUT", "/api/v1/cart/", http.StatusInternalServerError, false)
+		got := e.update(t, noodles, Line{ItemID: tea, Quantity: n(1)}).Outcomes[0]
+		if got.Result != Unclear || got.Was == nil || *got.Was != 3 {
+			t.Errorf("%+v", got)
+		}
+	})
 	t.Run("a basket that cannot be read afterwards", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t)

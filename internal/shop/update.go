@@ -47,11 +47,13 @@ type Outcome struct {
 	Line   string `json:"line,omitempty"`
 	Name   string `json:"name,omitempty"`
 	// Quantity is what the basket holds of the line, 0 when it has no such line, nil when that is not known.
-	Quantity *int     `json:"quantity"`
-	Options  []Choice `json:"options,omitempty"`
-	Result   Result   `json:"result"`
-	Reason   string   `json:"reason,omitempty"`
-	Words    string   `json:"yandex_says,omitempty"`
+	Quantity *int `json:"quantity"`
+	// Was is what the line held before a change or removal that went to Yandex, so that it can be put back.
+	Was     *int     `json:"quantity_before,omitempty"`
+	Options []Choice `json:"options,omitempty"`
+	Result  Result   `json:"result"`
+	Reason  string   `json:"reason,omitempty"`
+	Words   string   `json:"yandex_says,omitempty"`
 	// Groups are the item's choices, given when a line is refused over them.
 	Groups []yandex.OptionGroup `json:"option_groups,omitempty"`
 }
@@ -248,6 +250,9 @@ func (u *update) write(ctx context.Context, token string, have **yandex.Cart) er
 // settle concludes a line from the basket as it was last read.
 func (u *update) settle(l *lineState) {
 	p := l.plan
+	if p != nil && p.sent && p.lineID != "" {
+		l.out.Was = &p.was
+	}
 	switch {
 	case p == nil || !p.sent:
 		l.conclude(Refused, notDone)
