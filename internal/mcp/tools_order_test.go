@@ -63,6 +63,29 @@ func (r *shopRig) fill(t *testing.T, email string) {
 	}
 }
 
+// listed gives each tool's description.
+func (r *shopRig) listed(t *testing.T) map[string]string {
+	t.Helper()
+	srv := newServer(r.d, sdk.NewSchemaCache(), []func(*registry){registerOrder})
+	ct, st := sdk.NewInMemoryTransports()
+	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "t", Version: "1"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, tool := range list.Tools {
+		out[tool.Name] = tool.Description
+	}
+	return out
+}
+
 func decode[T any](t *testing.T, got reply) T {
 	t.Helper()
 	var out T
@@ -510,4 +533,78 @@ func TestAnOrderBeingGivenUpIsNotToBeApprovedAndGivesNoLink(t *testing.T) {
 	if out.VerifyLink != "" || strings.Contains(said, "banking app should show") {
 		t.Errorf("%q %q", out.VerifyLink, said)
 	}
+}
+
+func TestOrderToolsSayThatTheSignInIsGone(t *testing.T) {
+	t.Parallel()
+	for state, words := range map[accounts.State][2]string{
+		accounts.Expired:   {"sign-in has expired", "The Yandex sign-in has ended"},
+		accounts.NotLinked: {"Link your Yandex account", "No Yandex account is linked now"},
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+			r := orderRig(t)
+			r.fill(t, ann)
+			q := r.prepare(t, ann, grocer)
+			store, id := r.d.Accounts.(testAccounts).store, r.d.IDs.AccountID(ann)
+			err := store.Update(id, func(rec *accounts.Record) error {
+				rec.State, rec.Settings.Ordering = state, false
+				rec.Attempts = []accounts.Attempt{{Key: accounts.AttemptKey("used"), State: accounts.AttemptUnknown, Store: north,
+					StartedAt: time.Now().Add(-time.Hour), Total: yandex.Money{Amount: 100, Currency: "KZT"}}}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, args := range map[string]string{
+				"set_order_limit": `{"amount":"5","currency":"KZT"}`,
+				"prepare_order":   `{"store":"green_crate"}`,
+				"place_order":     placeArgs(q, q.Total.Amount),
+			} {
+				if got := r.tool(t, ann, name, args); !got.isError || !strings.Contains(got.said, words[0]) {
+					t.Errorf("%s: %s", name, got.said)
+				}
+			}
+			if rec, err := store.Get(id); err != nil || rec.Settings.Limit.Amount != 10000000 {
+				t.Errorf("limit %+v %v", rec.Settings.Limit, err)
+			}
+			used := `{"code":"used","store":"` + north + `","total":{"amount":"1","currency":"KZT"}}`
+			if got := r.tool(t, ann, "place_order", used); decode[orderOut](t, got).Status != order.StatusUnknown {
+				t.Errorf("a used code: %s", got.said)
+			}
+			check := r.tool(t, ann, "check_payment", `{}`)
+			done := r.tool(t, ann, "resolve_order", `{"store":"`+north+`","outcome":"ordered","evidence":"a receipt"}`)
+			for _, got := range []reply{check, done} {
+				decode[orderOut](t, got)
+				wantAll(t, got.said, words[1], "link")
+			}
+		})
+	}
+}
+
+func TestClaudeIsToldToShowWhatIsInTheOrderBeforeAskingForTheYes(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.fill(t, ann)
+	got := r.tool(t, ann, "prepare_order", `{"store":"green_crate"}`)
+	next := decode[prepareOut](t, got).Next
+	list := r.listed(t)
+	for _, told := range []string{got.said, next, list["prepare_order"]} {
+		wantAll(t, told, "every line with its choices and quantity", "every charge", "delivery time")
+	}
+	wantAll(t, instructionsFor(true), "its lines, charges, time and total")
+}
+
+func TestWhatAStoreWroteOfARefusedBasketIsMarkedUntrusted(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	added := decode[updateOut](t, r.tool(t, ann, "update_basket", bowl("")))
+	choice := added.Basket.Lines[0].Options[0].Untrusted.Name
+	r.yandex.SellOutOption(north, "1003", 1311)
+	got := r.tool(t, ann, "prepare_order", `{"store":"`+north+`"}`)
+	if !got.isError || choice == "" {
+		t.Fatalf("%q %s", choice, got.said)
+	}
+	wantAll(t, got.said, "item 1003", "cannot be had", "untrusted part")
+	wantUnmarked(t, got, choice)
 }

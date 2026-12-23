@@ -28,6 +28,7 @@ type Orders interface {
 	CheckPayment(ctx context.Context, account string) (order.Result, error)
 	Resolve(ctx context.Context, account, store string, ordered bool, evidence string) (order.Result, error)
 	Unclear(ctx context.Context, account string, ids ...string) (map[string]string, error)
+	Linked(ctx context.Context, account string) error
 }
 
 // AccountIDs derives an account id from an email, the way the account store does (vault.Vault does).

@@ -16,7 +16,7 @@ const orderingInstructions = `
 
 Ordering (prepare_order, place_order, check_payment, resolve_order):
 - Each person turns ordering on and sets a per-order limit themselves; if an answer says it is off, tell them.
-- Order only when asked, and never without agreement to the exact store and total from prepare_order; if anything changed, prepare and ask again. It spends real money: never order twice for one request.
+- Order only when asked, and never without agreement to the exact store and total from prepare_order; if anything changed, prepare and ask again. First show its lines, charges, time and total. It spends real money: never order twice for one request.
 - Say what Yandex asks to be acknowledged; asking to order covers it.
 - When the bank asks for approval, tell the person, wait, and use check_payment. Never open Yandex's checkout while an order waits for the bank.
 - If an order is unclear, do not order again; settle it with resolve_order.`

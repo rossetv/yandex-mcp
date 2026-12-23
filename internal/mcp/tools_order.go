@@ -22,7 +22,8 @@ func registerOrder(r *registry) {
 			"the expected delivery, what Yandex Eats requires the person to acknowledge, and a short-lived single-use code. It orders nothing. "+
 			"Delivery is the standard speed unless faster is true, only when the person asked for it. "+
 			"WARNING: the next step, place_order, creates a REAL order paid with REAL MONEY. Before calling place_order you MUST show the person "+
-			"the store and the total, mention the acknowledgements, and get their clear yes to exactly that store and total. "+
+			"every line with its choices and quantity, every charge, the delivery time, the store and the total, mention the "+
+			"acknowledgements, and only then ask for their clear yes to exactly that store and total. "+
 			"If it refuses, tell the person why and do what the answer says next.",
 		false, prepareOrder)
 	writeTool(r, "place_order",
@@ -110,7 +111,11 @@ func orderRefusal(err error, site string) error {
 	}
 	if ok ||
 		errors.Is(err, order.ErrUnknown) || errors.Is(err, order.ErrMismatch) || errors.Is(err, order.ErrChanged) {
-		return refuse("%s", strings.TrimPrefix(err.Error(), "order: "))
+		said := strings.TrimPrefix(err.Error(), "order: ")
+		if ok && ref.Quoted != "" {
+			return refusal{msg: said + " What Yandex Eats or the store wrote of it is in the untrusted part.", quoted: shortened(ref.Quoted)}
+		}
+		return refuse("%s", said)
 	}
 	return err
 }
@@ -177,7 +182,8 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 	out := prepareOut{
 		Code: q.Code, Expires: q.Expires.UTC().Format(time.RFC3339), Store: q.Store, Total: total,
 		Speed: q.Offer.Speed, Bill: bill, Earlier: q.Earlier,
-		Next: "Show the person the store, the total and the acknowledgements, and place_order only if they say yes to that store and total. " +
+		Next: "Show the person every line with its choices and quantity, every charge, the delivery time, the store, the total and the " +
+			"acknowledgements. Then ask, and place_order only if they say yes to that store and total. " +
 			"Placing gives the acknowledgements because they told you to order.",
 		Untrusted: prepareText{Store: shortened(q.StoreName), Card: shortened(q.Offer.CardLabel), Address: shortened(q.Address.Title)},
 	}
@@ -209,7 +215,8 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 		out.Next += " " + holdNote
 	}
 	said += " Code " + q.Code + " (store " + q.Store + ") works once until " + out.Expires +
-		". Nothing is ordered yet: place_order creates a REAL order paid with REAL MONEY, so get the person's yes to this store and total first."
+		". Nothing is ordered yet: place_order creates a REAL order paid with REAL MONEY, so first show the person every line with its " +
+		"choices and quantity, every charge, the delivery time and the total, then get their yes to this store and total."
 	if q.Earlier != "" {
 		said = q.Earlier + " " + said
 	}
@@ -322,7 +329,18 @@ func checkPayment(ctx context.Context, c *Call, _ struct{}) (any, string, error)
 	if res.Status == order.StatusPlaced || res.Status == order.StatusNotOrdered {
 		said += " This is the last one on record: a later place_order may have sent nothing, so it may not be the one just asked about."
 	}
-	return out, said, err
+	return out, said + signInGone(ctx, c), err
+}
+
+// signInGone adds to an answer given from the record that the person has to link again.
+func signInGone(ctx context.Context, c *Call) string {
+	switch err := c.d.Orders.Linked(ctx, c.ID); {
+	case errors.Is(err, accounts.ErrExpired):
+		return " The Yandex sign-in has ended: link the Yandex account again " + linkHow(c.d.Site) + "."
+	case errors.Is(err, accounts.ErrNotLinked):
+		return " No Yandex account is linked now: link it again " + linkHow(c.d.Site) + "."
+	}
+	return ""
 }
 
 type resolveIn struct {
@@ -349,7 +367,7 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 		return nil, "", lostRecord(orderRefusal(err, c.d.Site), c.d.Site, "This call recorded nothing, and the order "+lookFirst)
 	}
 	out, said, err := resultAnswer(res)
-	return out, said + " Nothing was ordered or paid by this call.", err
+	return out, said + " Nothing was ordered or paid by this call." + signInGone(ctx, c), err
 }
 
 type limitIn struct {
@@ -363,6 +381,10 @@ type limitOut struct {
 }
 
 func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error) {
+	// The limit is what Claude may spend under a sign-in: with none, nothing is changed or promised.
+	if err := c.d.Orders.Linked(ctx, c.ID); err != nil {
+		return nil, "", err
+	}
 	cur := strings.ToUpper(strings.TrimSpace(in.Currency))
 	amount, ok := website.ParseAmount(in.Amount, cur)
 	m := yandex.Money{Amount: amount, Currency: cur}

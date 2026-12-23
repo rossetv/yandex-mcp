@@ -72,11 +72,15 @@ func storeLink(host string, s yandex.Store) string {
 }
 
 // refusal is a plain sentence for Claude, written by a tool.
-type refusal struct{ msg string }
+type refusal struct {
+	msg string
+	// quoted is what Yandex Eats or a store wrote about it, for the untrusted part.
+	quoted string
+}
 
 func (e refusal) Error() string { return e.msg }
 
-func refuse(format string, a ...any) error { return refusal{fmt.Sprintf(format, a...)} }
+func refuse(format string, a ...any) error { return refusal{msg: fmt.Sprintf(format, a...)} }
 
 // problemText turns an error into a sentence that holds no Yandex Eats body, cookie, URL, coordinate or address.
 func problemText(err error, site string) string {
@@ -135,8 +139,12 @@ func problemText(err error, site string) string {
 // nothingOrdered speaks for the failed call alone: an earlier order at the store may not have been looked at.
 const nothingOrdered = "This call ordered nothing."
 
-// stepReason is what Yandex Eats wrote when it refused a request made to price or place an order, or "".
+// stepReason is what Yandex Eats or a store wrote of why an order was not prepared, placed or recorded, or "".
 func stepReason(err error) string {
+	var ref refusal
+	if errors.As(err, &ref) {
+		return ref.quoted
+	}
 	var at *order.StepError
 	var st *yandex.StatusError
 	if !errors.As(err, &at) || !errors.As(err, &st) {
