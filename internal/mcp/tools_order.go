@@ -35,8 +35,8 @@ func registerOrder(r *registry) {
 			"with resolve_order. A code that was used already orders nothing more.",
 		true, placeOrder)
 	readTool(r, "check_payment",
-		"Tells what became of the order that waits for the bank, waiting a little for it to change, or else of the last order settled in the "+
-			"past day. It only looks: it never orders, pays or cancels. Use it after place_order answers waiting_for_bank, and whenever you are "+
+		"Tells what became of the order that waits for the bank, waiting a little for it to change, or else of one that is unclear or "+
+			"was settled in the past day. It only looks: it never orders, pays or cancels. Use it after place_order answers waiting_for_bank, and whenever you are "+
 			"not sure what became of place_order.",
 		checkPayment)
 	writeTool(r, "resolve_order",
