@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/rossetv/yandex-mcp/internal/shop"
@@ -116,6 +117,9 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		out.Results[i] = res
 		unclear = unclear || o.Result == shop.Unclear
 		said += " " + outcomeSaid(i, res)
+		if o.Result == shop.Added || o.Result == shop.Changed {
+			said += linePrice(out.Basket, o.Line)
+		}
 	}
 	if unclear {
 		said += " An unclear change may or may not be made: do not say it is done, and look with view_baskets before sending it again."
@@ -124,7 +128,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	case b == nil:
 		said += " The basket could not be read or shown, so look with view_baskets before changing anything again."
 	case b.Total != nil:
-		said += " Yandex Eats' total is " + b.Total.String() + "." + warned(*b)
+		said += " Yandex Eats' whole basket comes to " + b.Total.String() + ", with delivery and fees." + warned(*b)
 	default:
 		said += " The basket is empty."
 	}
@@ -133,6 +137,19 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		said += " The call stopped partway: " + out.Problem
 	}
 	return out, said, nil
+}
+
+// linePrice says what one line of the basket costs, so that the whole total is not taken for it. The line is
+// named by its place in the basket, since its name is the store's words.
+func linePrice(b *basketView, line string) string {
+	if b == nil {
+		return ""
+	}
+	i := slices.IndexFunc(b.Lines, func(l lineView) bool { return l.ID == line })
+	if i < 0 {
+		return ""
+	}
+	return fmt.Sprintf(" Line %d of basket.lines, with its choices, comes to %s.", i+1, b.Lines[i].Total)
 }
 
 // outcomeSaid words one line's result with no text of the store's.

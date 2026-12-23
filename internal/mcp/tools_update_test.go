@@ -72,6 +72,26 @@ func TestADishesChoicesAreChangedOnItsOwnLineAndOtherChoicesMakeAnotherLine(t *t
 	wantUnmarked(t, got, "Build your bowl", "Peanut")
 }
 
+func TestEachLineAddedOrChangedIsToldWithItsOwnPriceApartFromTheWholeTotal(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	ask[updateOut](t, r, "update_basket", bowl(""))
+	out, got := ask[updateOut](t, r, "update_basket", bowl(`,{"group":"1032","option":"1321","count":2}`))
+	line := out.Basket.Lines[1]
+	if line.Total.Amount == out.Basket.Lines[0].Total.Amount || line.Total.Amount == out.Basket.Total.Amount {
+		t.Fatalf("the prices do not tell the lines apart: %+v", out.Basket)
+	}
+	for _, want := range []string{
+		"Line 2 of basket.lines, with its choices, comes to " + line.Total.String() + ".",
+		"whole basket comes to " + out.Basket.Total.String() + ", with delivery and fees.",
+	} {
+		if !strings.Contains(got.said, want) {
+			t.Errorf("said lacks %q: %q", want, got.said)
+		}
+	}
+	wantUnmarked(t, got, "Build your bowl")
+}
+
 func TestAnUnclearChangeIsNeverToldAsDoneAndAnUnknownQuantityIsNotZero(t *testing.T) {
 	t.Parallel()
 	r := newShopRig(t)
