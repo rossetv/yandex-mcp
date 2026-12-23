@@ -251,7 +251,6 @@ func serve(ctx context.Context, stop context.CancelFunc, app *wire.App, siteLn, 
 	return err
 }
 
-// health asks the running server, for the image's health check, which has no shell to do it with.
 // closeOrders stops following orders, within what time the stop has left.
 func closeOrders(ctx context.Context, app *wire.App) {
 	if app.Close(ctx) != nil {
@@ -259,6 +258,7 @@ func closeOrders(ctx context.Context, app *wire.App) {
 	}
 }
 
+// health asks the running server, for the image's health check, which has no shell to do it with.
 func health(ctx context.Context, address string) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
