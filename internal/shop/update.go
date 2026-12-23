@@ -193,6 +193,13 @@ func (u *update) run(ctx context.Context, token string) error {
 		return err
 	}
 	u.plan(cart)
+	// Asked before a change: a line given other choices is remembered anew, and its old price forgotten.
+	repricedAs := map[string]string{}
+	for _, l := range cart.Lines {
+		if said := repriced(l, firstSeen(u.c, token, cart, l)); said != "" {
+			repricedAs[l.ID] = said
+		}
+	}
 
 	// have is nil when the basket has to be read again.
 	have := &cart
@@ -220,6 +227,11 @@ func (u *update) run(ctx context.Context, token string) error {
 			return err
 		}
 		return nil
+	}
+	for i, check := range bill.Checks {
+		if said := repricedAs[check.Line]; said != "" && !slices.Contains(check.Warnings, said) {
+			bill.Checks[i].Warnings = append(check.Warnings, said)
+		}
 	}
 	u.bill = &bill
 	return nil

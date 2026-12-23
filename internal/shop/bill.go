@@ -172,9 +172,8 @@ func (m menu) check(l yandex.CartLine, first yandex.Money) Check {
 		out.Unavailable = true
 		out.Warnings = append(out.Warnings, fmt.Sprintf(format, args...))
 	}
-	if now := linePrice(l); now != first {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("its price has changed since it was first seen in this basket: it was %s and is %s now",
-			moneyText(first), moneyText(now)))
+	if said := repriced(l, first); said != "" {
+		out.Warnings = append(out.Warnings, said)
 	}
 	switch {
 	case gone:
@@ -214,6 +213,16 @@ func (m menu) check(l yandex.CartLine, first yandex.Money) Check {
 			fmt.Sprintf("it cost %s when it was searched and costs %s in the basket now", moneyText(now), moneyText(was)))
 	}
 	return out
+}
+
+// repriced says that a line no longer costs what it did when first seen, or "".
+func repriced(l yandex.CartLine, first yandex.Money) string {
+	now := linePrice(l)
+	if now == first {
+		return ""
+	}
+	return fmt.Sprintf("its price has changed since it was first seen in this basket: it was %s and is %s now",
+		moneyText(first), moneyText(now))
 }
 
 func soldOut(it yandex.Item) bool { return it.InStock != nil && *it.InStock == 0 }

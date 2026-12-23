@@ -141,3 +141,14 @@ func TestTheStoresMinimumIsHeldAgainstTheGoodsAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestAPriceThatMovedIsSaidByTheChangeOfChoicesThatFollows(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	id := e.update(t, noodles, Line{ItemID: bowl, Options: pNori}).Outcomes[0].Line
+	e.dev.SetPrice(noodles, bowl, 9000)
+	out := e.update(t, noodles, Line{Line: id, Options: pSoy})
+	if got := priceWords(*out.Bill); len(got) == 0 || !strings.Contains(got[0], "changed since it was first seen") {
+		t.Errorf("%q", got)
+	}
+}
