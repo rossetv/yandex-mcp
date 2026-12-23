@@ -94,6 +94,14 @@ func TestTheStateControlShowsThePagesFourStates(t *testing.T) {
 	}
 }
 
+func TestTheWaitingPageNamesTheCardOfTheOrder(t *testing.T) {
+	srv := start(t, true)
+	post(t, srv.URL+"/dev/state", "to=waiting", nil)
+	if _, page := do(t, "GET", srv.URL+"/", ""); !strings.Contains(page, "Card •• 0001") {
+		t.Error("the waiting page names no card")
+	}
+}
+
 func TestTheStoresAreTheMadeUpOnesAndTheirLinksResolveNowhere(t *testing.T) {
 	srv := start(t, false)
 	code, body := do(t, "POST", srv.URL+"/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find_stores","arguments":{}}}`)

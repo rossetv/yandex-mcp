@@ -217,7 +217,7 @@ func setState(ctx context.Context, app *wire.App, id, to string) error {
 	if err := app.Store.Update(id, func(r *accounts.Record) error {
 		r.Settings.Ordering, r.Settings.Limit = true, &yandex.Money{Amount: 1000000, Currency: "KZT"}
 		return accounts.BeginAttempt(r, accounts.Attempt{Key: "dev", Store: store, StoreName: "Green Crate Market",
-			Total: total, StartedAt: now, Login: r.LoginKey})
+			Total: total, CardLabel: "Card •• 0001", StartedAt: now, Login: r.LoginKey})
 	}); err != nil {
 		return err
 	}
