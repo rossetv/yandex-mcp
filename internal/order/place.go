@@ -79,6 +79,8 @@ type Result struct {
 	Reused bool
 	// BasketLeft is set on a placed order whose basket is not known to be gone.
 	BasketLeft bool
+	// expected is when Yandex Eats expected delivery as the order was sent, for the answer to Place.
+	expected string
 	// unrecorded is set when the record does not have what the result says, so is not to be asked again.
 	unrecorded bool
 }
@@ -425,12 +427,19 @@ func linked(rec accounts.Record) error {
 // means that this call sent nothing. A waiting order is waited for up to PlaceWait.
 func (p *Placer) Place(ctx context.Context, account, code, store string, total yandex.Money) (Result, error) {
 	res, err := p.place(ctx, account, code, store, total)
-	if err != nil || res.Status != StatusWaiting && res.Status != StatusPlaced || res.Reused || res.unrecorded {
+	if err != nil || res.Status != StatusWaiting && res.Status != StatusPlaced || res.Reused {
 		return res, err
 	}
-	key := accounts.AttemptKey(code)
-	if a, err := p.await(ctx, account, key, orDefault(p.PlaceWait, DefaultPlaceWait)); err == nil {
-		res = p.fromAttempt(account, a)
+	expected := res.expected
+	if !res.unrecorded {
+		key := accounts.AttemptKey(code)
+		if a, err := p.await(ctx, account, key, orDefault(p.PlaceWait, DefaultPlaceWait)); err == nil {
+			res = p.fromAttempt(account, a)
+		}
+	}
+	// The person agreed to the time prepared, which may no longer hold.
+	if expected != "" && (res.Status == StatusWaiting || res.Status == StatusPlaced) {
+		res.Notes = append(res.Notes, expected)
 	}
 	return res, nil
 }
@@ -507,6 +516,9 @@ func (p *Placer) place(ctx context.Context, account, code, store string, total y
 		defer cancel()
 		nr, err := c.PlaceOrder(send, token, store, addr, fresh.Offer)
 		res = p.sent(account, key, taken.Quote, nr, started, err)
+		if o := fresh.Offer; o.EtaMax > 0 {
+			res.expected = fmt.Sprintf("As the order was sent, Yandex Eats expected delivery in %d-%d minutes: tell the person.", o.EtaMin, o.EtaMax)
+		}
 		// The session looks into a refused sign-in; what the order came to is already decided.
 		return err
 	})
