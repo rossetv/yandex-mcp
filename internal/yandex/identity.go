@@ -118,6 +118,8 @@ func setIfAny(h http.Header, name, value string) {
 // adds a cookie.
 func (c *Client) SetBrowserHeaders(ctx context.Context, h http.Header) {
 	c.setBrowser(h, c.identity(ctx), "image", "no-cors", "cross-site")
+	// A browser lists AVIF first; it is left out because a picture in it could not be decoded here.
+	h.Set("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
 }
 
 // A client session ends after an hour without a call, and in any case after six.
