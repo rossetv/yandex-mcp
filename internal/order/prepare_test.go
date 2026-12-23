@@ -111,9 +111,20 @@ func TestABasketUnderTheMinimumIsToldTheAmountMissing(t *testing.T) {
 	_, err := e.p.Prepare(ctx, person, noodles, false)
 	refused(t, err, "not prepared", "this store's minimum is "+moneyText(kzt(2000)), "more is needed")
 	var r *Refusal
-	if !errors.As(err, &r) || strings.Contains(r.Advice, "try later") || e.p.Preparer.Quotes.Len() != 0 {
+	if !errors.As(err, &r) || !strings.Contains(r.Quoted, "more") || !strings.Contains(r.Advice, "ask what they want to add") || e.p.Preparer.Quotes.Len() != 0 {
 		t.Fatalf("%+v, %d codes", r, e.p.Preparer.Quotes.Len())
 	}
+}
+
+// Which sum Yandex counts towards the minimum is not known, so only its violation refuses.
+func TestABasketUnderTheMinimumThatYandexDoesNotObjectToIsPrepared(t *testing.T) {
+	e := newEnv(t)
+	e.add(noodles, tea, 1)
+	e.rewrite("/eats/v1/cart/v2/full-carts", func(body string) string {
+		return strings.Replace(body, `"violated_constraints"`, `"ignored"`, 1)
+	})
+	_, err := e.p.Prepare(ctx, person, noodles, false)
+	must(t, err)
 }
 
 func TestTheLimitCountsWhatTheBankIsToHold(t *testing.T) {

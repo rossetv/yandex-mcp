@@ -172,10 +172,12 @@ func (p *Preparer) build(ctx context.Context, token, account, store string, spee
 			q.Acknowledgments = append(q.Acknowledgments, l.Name+": age-restricted, so the courier may ask for a document")
 		}
 	}
-	if s := bill.BelowMinimum(); s != "" {
-		return Quote{}, &Refusal{Reason: s, Quoted: strings.Join(cart.Violations, "; "), Advice: "Tell the person, and add to the basket with update_basket."}
-	}
 	if len(cart.Violations) > 0 {
+		// Which sum Yandex counts towards a minimum is not known, so the amount missing alone refuses nothing.
+		if s := bill.BelowMinimum(); s != "" {
+			return Quote{}, &Refusal{Reason: s, Quoted: strings.Join(cart.Violations, "; "),
+				Advice: "Tell the person, and ask what they want to add."}
+		}
 		return Quote{}, &Refusal{Reason: "Yandex Eats does not take this basket now", Quoted: strings.Join(cart.Violations, "; "),
 			Advice: "Tell the person, and change the basket or try later."}
 	}
