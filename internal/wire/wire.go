@@ -1,5 +1,3 @@
-//go:build unported
-
 // Package wire builds the parts of the server and joins them, for both programs that run it: the real one
 // and the development one. It reads no environment: the caller hands it the settings.
 package wire
@@ -20,20 +18,17 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/config"
 	"github.com/rossetv/yandex-mcp/internal/images"
 	"github.com/rossetv/yandex-mcp/internal/mcp"
-	"github.com/rossetv/yandex-mcp/internal/order"
 	"github.com/rossetv/yandex-mcp/internal/shop"
 	"github.com/rossetv/yandex-mcp/internal/site"
 	"github.com/rossetv/yandex-mcp/internal/vault"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 // Options are what a program adds to the settings.
 type Options struct {
 	Log *slog.Logger
-	// Yandex Eats options come after the ones New sets, so they win: use them to point the hosts at a pretend Yandex Eats.
-	Wolt []wolt.Option
-	// Stop is closed when the server begins to stop, after which no order is begun.
-	Stop <-chan struct{}
+	// Yandex options come after the ones New sets, so they win: use them to point the client at a made-up Yandex.
+	Yandex []yandex.ClientOption
 	// Pictures, when set, replaces the transport item pictures are fetched over.
 	Pictures http.RoundTripper
 }
@@ -44,7 +39,7 @@ type App struct {
 	Log      *slog.Logger
 	Vault    *vault.Vault
 	Store    *accounts.Store
-	Client   *wolt.Client // the one shared client, on the real clock
+	Client   *yandex.Client // the one shared client, on the real clock
 	Sessions *accounts.Sessions
 	Images   *images.Fetcher
 	Deps     *mcp.Deps
@@ -65,11 +60,11 @@ func New(cfg config.Config, o Options) (*App, error) {
 	if err := writable(cfg.DataDir); err != nil {
 		return nil, fmt.Errorf("the data folder that YANDEX_MCP_DATA_DIR names cannot be written: %w", err)
 	}
-	opts := []wolt.Option{wolt.WithLanguage(cfg.Language), wolt.WithClientVersion(cfg.ClientVersion)}
+	opts := []yandex.ClientOption{yandex.WithLanguage(cfg.Language), yandex.WithAppVersion(cfg.AppVersion)}
 	if cfg.Ordering {
-		opts = append(opts, wolt.WithOrdering())
+		opts = append(opts, yandex.WithOrdering())
 	}
-	client := wolt.New(append(opts, o.Wolt...)...)
+	client := yandex.New(cfg.Host, append(opts, o.Yandex...)...)
 	store := accounts.New(v, cfg.DataDir, cfg.MaxAccounts)
 	bad, err := store.Unreadable()
 	if err != nil {
@@ -83,39 +78,31 @@ func New(cfg config.Config, o Options) (*App, error) {
 		log.Error("account records cannot be opened with this key (it is not the one they were made with, or the files are damaged); they are left out of the account cap; an order in them may have gone through, so nobody can turn ordering on until a day after their last save; if the key was changed on purpose, delete the files by hand after that day, not before, otherwise put the right key back and they open again",
 			"count", len(bad), "accounts", short)
 	}
-	sessions := accounts.NewSessions(store, client, accounts.Config{IdleAfter: cfg.IdleAfter, PurgeAfter: cfg.PurgeAfter, Log: log,
+	sessions := accounts.NewSessions(store, client, accounts.Config{PurgeAfter: cfg.PurgeAfter, Log: log,
 		// Only the stdio server's own setting turns local ordering on or off, so a link must not.
 		KeepOrdering: cfg.Mode == config.Local})
 
 	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{Transport: o.Pictures, Headers: client.SetBrowserHeaders})}
-	acc := settingsOver{sessions, store}
 	a.Deps = &mcp.Deps{
-		Accounts: acc,
-		Wolt:     client,
-		Shop:     shopOver{client},
+		Accounts: sessions,
 		Pictures: a.Images,
 		IDs:      v,
 		Site:     cfg.Site,
-		Language: cfg.Language,
+		Host:     cfg.Host,
 		Ordering: cfg.Ordering,
 		Log:      log,
-
-		OrderingHeld: store.OrderingHeld,
 	}
 	if cfg.Ordering {
 		// An order request that was being sent when the last process stopped may have gone out: it is unknown now.
 		if err := store.MarkStaleSending(time.Now()); err != nil {
 			return nil, fmt.Errorf("the orders being sent at the last stop could not be recorded as unclear: %w", accounts.Pathless(err))
 		}
-		a.Deps.Orders = newOrders(cfg, acc, client, store, o.Stop)
-	} else {
-		// Without a way to Yandex Eats, all this can do is warn of the orders on record: nothing can be priced or sent.
-		a.Deps.Orders = orders{Placer: &order.Placer{Attempts: store, OrderingOff: true}}
 	}
 	if cfg.Mode == config.Web {
 		check := access.New(cfg.Team, map[access.Part]string{access.Site: cfg.AudienceSite, access.MCP: cfg.AudienceMCP})
 		a.Deps.Check = check
-		s, err := site.New(site.Config{URL: cfg.Site, Ordering: cfg.Ordering, Language: cfg.Language}, check, v, store, choicesOver{sessions}, log)
+		s, err := site.New(site.Config{URL: cfg.Site, Host: cfg.Host, Ordering: cfg.Ordering,
+			Cards: func(r accounts.Record) accounts.CardList { return shop.Cards(sessions, r.ID) }}, check, v, store, sessions, log)
 		if err != nil {
 			return nil, err
 		}
@@ -173,66 +160,3 @@ func (a *App) Health() http.Handler {
 
 // Run keeps the Yandex sessions alive until ctx ends, and returns when it has.
 func (a *App) Run(ctx context.Context) { a.Sessions.Run(ctx) }
-
-// settingsOver adds the two methods *accounts.Sessions lacks to what mcp.Accounts asks.
-type settingsOver struct {
-	*accounts.Sessions
-	store *accounts.Store
-}
-
-func (s settingsOver) Settings(_ context.Context, id string) (accounts.Settings, error) {
-	r, err := s.store.Get(id)
-	return r.Settings, err
-}
-
-func (s settingsOver) SetLimit(_ context.Context, id string, limit wolt.Money) error {
-	if err := accounts.ValidateLimit(limit); err != nil {
-		return err
-	}
-	return s.store.Update(id, func(r *accounts.Record) error {
-		r.Settings.Limit = &limit
-		return nil
-	})
-}
-
-// orders is mcp.Orders: one preparer and one placer sharing the process's quotes.
-type orders struct {
-	*order.Preparer
-	*order.Placer
-}
-
-func newOrders(cfg config.Config, acc settingsOver, c *wolt.Client, store *accounts.Store, stop <-chan struct{}) orders {
-	quotes := &order.Quotes{TTL: cfg.QuoteTTL}
-	prep := &order.Preparer{Accounts: acc, Wolt: c, Shop: shopOver{c}, Quotes: quotes}
-	return orders{prep, &order.Placer{Preparer: prep, Wolt: c, Attempts: store, Lang: cfg.Language, Stop: stop}}
-}
-
-// shopOver is mcp.Shop over the shared client.
-type shopOver struct{ c *wolt.Client }
-
-func (s shopOver) Update(ctx context.Context, tok, account string, v shop.Venue, req []shop.Line) (wolt.Basket, []shop.Outcome, error) {
-	return shop.Update(ctx, s.c, tok, account, v, req)
-}
-
-func (s shopOver) Quote(ctx context.Context, tok string, b wolt.Basket, addr wolt.Address) (shop.Bill, error) {
-	return shop.Quote(ctx, s.c, tok, b, addr)
-}
-
-// choicesOver is the page's view of the sessions' address and card lists.
-type choicesOver struct{ s *accounts.Sessions }
-
-func (c choicesOver) Addresses(ctx context.Context, id string) ([]wolt.Address, error) {
-	ch, err := c.s.Addresses(ctx, id)
-	return ch.Addresses, err
-}
-
-func (c choicesOver) Cards(ctx context.Context, id string) ([]wolt.Card, error) {
-	ch, err := c.s.Cards(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if ch.NeedsBasket {
-		return nil, site.ErrNoBasket
-	}
-	return ch.Cards, nil
-}
