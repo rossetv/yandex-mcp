@@ -1,0 +1,292 @@
+package yandex
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/rossetv/yandex-mcp/internal/devyandex"
+)
+
+const (
+	cartTokenA = "Session_id=" + devyandex.SessionA
+	cartMilk   = "00000000-0000-4000-8000-000000005001"
+	cartEggs   = "00000000-0000-4000-8000-000000005005"
+	cartApples = "00000000-0000-4000-8000-000000005002"
+)
+
+var cartAt = Point{Lat: 51.1283, Lon: 71.4305}
+
+var cartCombo = Picks{{"1021", "1211", 1}, {"1022", "1221", 1}, {"1023", "1231", 1}}
+
+func cartFake(t *testing.T) (*Client, *devyandex.Server) {
+	t.Helper()
+	fake := devyandex.New()
+	return testClient(t, fake.ServeHTTP), fake
+}
+
+// cartAnswers is a client of a Yandex that answers each "METHOD path" with a fixed status and body, and
+// notes what was asked.
+func cartAnswers(t *testing.T, answers map[string]string) (*Client, *[]string) {
+	t.Helper()
+	var mu sync.Mutex
+	asked := &[]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		key := r.Method + " " + r.URL.Path
+		mu.Lock()
+		*asked = append(*asked, key+" "+string(body))
+		mu.Unlock()
+		a, ok := answers[key]
+		if !ok {
+			w.WriteHeader(http.StatusTeapot)
+			return
+		}
+		if status, rest, found := strings.Cut(a, " "); found && status == "400" {
+			w.WriteHeader(http.StatusBadRequest)
+			a = rest
+		} else if a == "204" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_, _ = io.WriteString(w, a)
+	}))
+	t.Cleanup(srv.Close)
+	return New(testHost, WithBaseURL(srv.URL), WithPace(1000, 1000)), asked
+}
+
+func cartAdd(t *testing.T, c *Client, slug string, kind Kind, item string, quantity int, picks Picks) string {
+	t.Helper()
+	id, _, err := c.AddLine(context.Background(), cartTokenA, cartAt, slug, kind, item, quantity, picks)
+	if err != nil {
+		t.Fatalf("adding %s: %v", item, err)
+	}
+	return id
+}
+
+func cartSent(fake *devyandex.Server, method string) (bodies, queries []string) {
+	for _, call := range fake.Calls() {
+		if call.Method == method {
+			bodies, queries = append(bodies, string(call.Body)), append(queries, call.Query)
+		}
+	}
+	return bodies, queries
+}
+
+func TestCartAddSendsADishByNumberAndAProductByItsString(t *testing.T) {
+	t.Parallel()
+	c, fake := cartFake(t)
+	ctx := context.Background()
+	// Picks out of order, to be sent sorted and in both lists.
+	_, dish, err := c.AddLine(ctx, cartTokenA, cartAt, "paper_lantern_north", KindRestaurant, "1002", 1,
+		Picks{cartCombo[2], cartCombo[0], cartCombo[1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cartAdd(t, c, "green_crate", KindShop, cartMilk, 2, nil)
+
+	bodies, queries := cartSent(fake, http.MethodPost)
+	var adds []string
+	for i, b := range bodies {
+		if strings.Contains(b, "item_id") {
+			adds = append(adds, b)
+			for _, want := range []string{"latitude=51.1283", "longitude=71.4305", "screen=menu", "shippingType=delivery",
+				"soft_multi=true", "is_delivery_without_address=false", "autoTranslate=false"} {
+				if !strings.Contains(queries[i], want) {
+					t.Errorf("an add's query lacks %s: %s", want, queries[i])
+				}
+			}
+		}
+	}
+	want := []string{
+		`{"item_id":1002,"quantity":1,"place_slug":"paper_lantern_north","place_business":"restaurant","item_options":[` +
+			`{"group_id":1021,"group_options":[1211],"modifiers":[{"option_id":1211,"quantity":1}]},` +
+			`{"group_id":1022,"group_options":[1221],"modifiers":[{"option_id":1221,"quantity":1}]},` +
+			`{"group_id":1023,"group_options":[1231],"modifiers":[{"option_id":1231,"quantity":1}]}]}`,
+		`{"item_id":"` + cartMilk + `","quantity":2,"place_slug":"green_crate","place_business":"shop"}`,
+	}
+	if !slices.Equal(adds, want) {
+		t.Errorf("sent %q", adds)
+	}
+	if dish == nil || len(dish.Lines) != 1 || dish.Lines[0].ItemID != "1002" || !dish.Lines[0].Picks.Equal(cartCombo) || len(dish.Lines[0].PickNames) != 3 {
+		t.Errorf("the add's basket = %+v", dish)
+	}
+}
+
+func TestCartChangeSendsThePicksWholeWithTheQuantity(t *testing.T) {
+	t.Parallel()
+	c, fake := cartFake(t)
+	id := cartAdd(t, c, "paper_lantern_north", KindRestaurant, "1002", 1, cartCombo)
+	got, err := c.ChangeLine(context.Background(), cartTokenA, cartAt, "paper_lantern_north", id, 3, cartCombo)
+	if err != nil || got == nil || len(got.Lines) != 1 || got.Lines[0].ID != id || got.Lines[0].Quantity != 3 || !got.Lines[0].Picks.Equal(cartCombo) {
+		t.Fatalf("basket=%+v err=%v", got, err)
+	}
+	bodies, queries := cartSent(fake, http.MethodPut)
+	if len(bodies) != 1 || strings.Count(bodies[0], `"group_id"`) != 3 || !strings.Contains(queries[0], "placeSlug=paper_lantern_north") {
+		t.Errorf("sent %q %q", bodies, queries)
+	}
+}
+
+func TestCartRefusesAQuantityBelowOneAndIdsThatAreNotNumbers(t *testing.T) {
+	t.Parallel()
+	c, asked := cartAnswers(t, nil)
+	ctx := context.Background()
+	for _, q := range []int{0, -1} {
+		if _, _, err := c.AddLine(ctx, cartTokenA, cartAt, "a-shop", KindShop, cartMilk, q, nil); !errors.Is(err, ErrQuantity) {
+			t.Errorf("add %d: %v", q, err)
+		}
+		if _, err := c.ChangeLine(ctx, cartTokenA, cartAt, "a-shop", "12", q, nil); !errors.Is(err, ErrQuantity) {
+			t.Errorf("change %d: %v", q, err)
+		}
+	}
+	_, _, errDish := c.AddLine(ctx, cartTokenA, cartAt, "a-place", KindRestaurant, cartMilk, 1, nil)
+	_, _, errPick := c.AddLine(ctx, cartTokenA, cartAt, "a-place", KindRestaurant, "7", 1, Picks{{"07", "1", 1}})
+	errLine := c.RemoveLine(ctx, cartTokenA, cartAt, "a-place", "disabled-items")
+	errEmpty := c.EmptyCart(ctx, cartTokenA, cartAt, "")
+	for _, err := range []error{errDish, errPick, errLine, errEmpty} {
+		if !errors.Is(err, ErrInvalidID) {
+			t.Errorf("err = %v", err)
+		}
+	}
+	if len(*asked) != 0 {
+		t.Errorf("sent %q", *asked)
+	}
+}
+
+func TestCartRemovingAndEmptyingLeaveTheOtherStoresBasket(t *testing.T) {
+	t.Parallel()
+	c, _ := cartFake(t)
+	ctx := context.Background()
+	milk := cartAdd(t, c, "green_crate", KindShop, cartMilk, 1, nil)
+	cartAdd(t, c, "green_crate", KindShop, cartEggs, 1, nil)
+	cartAdd(t, c, "paper_lantern_north", KindRestaurant, "1001", 1, nil)
+	lines := func(slug string) int {
+		t.Helper()
+		got, err := c.Cart(ctx, cartTokenA, cartAt, slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(got.Lines)
+	}
+	if err := c.RemoveLine(ctx, cartTokenA, cartAt, "green_crate", milk); err != nil || lines("green_crate") != 1 {
+		t.Fatalf("remove: %v", err)
+	}
+	if err := c.EmptyCart(ctx, cartTokenA, cartAt, "green_crate"); err != nil {
+		t.Fatal(err)
+	}
+	if lines("green_crate") != 0 || lines("paper_lantern_north") != 1 {
+		t.Errorf("shop=%d restaurant=%d", lines("green_crate"), lines("paper_lantern_north"))
+	}
+	empty, err := c.Cart(ctx, cartTokenA, cartAt, "blue_door")
+	if err != nil || len(empty.Lines) != 0 || empty.Total.Amount != 0 {
+		t.Errorf("a store with no basket: %+v %v", empty, err)
+	}
+}
+
+func TestCartEmptyingThatRemovedNothingIsAnError(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]func(error) bool{
+		`{"cart":{"place_slug":"a-shop","items":[{"id":1}]}}`: func(err error) bool { return errors.Is(err, ErrNotEmptied) },
+		// No basket in the answer says nothing about the basket.
+		`{}`: func(err error) bool { return err != nil },
+	} {
+		c, _ := cartAnswers(t, map[string]string{"DELETE /api/v2/cart": "204", "POST /eats/v1/cart/v2/full-carts": body})
+		if err := c.EmptyCart(context.Background(), cartTokenA, cartAt, "a-shop"); !want(err) {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+}
+
+func TestCartListCountsWhatWasOrderedAndNotTheBag(t *testing.T) {
+	t.Parallel()
+	c, _ := cartFake(t)
+	cartAdd(t, c, "green_crate", KindShop, cartMilk, 2, nil)
+	cartAdd(t, c, "green_crate", KindShop, cartApples, 1, nil)
+	cartAdd(t, c, "paper_lantern_north", KindRestaurant, "1001", 1, nil)
+	got, err := c.Carts(context.Background(), cartTokenA, cartAt)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	shop, dishes := got[0], got[1]
+	if shop.Slug != "green_crate" || shop.Kind != KindShop || shop.Lines != 2 || shop.CartID == "" || shop.Name == "" ||
+		shop.Cost.Amount <= 0 || shop.Cost.Currency != "KZT" {
+		t.Errorf("shop = %+v", shop)
+	}
+	if dishes.Slug != "paper_lantern_north" || dishes.Kind != KindRestaurant || dishes.Lines != 1 {
+		t.Errorf("restaurant = %+v", dishes)
+	}
+}
+
+func TestCartListLeavesOutLavkaAndReadsThePromoCost(t *testing.T) {
+	t.Parallel()
+	c, _ := cartAnswers(t, map[string]string{
+		"POST /eats/v1/cart/v2/multi-carts": `{"carts":[
+			{"cart_id":"c1","place_slug":"lavka_x","place_business":"shop","items_cost_decimal":"1","country":{"currency":{"code":"KZT"}}},
+			{"cart_id":"c2","place_slug":"a-store","place_business":"store","items_cost_decimal":"1","country":{"currency":{"code":"KZT"}}},
+			{"cart_id":"c3","place_slug":"a-shop","place_business":"shop","items_cost_decimal":"900","promo_subtotal_decimal":"850.5","country":{"currency":"KZT"}}]}`,
+		"POST /eats/v1/cart/v2/full-carts": `{"cart":{"items":[{"id":1}]}}`,
+	})
+	got, err := c.Carts(context.Background(), cartTokenA, cartAt)
+	want := []CartSummary{{Slug: "a-shop", Kind: KindShop, CartID: "c3", Lines: 1, Cost: Money{85050, "KZT"}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v %v", got, err)
+	}
+}
+
+func TestCartBillIsReadExactly(t *testing.T) {
+	t.Parallel()
+	c, _ := cartAnswers(t, map[string]string{"POST /eats/v1/cart/v2/full-carts": `{"cart":{"id":"c1","revision":4,"place_slug":"a-shop",
+		"place":{"name":"A Shop","slug":"a-shop","brand_slug":"a","business":"shop","currency":{"code":"KZT"}},
+		"items":[
+		 {"id":9223441683084,"item_id":11,"public_id":"p-1","name":"Plums","quantity":3,"decimal_price":"176.50","decimal_promo_price":"150.25",
+		  "subtotal":"529.50","promo_subtotal":"450.75","item_options":[],
+		  "place_menu_item":{"available":true,"in_stock":2,"is_catch_weight":true,"weight_data":{"price_per_kg":"353","quantim_value_g":500}}},
+		 {"id":2,"item_id":12,"public_id":"p-2","name":"Kefir","quantity":1,"decimal_price":"524","subtotal":524,"promo_subtotal":null,
+		  "place_menu_item":{"available":false,"adult":true}}],
+		"charges":[{"title":"Service fee","cost":1099,"type":"service_fee"}],
+		"additional_payments":[{"title":"Bag","amount":"40.00","type":"auto_items_fee"}],
+		"decimal_subtotal":"974.75","decimal_delivery_fee":"610","decimal_total":"2723.75",
+		"requirements":{"min_order_cost":1500,"violated_constraints":[{"type":"min_order_cost","title":"Minimum order","violation_message":"Add more"}]}}}`})
+	got, err := c.Cart(context.Background(), cartTokenA, cartAt, "a-shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kzt := func(minor int64) Money { return Money{minor, "KZT"} }
+	want := Cart{ID: "c1", Revision: "4", Slug: "a-shop", Kind: KindShop, Brand: "a", StoreName: "A Shop", Currency: "KZT",
+		Lines: []CartLine{
+			{ID: "9223441683084", ItemID: "p-1", Name: "Plums", Quantity: 3, UnitPrice: kzt(15025), Total: kzt(45075),
+				Weight: &Weight{StepGrams: 500, PerKg: kzt(35300)}},
+			{ID: "2", ItemID: "p-2", Name: "Kefir", Quantity: 1, UnitPrice: kzt(52400), Total: kzt(52400), Adult: true},
+		},
+		Charges:  []Charge{{"Service fee", kzt(109900)}, {"Bag", kzt(4000)}},
+		Subtotal: kzt(97475), Delivery: kzt(61000), Total: kzt(272375), MinOrder: kzt(150000),
+		Violations: []string{"Add more", "Only 2 of Plums left"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+func TestCartRefusalsKeepYandexsCodeAndWords(t *testing.T) {
+	t.Parallel()
+	c, asked := cartAnswers(t, map[string]string{"PUT /api/v1/cart/12": `400 {"domain":"UserData","code":116,"err":"Too many of one item"}`})
+	_, err := c.ChangeLine(context.Background(), cartTokenA, cartAt, "a-shop", "12", 999, nil)
+	var refusal *StatusError
+	if !errors.As(err, &refusal) || refusal.Code != "116" || refusal.Words() != "Too many of one item" || len(*asked) != 1 {
+		t.Errorf("err=%v asked=%q", err, *asked)
+	}
+
+	fake, _ := cartFake(t)
+	two := append(Picks{{"1021", "1212", 1}}, cartCombo...)
+	_, _, err = fake.AddLine(context.Background(), cartTokenA, cartAt, "paper_lantern_north", KindRestaurant, "1002", 1, two)
+	if !errors.As(err, &refusal) || refusal.Status != 400 || !strings.Contains(refusal.Words(), "group 1021") {
+		t.Errorf("err=%v", err)
+	}
+}
