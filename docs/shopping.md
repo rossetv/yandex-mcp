@@ -4,7 +4,7 @@
 
 - **Find stores** that deliver to your address. A closed one is shown as closed, with the time it opens.
 - **Shop a list** at one store, or ask a restaurant for its menu.
-- **Choose a dish's options.** Claude asks about all of them in one message, with the price of each paid one. It takes a choice with only one option by itself and says so.
+- **Choose a dish's options.** Claude asks about all of them in one message, with the price of each paid one. A required choice with only one option it takes by itself, and says so.
 - **Fill baskets.** Claude gives you a link to the checkout in Yandex Eats, where you review and pay, unless you [let it order](ordering.md).
 - **Compare stores.** To compare whole costs, Claude fills a basket at each, and asks first.
 - **Follow orders**: your history, and the live status of those on the way.

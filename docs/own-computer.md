@@ -45,6 +45,6 @@ First look in the Yandex Eats app for any order whose outcome is unclear: deleti
 claude mcp remove yandex --scope user
 ```
 
-In Claude Desktop, delete the entry instead and quit the app. Then delete the folders `yandex-mcp` (the stored cookies) and `yandex-mcp-key` (their key) in your config folder: `~/Library/Application Support` on macOS, `~/.config` on Linux. If you set `YANDEX_MCP_DATA_DIR` or `YANDEX_MCP_KEY_FILE`, delete those instead. This does not [sign you out at Yandex](linking.md#unlink).
+In Claude Desktop, delete the entry instead and quit the app. Then delete the folders `yandex-mcp` (the stored cookies) and `yandex-mcp-key` (their key) in your config folder: `~/Library/Application Support` on macOS, `~/.config` on Linux (or `XDG_CONFIG_HOME`, if set). If you set `YANDEX_MCP_DATA_DIR` or `YANDEX_MCP_KEY_FILE`, delete those instead. This does not [sign you out at Yandex](linking.md#unlink).
 
-To change a [setting](settings.md), add `--env NAME=value` to the `claude mcp add` command.
+To change a [setting](settings.md), add `--env NAME=value` to the `claude mcp add` command, and put the same `NAME=value` in front of `link` and `set`.

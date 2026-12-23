@@ -16,7 +16,7 @@ The server holds two cookies that sign in to a person's whole Yandex account.
 - The one Yandex Eats host is taken from a fixed list, and redirects are never followed.
 - Only calls on a [list in the code](internal/yandex/allowlist.go) can be sent. The one that places an order is on it only where ordering is on.
 - When hosted, the server checks Cloudflare Access' signed proof itself on every request, separately for the site and for `/mcp`.
-- Logs carry a short id for a person: no email, and nothing a person or Yandex wrote.
+- Tool-call log lines carry only the method, tool, status, time and a failure's kind; other lines name a person by a short id. No log holds an email or anything a person or Yandex wrote.
 
 ## What is not promised
 
