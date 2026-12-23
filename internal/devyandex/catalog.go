@@ -1,7 +1,6 @@
 package devyandex
 
 import (
-	"cmp"
 	"fmt"
 	"math"
 	"net/http"
@@ -88,7 +87,7 @@ func matches(text string, names ...string) bool {
 	return text != "" && slices.ContainsFunc(names, func(n string) bool { return strings.Contains(strings.ToLower(n), text) })
 }
 
-// found is the items of p that text names, those it names in their title first.
+// found is the items of p that text names, in the order of the catalogue.
 func found(p *place, text string) []*item {
 	var out []*item
 	for _, it := range p.items {
@@ -96,17 +95,7 @@ func found(p *place, text string) []*item {
 			out = append(out, it)
 		}
 	}
-	slices.SortStableFunc(out, func(a, b *item) int {
-		return cmp.Compare(boolInt(matches(text, b.name)), boolInt(matches(text, a.name)))
-	})
 	return out
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 func (p *place) webLink() string {

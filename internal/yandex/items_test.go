@@ -43,6 +43,23 @@ func TestStoreSearchGivesEveryMatchInAShop(t *testing.T) {
 	}
 }
 
+func TestStoreSearchPutsAShopsNameMatchesFirstAndDropsNone(t *testing.T) {
+	t.Parallel()
+	c := storeAnswers(t, map[string]string{pathShopSearch: `{"blocks":[{"payload":{"products":[
+		{"public_id":"a","name":"Porridge","description":"with oat milk","price":1},
+		{"public_id":"b","name":"Milk, oat","price":1},
+		{"public_id":"c","name":"Kefir","price":1},
+		{"public_id":"d","name":"Oat MILK","price":1}]}}]}`})
+	_, items, err := c.SearchStore(context.Background(), storeToken, storeCrate, "oat milk", storeAt)
+	var ids []string
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	if got := strings.Join(ids, " "); err != nil || got != "b d a c" {
+		t.Errorf("%q %v", got, err)
+	}
+}
+
 func TestStoreItemsOfAShopHaveExactPricesStockAndWeight(t *testing.T) {
 	t.Parallel()
 	c, _ := storeFake(t)

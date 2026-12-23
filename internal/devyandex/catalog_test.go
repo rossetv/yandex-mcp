@@ -180,3 +180,15 @@ func TestARestaurantPictureIsASizedPathServedHere(t *testing.T) {
 		t.Errorf("a size Yandex has not = %d", status)
 	}
 }
+
+func TestAShopPictureIsServedAtItsHostsPath(t *testing.T) {
+	t.Parallel()
+	_, v := start(t)
+	status, body, _ := v.send("GET", "/get-dev/5001/600x600", "", "")
+	if _, err := png.Decode(bytes.NewReader(body)); status != 200 || err != nil {
+		t.Errorf("picture = %d, %v", status, err)
+	}
+	if status, _, _ := v.send("GET", "/get-dev/5001/1024x1024", "", ""); status != 404 {
+		t.Errorf("a size Yandex has not = %d", status)
+	}
+}

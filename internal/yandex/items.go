@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -190,7 +191,6 @@ func (c *Client) shopSearch(send sender, token, slug, words string, at Point) ([
 		})
 	})
 	c.rememberKind(slug, KindShop)
-	c.rememberItems(slug, items, true)
 	return items, nil
 }
 
@@ -199,27 +199,37 @@ func isNoShop(err error) bool {
 	return errors.As(err, &se) && se.Status == http.StatusNotFound && se.Code == "place_not_found"
 }
 
+// holds reports whether text has every one of words.
+func holds(text string, words []string) bool {
+	for _, w := range words {
+		if !strings.Contains(text, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// nameFirst puts the items that hold every word in their name first, and otherwise keeps their order.
+func nameFirst(items []Item, words []string) []Item {
+	rank := func(it Item) int {
+		if holds(strings.ToLower(it.Name), words) {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(items, func(a, b Item) int { return rank(a) - rank(b) })
+	return items
+}
+
 // matching gives the dishes that hold every word, those that hold them all in the name first.
 func matching(dishes []described, words []string) []Item {
-	holds := func(text string) bool {
-		for _, w := range words {
-			if !strings.Contains(text, w) {
-				return false
-			}
-		}
-		return true
-	}
-	var byName, byDescription []Item
+	var found []Item
 	for _, d := range dishes {
-		name := strings.ToLower(d.Name)
-		switch {
-		case holds(name):
-			byName = append(byName, d.Item)
-		case holds(name + " " + strings.ToLower(d.description)):
-			byDescription = append(byDescription, d.Item)
+		if holds(strings.ToLower(d.Name+" "+d.description), words) {
+			found = append(found, d.Item)
 		}
 	}
-	return append(byName, byDescription...)
+	return nameFirst(found, words)
 }
 
 // SearchStore finds items in one store by words, and says what kind of store it is. It gives every
@@ -264,7 +274,7 @@ func (c *Client) searchStore(send sender, token, slug, words string, at Point, m
 	if c.knownKind(slug) != KindRestaurant {
 		items, err := c.shopSearch(send, token, slug, words, at)
 		if err == nil {
-			return KindShop, items, nil
+			return KindShop, nameFirst(items, split), nil
 		}
 		// Shop search knows no restaurant.
 		if !isNoShop(err) || c.knownKind(slug) == KindShop {
@@ -293,7 +303,7 @@ func (c *Client) storeKind(send sender, token, slug string, at Point) (Kind, err
 
 // ItemsByID gives the items with those ids in one store, in the order asked, leaving out those it
 // does not find. A restaurant's come from today's menu. Yandex gives no shop product by its id, so a
-// shop's are those that a search has shown within the last hour, as it showed them.
+// shop's are those that an answer has listed within the last hour, as it showed them.
 func (c *Client) ItemsByID(ctx context.Context, token, slug string, ids []string, at Point) ([]Item, error) {
 	if err := checkStore(slug); err != nil {
 		return nil, err

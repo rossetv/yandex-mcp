@@ -64,11 +64,11 @@ type itemOut struct {
 	PreviousPrice *Money `json:"previous_price,omitempty"`
 	InStock       bool   `json:"in_stock"`
 	Stock         *int   `json:"stock,omitempty"`
-	ByWeight      bool   `json:"sold_by_weight"`
+	ByWeight      *bool  `json:"sold_by_weight,omitempty"`
 	GramsPerStep  int    `json:"grams_per_step,omitempty"`
 	PricePerKg    *Money `json:"price_per_kg,omitempty"`
 	Restricted    bool   `json:"age_restricted"`
-	// HasChoices and MustChoose are left out where a search does not say.
+	// ByWeight, HasChoices and MustChoose are left out where a search does not say.
 	HasChoices *bool    `json:"has_choices,omitempty"`
 	MustChoose bool     `json:"choice_required,omitempty"`
 	HasImage   bool     `json:"has_image"`
@@ -126,10 +126,13 @@ func registerCatalog(r *registry) {
 	readTool(r, "search_items", "Search one store for several things at once (a whole shopping list, up to 25 searches), a shop or a restaurant. "+
 		"Takes the store field from find_stores. Gives each item's item_id, price, previous price, stock, size, whether it is for adults only, "+
 		"whether it is sold by weight (a quantity then counts steps of grams_per_step) and whether it has choices (get them with item_options). "+
-		"A search with more matches than the limit is cut to the best ones and says so.",
+		"A search with more matches than the limit is cut to the best ones and says so. "+
+		"Names are usually Russian or Kazakh whatever the language setting, so search in those words, and try again so before saying the store does not have something.",
 		searchItems)
 	readTool(r, "search_all_stores", "Ask once which nearby stores have something (\"who has milk?\"), with each store's matching items and prices. "+
-		"It is Yandex Eats' own search across stores: the answer is what Yandex chose to return, not proof that no other store has it or has it cheaper.",
+		"It is Yandex Eats' own search across stores: the answer is what Yandex chose to return, not proof that no other store has it or has it cheaper. "+
+		"Names are usually Russian or Kazakh, so search in those words, and try again so before saying a store does not have something. "+
+		"It does not say what is sold by weight: the price of loose goods may be for a weight step, so look the item up with search_items before adding it.",
 		searchAllStores)
 	registerItemImages(r)
 }
@@ -233,6 +236,10 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 					if err == nil {
 						err = res.take(c.d, kinds[i], found, limit)
 					}
+					// Yandex gives no shop product by its id, so those listed are kept for later calls.
+					if err == nil && kinds[i] == yandex.KindShop {
+						c.d.Accounts.Client().RememberShown(in.Store, found[:len(res.Items)], true)
+					}
 				}
 				switch {
 				case err == nil:
@@ -327,8 +334,8 @@ func (res *searchOut) take(d *Deps, kind yandex.Kind, found []yandex.Item, limit
 		if err != nil {
 			return err
 		}
-		has := len(it.Groups) > 0
-		o.HasChoices = &has
+		byWeight, has := it.Weight != nil, len(it.Groups) > 0
+		o.ByWeight, o.HasChoices = &byWeight, &has
 		o.MustChoose = slices.ContainsFunc(it.Groups, func(g yandex.OptionGroup) bool { return g.Required })
 		res.Items = append(res.Items, o)
 	}
@@ -347,7 +354,7 @@ func itemView(d *Deps, it yandex.Item) (itemOut, error) {
 		return itemOut{}, err
 	}
 	if w := it.Weight; w != nil {
-		o.ByWeight, o.GramsPerStep = true, w.StepGrams
+		o.GramsPerStep = w.StepGrams
 		if o.PricePerKg, err = moneyOf(&w.PerKg); err != nil {
 			return itemOut{}, err
 		}
@@ -395,7 +402,12 @@ func searchAllStores(ctx context.Context, c *Call, in searchAllIn) (any, string,
 		s := m.Store
 		match := matchOut{storeOut: storeOut{Slug: s.Slug, Kind: s.Kind, Link: storeLink(c.d.Host, s), Open: s.Open, ClosesAt: closingTime(s.ClosesAt),
 			Untrusted: storeText{Name: shortened(s.Name), DeliveryTime: shortened(s.DeliveryText), Rating: shortened(s.Rating)}}, Items: []itemOut{}}
-		for _, it := range m.Items[:min(len(m.Items), perStore)] {
+		shown := m.Items[:min(len(m.Items), perStore)]
+		// A dish is left for its menu, which knows its choices.
+		if s.Kind == yandex.KindShop {
+			c.d.Accounts.Client().RememberShown(s.Slug, shown, false)
+		}
+		for _, it := range shown {
 			o, err := itemView(c.d, it)
 			if err != nil {
 				return nil, "", err

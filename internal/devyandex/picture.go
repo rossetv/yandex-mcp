@@ -27,6 +27,16 @@ func placePicture(p *place) string {
 // The sizes Yandex serves; it answers others with 404, and an unfilled template with the full picture.
 var pictureSizes = []string{"200x200", "400x400", "400x300", "600x600", "800x800", "{w}x{h}"}
 
+// shopPicture is a shop's product, served at the path its host has.
+func shopPicture(w http.ResponseWriter, r *http.Request) {
+	size := r.PathValue("size")
+	if size != "orig" && !slices.Contains(pictureSizes, size) {
+		send(w, http.StatusNotFound, nil)
+		return
+	}
+	draw(w, r.PathValue("number"))
+}
+
 // picture draws a small square, coloured by the number in the path. Like Yandex it says PNG under a .jpeg name.
 func picture(w http.ResponseWriter, r *http.Request) {
 	name, ok := strings.CutSuffix(r.PathValue("name"), ".jpeg")
@@ -35,7 +45,11 @@ func picture(w http.ResponseWriter, r *http.Request) {
 		send(w, http.StatusNotFound, nil)
 		return
 	}
-	sum := sha256.Sum256([]byte(r.PathValue("number")))
+	draw(w, r.PathValue("number"))
+}
+
+func draw(w http.ResponseWriter, number string) {
+	sum := sha256.Sum256([]byte(number))
 	img := image.NewPaletted(image.Rect(0, 0, 64, 64), color.Palette{color.RGBA{sum[0], sum[1], sum[2], 255}}) //nolint:misspell // the package
 	var out bytes.Buffer
 	if err := png.Encode(&out, img); err != nil {

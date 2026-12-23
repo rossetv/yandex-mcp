@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -176,6 +177,44 @@ func TestStoreAnswersWithNoCurrencyAreReadInTheHostsOwn(t *testing.T) {
 	}
 }
 
+func TestStoreItemsListedLongestAgoAreForgottenFirst(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
+	c := New(testHost, WithClock(func() time.Time { return now }))
+	c.RememberShown(storeCrate, []Item{{ID: "first"}}, true)
+	now = now.Add(time.Second)
+	c.RememberShown(storeCrate, []Item{{ID: "second"}}, true)
+	now = now.Add(time.Second)
+	rest := make([]Item, seenMax-1)
+	for i := range rest {
+		rest[i].ID = strconv.Itoa(i)
+	}
+	c.RememberShown(storeCrate, rest, true)
+	for id, want := range map[string]bool{"first": false, "second": true, "0": true} {
+		if _, ok := c.seenItem(storeCrate, id); ok != want {
+			t.Errorf("%s kept: %v", id, ok)
+		}
+	}
+}
+
+func TestNearbyStoresComeInThePagesOrder(t *testing.T) {
+	t.Parallel()
+	widget := func(id, slug string) string {
+		return `{"id":"` + id + `","payload":{"places":[{"slug":"` + slug + `","name":"n","brand":{"business":"shop"}}]}}`
+	}
+	c := storeAnswers(t, map[string]string{pathLayout: `{
+		"layout":[{"id":"2","type":"z_list"},{"id":"1","type":"a_list"},{"id":"1","type":"z_list"}],
+		"data":{"a_list":[` + widget("1", "second") + `],"z_list":[` + widget("1", "third") + `,` + widget("2", "first") + `,` + widget("3", "unlisted") + `]}}`})
+	stores, err := c.NearbyStores(context.Background(), storeToken, storeAt, "")
+	var got []string
+	for _, s := range stores {
+		got = append(got, s.Slug)
+	}
+	if err != nil || strings.Join(got, " ") != "first second third unlisted" {
+		t.Errorf("%v %v", got, err)
+	}
+}
+
 func TestStoreItemsSeenAreForgottenAfterAnHour(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
@@ -185,11 +224,14 @@ func TestStoreItemsSeenAreForgottenAfterAnHour(t *testing.T) {
 	if err != nil || len(items) != 1 {
 		t.Fatal(items, err)
 	}
+	c.RememberShown("green_crate", items, true)
 	ids := []string{items[0].ID, "00000000-0000-4000-8000-000000009999"}
 	// The search across stores says less of an item, and does not replace what the shop's own said.
-	if _, err := c.SearchAll(context.Background(), storeToken, "apples", storeAt, KindShop); err != nil {
+	across, err := c.SearchAll(context.Background(), storeToken, "apples", storeAt, KindShop)
+	if err != nil {
 		t.Fatal(err)
 	}
+	c.RememberShown("green_crate", across[0].Items, false)
 	got, err := c.ItemsByID(context.Background(), storeToken, "green_crate", ids, storeAt)
 	if err != nil || len(got) != 1 || got[0].Weight == nil {
 		t.Fatalf("%+v %v", got, err)

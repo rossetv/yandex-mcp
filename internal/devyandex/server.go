@@ -92,6 +92,7 @@ func New() *Server {
 		s.mux.Handle(pattern, s.answer(h))
 	}
 	s.mux.HandleFunc("GET /images/{number}/{name}", picture)
+	s.mux.HandleFunc("GET /get-dev/{number}/{size}", shopPicture)
 	return s
 }
 

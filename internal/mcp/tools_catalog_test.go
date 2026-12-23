@@ -197,10 +197,10 @@ func TestSearchItemsAnswersAWholeListForAShop(t *testing.T) {
 		t.Fatalf("%+v", out)
 	}
 	milk := byName(out.Results[0].Items)["Whole milk"]
-	if milk.Price.Amount != "560.00" || milk.ID == "" || !milk.InStock || milk.Stock == nil || milk.ByWeight || milk.HasChoices == nil || *milk.HasChoices {
+	if milk.Price.Amount != "560.00" || milk.ID == "" || !milk.InStock || milk.Stock == nil || milk.ByWeight == nil || *milk.ByWeight || milk.HasChoices == nil || *milk.HasChoices {
 		t.Errorf("milk %+v", milk)
 	}
-	if a := byName(out.Results[1].Items)["Red apples"]; !a.ByWeight || a.GramsPerStep != 500 || a.PricePerKg == nil {
+	if a := byName(out.Results[1].Items)["Red apples"]; a.ByWeight == nil || !*a.ByWeight || a.GramsPerStep != 500 || a.PricePerKg == nil {
 		t.Errorf("apples %+v", a)
 	}
 	if c := byName(out.Results[2].Items)["Rye crispbread"]; c.InStock {
@@ -294,6 +294,9 @@ func TestSearchAllStoresListsEachStoresMatchesWithoutClaimingToBeComplete(t *tes
 	if prices["green_crate"] != "560.00" || prices["blue_door"] != "520.00" || prices["lavka_dev"] != "" {
 		t.Errorf("prices %v", prices)
 	}
+	if strings.Contains(string(got.raw), "sold_by_weight") {
+		t.Errorf("the search across stores does not say what is weighed: %s", got.raw)
+	}
 	if !strings.Contains(got.said, "not proof") {
 		t.Errorf("said %q", got.said)
 	}
@@ -310,6 +313,24 @@ func TestGetItemImagesAttachesTheDishesPicturesAndNamesUnknownIds(t *testing.T) 
 		t.Errorf("not found %v", out.NotFound)
 	}
 	wantUnmarked(t, got, "Lunch set")
+}
+
+func TestOnlyWhatAnAnswerListedIsKept(t *testing.T) {
+	t.Parallel()
+	for tool, args := range map[string]string{
+		"search_items":      `{"store":"green_crate","searches":["tea blend"],"limit":2}`,
+		"search_all_stores": `{"query":"tea blend","kind":"shop"}`,
+	} {
+		r := newShopRig(t)
+		if got := r.tool(t, ann, tool, args); got.isError {
+			t.Fatal(got.said)
+		}
+		listed, unlisted := "00000000-0000-4000-8000-000000006000", "00000000-0000-4000-8000-000000006100"
+		out, _ := ask[itemImagesOut](t, r, "get_item_images", `{"store":"green_crate","item_ids":["`+listed+`","`+unlisted+`"]}`)
+		if len(out.Pictures) != 1 || out.Pictures[0].ID != listed || len(out.NotFound) != 1 {
+			t.Errorf("%s: %+v", tool, out)
+		}
+	}
 }
 
 func TestARestaurantsMenuIsReadOnceForAWholeListOfSearches(t *testing.T) {

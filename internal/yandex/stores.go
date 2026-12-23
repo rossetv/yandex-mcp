@@ -51,8 +51,8 @@ type Threshold struct {
 	DeliveryCost Money  `json:"delivery_cost"`
 }
 
-// storeMemory is what the client has learnt of stores: which kind each is, and the shop products its
-// searches have shown, since no call gives a product by its id.
+// storeMemory is what the client has learnt of stores: which kind each is, and the shop products that
+// answers have listed, since no call gives a product by its id.
 type storeMemory struct {
 	mu    sync.Mutex
 	kinds map[string]Kind
@@ -119,21 +119,37 @@ func (c *Client) page(r request) string {
 	return cmp.Or(c.stores.pages[r.Store], "/")
 }
 
-// rememberItems keeps what a search showed. A store's own search says more of an item than the one
-// across stores, so only it replaces what is kept.
-func (c *Client) rememberItems(slug string, items []Item, own bool) {
+// RememberShown keeps the shop products that an answer listed, for ItemsByID. own says they are from
+// the store's own search, which says more of an item than the one across stores, so only it replaces
+// what is kept.
+func (c *Client) RememberShown(slug string, items []Item, own bool) {
 	c.stores.mu.Lock()
 	defer c.stores.mu.Unlock()
-	if c.stores.seen == nil || len(c.stores.seen)+len(items) > seenMax {
+	if c.stores.seen == nil {
 		c.stores.seen = map[seenKey]seenItem{}
 	}
-	for _, it := range items[:min(len(items), seenMax)] {
+	for _, it := range items {
 		k := seenKey{slug, it.ID}
 		if old, ok := c.stores.seen[k]; ok && !own && old.own && c.now().Sub(old.at) < seenFor {
 			continue
 		}
 		c.stores.seen[k] = seenItem{it, c.now(), own}
+		if len(c.stores.seen) > seenMax {
+			c.forgetOldest()
+		}
 	}
+}
+
+// forgetOldest drops the product listed longest ago. The caller holds the lock.
+func (c *Client) forgetOldest() {
+	var oldest seenKey
+	var at time.Time
+	for k, s := range c.stores.seen {
+		if at.IsZero() || s.at.Before(at) {
+			oldest, at = k, s.at
+		}
+	}
+	delete(c.stores.seen, oldest)
 }
 
 func (c *Client) seenItem(slug, id string) (Item, bool) {
@@ -259,7 +275,8 @@ func (c *Client) NearbyStores(ctx context.Context, token string, at Point, kind 
 			"view": map[string]string{"type": "collection", "slug": "shops"}}
 	}
 	var out struct {
-		Data map[string]json.RawMessage `json:"data"`
+		Layout []json.RawMessage          `json:"layout"`
+		Data   map[string]json.RawMessage `json:"data"`
 	}
 	r := request{Method: http.MethodPost, Path: pathLayout, Token: token, At: &at, Large: true, Body: body}
 	if err := c.operation(ctx)(r, &out); err != nil {
@@ -304,30 +321,67 @@ func (c *Client) NearbyStores(ctx context.Context, token string, at Point, kind 
 		listed[s.Slug] = len(stores)
 		stores = append(stores, s)
 	}
-	for _, name := range slices.Sorted(maps.Keys(out.Data)) {
-		var widgets []json.RawMessage
-		if json.Unmarshal(out.Data[name], &widgets) != nil {
+	eachOf(inPageOrder(out.Layout, out.Data), func(w struct {
+		Payload struct {
+			Places []json.RawMessage `json:"places"`
+		} `json:"payload"`
+	}) {
+		// A place is the element itself or its "item".
+		eachOf(w.Payload.Places, func(p struct {
+			card
+			Item *card `json:"item"`
+		}) {
+			if p.Item != nil {
+				add(*p.Item)
+			} else {
+				add(p.card)
+			}
+		})
+	})
+	return stores, nil
+}
+
+// inPageOrder gives a page's widgets as its layout lists them, then any it does not list.
+func inPageOrder(layout []json.RawMessage, data map[string]json.RawMessage) []json.RawMessage {
+	type ref struct{ kind, id string }
+	widgets := map[ref]json.RawMessage{}
+	var all []ref
+	for _, kind := range slices.Sorted(maps.Keys(data)) {
+		var raws []json.RawMessage
+		if json.Unmarshal(data[kind], &raws) != nil {
 			continue
 		}
-		eachOf(widgets, func(w struct {
-			Payload struct {
-				Places []json.RawMessage `json:"places"`
-			} `json:"payload"`
-		}) {
-			// A place is the element itself or its "item".
-			eachOf(w.Payload.Places, func(p struct {
-				card
-				Item *card `json:"item"`
-			}) {
-				if p.Item != nil {
-					add(*p.Item)
-				} else {
-					add(p.card)
-				}
-			})
-		})
+		for i, raw := range raws {
+			var w struct {
+				ID json.RawMessage `json:"id"`
+			}
+			_ = json.Unmarshal(raw, &w)
+			k := ref{kind, string(w.ID)}
+			// One with no id of its own, or another's, is still listed, after those the layout names.
+			if _, taken := widgets[k]; taken || k.id == "" {
+				k.id = "#" + strconv.Itoa(i)
+			}
+			widgets[k] = raw
+			all = append(all, k)
+		}
 	}
-	return stores, nil
+	var out []json.RawMessage
+	add := func(k ref) {
+		if raw, ok := widgets[k]; ok {
+			out = append(out, raw)
+			delete(widgets, k)
+		}
+	}
+	eachOf(layout, func(l struct {
+		ID   json.RawMessage `json:"id"`
+		Type string          `json:"type"`
+	}) {
+		add(ref{l.Type, string(l.ID)})
+	})
+	for _, k := range all {
+		add(k)
+	}
+	return out
 }
 
 // SearchAll asks Yandex's one search across stores for words: stores of one kind, or of both when
@@ -433,10 +487,6 @@ func (c *Client) SearchAll(ctx context.Context, token, words string, at Point, k
 				}
 				m.Items = append(m.Items, it)
 			})
-			// A dish is left for its menu, which knows its choices.
-			if s.Kind == KindShop {
-				c.rememberItems(s.Slug, m.Items, false)
-			}
 			matches = append(matches, m)
 		})
 	})
