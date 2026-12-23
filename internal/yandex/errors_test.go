@@ -1,0 +1,187 @@
+package yandex
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+func isTransient(e error) bool { var t *TransientError; return errors.As(e, &t) }
+func isStatus(e error) bool    { var s *StatusError; return errors.As(e, &s) }
+
+func TestEachKindOfFailureIsTold(t *testing.T) {
+	t.Parallel()
+	launch := request{Method: http.MethodPost, Path: pathLaunch, Token: layout.Token}
+	for _, tc := range []struct {
+		name string
+		call request
+		h    http.HandlerFunc
+		is   func(error) bool
+	}{
+		{"401", layout, answer(401, `{}`), func(e error) bool { return errors.Is(e, ErrUnauthorized) }},
+		{"403 on launch", launch, answer(403, `{}`), func(e error) bool { return errors.Is(e, ErrUnauthorized) }},
+		{"403 elsewhere", layout, answer(403, `{}`), isStatus},
+		{"404", layout, answer(404, `[]`), isStatus},
+		{"408", layout, answer(408, ``), isTransient},
+		{"409", layout, answer(409, ``), isTransient},
+		{"429", layout, answer(429, ``), isTransient},
+		{"502", layout, answer(502, `<html>`), isTransient},
+		{"a page", layout, answer(200, `<html>busy</html>`), isTransient},
+		{"nothing", layout, answer(200, ``), isTransient},
+		{"cut JSON", layout, answer(200, `{"A":`), isTransient},
+		{"another shape", layout, answer(200, `{"A":"seven"}`), func(e error) bool { var s *shapeError; return errors.As(e, &s) }},
+		{"captcha page", layout, answer(200, `<html><form action="/checkcaptcha">`), func(e error) bool { return errors.Is(e, ErrCaptcha) }},
+		{"captcha answer", layout, answer(200, `{"type":"captcha","captcha":{}}`), func(e error) bool { return errors.Is(e, ErrCaptcha) }},
+		{"captcha in place of a 403", launch, answer(403, `<html>smartcaptcha`), func(e error) bool { return errors.Is(e, ErrCaptcha) }},
+		{"captcha redirect", layout, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/showcaptcha?x=1", http.StatusFound)
+		}, func(e error) bool { return errors.Is(e, ErrCaptcha) }},
+		{"captcha header", layout, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Yandex-Captcha", "1")
+			_, _ = io.WriteString(w, `{}`)
+		}, func(e error) bool { return errors.Is(e, ErrCaptcha) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := testClient(t, tc.h).do(context.Background(), tc.call, &answerA{})
+			if err == nil || !tc.is(err) {
+				t.Fatalf("got %T %v", err, err)
+			}
+		})
+	}
+}
+
+func TestSuccessesThatCarryNothingToRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	empty := layout
+	empty.EmptyOK = true
+	for _, tc := range []struct {
+		name string
+		h    http.HandlerFunc
+		call request
+		out  any
+		ok   bool
+	}{
+		{"204", answer(204, ""), layout, &answerA{}, true},
+		{"empty where that is expected", answer(200, ""), empty, &answerA{}, true},
+		{"empty with nothing to read into", answer(200, ""), layout, nil, true},
+		{"a page with nothing to read into", answer(200, "<html>"), layout, nil, false},
+		{"a dish named captcha", answer(200, `{"name":"captcha burger"}`), layout, &answerA{}, true},
+	} {
+		if err := testClient(t, tc.h).do(ctx, tc.call, tc.out); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+func TestOnlyAConflictOnTheCartIsTriedAgainAndOnlyOnce(t *testing.T) {
+	t.Parallel()
+	full := request{Method: http.MethodPost, Path: pathFullCarts, Token: layout.Token}
+	for _, tc := range []struct {
+		name     string
+		call     request
+		statuses []int
+		calls    int
+		ok       bool
+	}{
+		{"a conflict that passes", full, []int{409, 200}, 2, true},
+		{"a conflict that stays", full, []int{409, 409, 200}, 2, false},
+		{"another failure", full, []int{500, 200}, 1, false},
+		{"a conflict elsewhere", layout, []int{409, 200}, 1, false},
+	} {
+		n := 0
+		c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.statuses[min(n, len(tc.statuses)-1)])
+			n++
+			_, _ = io.WriteString(w, `{}`)
+		})
+		if err := c.do(context.Background(), tc.call, nil); (err == nil) != tc.ok || n != tc.calls {
+			t.Errorf("%s: calls=%d err=%v", tc.name, n, err)
+		}
+	}
+}
+
+func refusal(t *testing.T, body string) *StatusError {
+	t.Helper()
+	err := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "_yasc", Value: "visit-cookie"})
+		w.WriteHeader(400)
+		_, _ = io.WriteString(w, body)
+	}).do(context.Background(), layout, nil)
+	var se *StatusError
+	if !errors.As(err, &se) {
+		t.Fatalf("got %v", err)
+	}
+	return se
+}
+
+func TestARefusalKeepsYandexsWordsAndCodeButDoesNotPrintThem(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ body, words, code string }{
+		{`{"code":5,"err":"Invalid format","errors":{"item_options":["Choose a sauce","Choose a drink"],"group_id":"One only"}}`,
+			"Invalid format; One only; Choose a sauce; Choose a drink", "5"},
+		{`{"code":"place_not_found","message":"No such place"}`, "No such place", "place_not_found"},
+		{`[{"code":"400","title":"cart not exists"}]`, "cart not exists", "400"},
+		{`{"err":"  See https://somewhere.example/a?lat=51.1283 now\n please ","code":"no spaces here"}`, "See  now  please", ""},
+		{`{"err":"` + strings.Repeat("ж", maxWords+50) + `"}`, strings.Repeat("ж", maxWords) + "…", ""},
+		{`{"err":"bad cookie made-up-value"}`, "", ""},
+		{`{"err":"bad visit visit-cookie"}`, "", ""},
+	} {
+		se := refusal(t, tc.body)
+		if se.Words() != tc.words || se.Code != tc.code || !se.Explained {
+			t.Errorf("%.60s: words=%q code=%q explained=%v", tc.body, se.Words(), se.Code, se.Explained)
+		}
+		if tc.words != "" && strings.Contains(se.Error(), tc.words) {
+			t.Errorf("Error shows the words: %v", se)
+		}
+	}
+	if se := refusal(t, `gateway says no`); se.Explained || se.Words() != "" {
+		t.Errorf("a bare page: %+v", se)
+	}
+}
+
+func TestNoErrorShowsAURLACookieOrABody(t *testing.T) {
+	t.Parallel()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	slow := testClient(t, func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	})
+	slow.http.Timeout = 50 * time.Millisecond
+	call := layout
+	call.Token = "Session_id=hidden-value"
+	call.Query = url.Values{}
+	menu := request{Method: http.MethodGet, Path: "/api/v2/menu/retrieve/a-place", Token: call.Token,
+		Query: url.Values{"latitude": {"51.1283"}}}
+	for name, c := range map[string]*Client{
+		"unreachable": New(testHost, WithBaseURL(gone.URL)),
+		"slow":        slow,
+		"refused":     testClient(t, answer(400, `{"payload":"hidden-body"}`)),
+		"broken":      testClient(t, answer(500, `hidden-body`)),
+		"a page":      testClient(t, answer(200, `hidden-body`)),
+	} {
+		err := c.do(context.Background(), menu, &answerA{})
+		if err == nil {
+			t.Fatalf("%s: no error", name)
+		}
+		s := fmt.Sprintf("%v %+v %#v", err, err, err)
+		var cause interface{ Cause() string }
+		if errors.As(err, &cause) {
+			s += cause.Cause()
+		}
+		for _, bad := range []string{"hidden-value", "hidden-body", "51.1283", "http://", "a-place"} {
+			if strings.Contains(s, bad) {
+				t.Errorf("%s: the error shows %q: %s", name, bad, s)
+			}
+		}
+	}
+}

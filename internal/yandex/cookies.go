@@ -1,0 +1,114 @@
+package yandex
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+const maxCookie = 4096
+
+// The characters a cookie value may hold: printable ASCII but space, quote, comma, semicolon and backslash.
+var cookieValue = regexp.MustCompile(`^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+$`)
+
+var (
+	errBadSessionID  = errors.New("this is not the value of the Session_id cookie: copy the value alone, exactly")
+	errBadSessionID2 = errors.New("this is not the value of the sessionid2 cookie: copy the value alone, exactly")
+)
+
+// SessionToken builds, from the two values a person pasted, the token every call takes: the Cookie
+// header value. sessionID2 may be empty. Its errors never hold what was pasted.
+func SessionToken(sessionID, sessionID2 string) (string, error) {
+	sessionID, sessionID2 = strings.TrimSpace(sessionID), strings.TrimSpace(sessionID2)
+	ok := func(v string) bool { return len(v) <= maxCookie && cookieValue.MatchString(v) }
+	if !ok(sessionID) {
+		return "", errBadSessionID
+	}
+	token := "Session_id=" + sessionID
+	if sessionID2 != "" {
+		if !ok(sessionID2) {
+			return "", errBadSessionID2
+		}
+		token += "; sessionid2=" + sessionID2
+	}
+	return token, nil
+}
+
+// The cookies Yandex sets that are sent back to it; every other one is dropped.
+var keptCookies = []string{"PHPSESSID", "_yasc"}
+
+// login is what is kept in memory for one person between calls. Its fields are guarded by Client.mu.
+type login struct {
+	cookies      map[string]string
+	limiter      *limiter
+	session      string // X-Client-Session
+	since, last  time.Time
+	stillChecked bool // Yandex has confirmed the login since the session began
+}
+
+// Format keeps the cookies out of anything that prints a login.
+func (login) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte("login")) }
+
+func (l *login) stale(now time.Time) bool {
+	return l.session == "" || now.Sub(l.last) >= sessionIdle || now.Sub(l.since) >= sessionAge
+}
+
+// loginFor gives what is kept for the identity's person, under its login key, or under its device id
+// while the login is not known yet. Callers hold c.mu.
+func (c *Client) loginFor(id Identity) *login {
+	key := id.LoginKey
+	if key == "" {
+		key = "device " + id.DeviceID
+	}
+	l := c.logins[key]
+	if l == nil {
+		l = &login{cookies: map[string]string{}, limiter: newLimiter(c.rate, c.burst, c.now)}
+		c.logins[key] = l
+	}
+	return l
+}
+
+// begin renews the person's client session if it is over, and gives it with the Cookie header of a call.
+func (c *Client) begin(l *login, token string) (session, cookie string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	if l.stale(now) {
+		l.session, l.since, l.stillChecked = NewDeviceID(), now, false
+	}
+	l.last = now
+	cookie = token
+	for _, name := range keptCookies {
+		if v := l.cookies[name]; v != "" {
+			cookie += "; " + name + "=" + v
+		}
+	}
+	return l.session, cookie
+}
+
+// keep takes from an answer the cookies that are sent back.
+func (c *Client) keep(l *login, set []*http.Cookie) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, k := range set {
+		switch {
+		case !slices.Contains(keptCookies, k.Name):
+		case k.MaxAge < 0 || k.Value == "" || len(k.Value) > maxCookie || !cookieValue.MatchString(k.Value):
+			delete(l.cookies, k.Name)
+		default:
+			l.cookies[k.Name] = k.Value
+		}
+	}
+}
+
+// Forget drops everything kept in memory for a login: its cookies and its client session. Call it when
+// an account is linked, unlinked or found expired.
+func (c *Client) Forget(loginKey string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.logins, loginKey)
+}
