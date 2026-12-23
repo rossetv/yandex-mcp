@@ -176,6 +176,17 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 	bill.Charges = append(bill.Charges,
 		chargeView{Kind: yandex.ChargeDelivery, Amount: amount(q.Offer.Delivery)},
 		chargeView{Kind: yandex.ChargeService, Amount: amount(q.Offer.ServiceFee)})
+	// The checkout's total may hold a charge that neither the basket nor the offer names.
+	rest := q.Total.Amount - q.Bill.Subtotal.Amount + q.Bill.Discount.Amount - q.Offer.Delivery.Amount - q.Offer.ServiceFee.Amount
+	for _, x := range q.Bill.Charges {
+		if x.Kind == yandex.ChargeOther {
+			rest -= x.Amount.Amount
+		}
+	}
+	if rest != 0 {
+		bill.Charges = append(bill.Charges, chargeView{Kind: yandex.ChargeOther,
+			Amount: amount(yandex.Money{Amount: rest, Currency: q.Total.Currency}), Untrusted: Untrusted{Text: "Not itemised by Yandex"}})
+	}
 	total := amount(q.Total)
 	bill.Total, bill.Link, bill.CheaperWith = &total, "", nil
 

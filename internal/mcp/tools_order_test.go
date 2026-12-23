@@ -651,3 +651,26 @@ func TestTheTimesOfAnOrderAreGivenInTheStoresOwnZone(t *testing.T) {
 		t.Errorf("%+v, %v: %s", ready, err, said)
 	}
 }
+
+func TestAChargeOnlyTheCheckoutHoldsGetsALineOfTheBill(t *testing.T) {
+	t.Parallel()
+	kzt := func(n int64) yandex.Money { return yandex.Money{Amount: n, Currency: "KZT"} }
+	for total, lines := range map[int64]string{130000: "delivery 200.00 service 100.00", 150000: "delivery 200.00 service 100.00 other 200.00"} {
+		q := order.Quote{Total: kzt(total)}
+		q.Bill.Subtotal = kzt(100000)
+		q.Bill.Lines = []yandex.CartLine{{ID: "1", Quantity: 1, UnitPrice: kzt(100000), Total: kzt(100000)}}
+		q.Bill.Currency, q.Bill.Discount, q.Bill.Total = "KZT", kzt(0), kzt(100000)
+		q.Offer.Delivery, q.Offer.ServiceFee, q.Offer.Hold = kzt(20000), kzt(10000), kzt(total)
+		out, _, err := quoteAnswer("yandex.example.com", q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, c := range out.(prepareOut).Bill.Charges {
+			got = append(got, string(c.Kind)+" "+c.Amount.Amount)
+		}
+		if strings.Join(got, " ") != lines {
+			t.Errorf("total %d: %q, want %q", total, got, lines)
+		}
+	}
+}
