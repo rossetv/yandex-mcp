@@ -452,7 +452,7 @@ func TestCardsComeFromTheFirstBasketYandexPrices(t *testing.T) {
 	}
 }
 
-// Opening a checkout cancels an order that waits for its payment.
+// Opening a checkout could cancel an order that waits for its payment.
 func TestCardsAreNotReadWhileAnOrderAwaitsPayment(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
