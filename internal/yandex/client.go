@@ -51,7 +51,7 @@ type Client struct {
 	mu      sync.Mutex
 	logins  map[string]*login
 	unknown *limiter         // the one pace of all the calls with no login key
-	pauses  map[string]pause // by login key; "" is all the calls with none
+	pauses  map[string]pause // by Identity.pauseKey; "" is all the calls with none
 
 	stores storeMemory
 }
@@ -216,7 +216,7 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 	// After the wait, during which another call may have been answered with a robot check.
 	why, _ := ctx.Value(settlingKey{}).(error)
 	if why == nil {
-		why = c.held(id.LoginKey)
+		why = c.held(id.pauseKey())
 	}
 	if why != nil && !r.Settles {
 		return notSent{why}
@@ -239,7 +239,7 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 	c.keep(person, resp.Cookies())
 	status := resp.StatusCode
 	if resp.Header.Get("X-Yandex-Captcha") != "" || status/100 == 3 && strings.Contains(resp.Header.Get("Location"), "captcha") {
-		return c.robotCheck(id.LoginKey)
+		return c.robotCheck(id.pauseKey())
 	}
 
 	if r.Large {
@@ -259,13 +259,13 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 	}
 	switch {
 	case isCaptcha(raw):
-		return c.robotCheck(id.LoginKey)
+		return c.robotCheck(id.pauseKey())
 	case status == http.StatusUnauthorized:
 		return ErrUnauthorized
 	case status >= 300 && status < 400:
 		return &TransientError{Reason: fmt.Sprintf("unexpected redirect (status %d)", status), cause: answered(status)}
 	case status == http.StatusTooManyRequests:
-		c.hold(id.LoginKey, c.retryAfter(resp.Header),
+		c.hold(id.pauseKey(), c.retryAfter(resp.Header),
 			&TransientError{Reason: "Yandex Eats is asking for fewer calls; try again later", cause: answered(status)})
 		limited := &TransientError{Reason: fmt.Sprintf("status %d", status), cause: answered(status)}
 		if resp.Header.Get("Retry-After") != "" {

@@ -232,6 +232,8 @@ func (s *Sessions) LinkWithCookie(ctx context.Context, id, sessionID, sessionID2
 	// asked under the last login's device id, and only a first link makes one.
 	who := identity(cmp.Or(recorded, rec.Browser))
 	who.DeviceID = cmp.Or(rec.Devices[rec.LoginKey], yandex.NewDeviceID())
+	// The prefix keeps it apart from every login key.
+	who.LinkKey = "link:" + id
 	login, err := s.yandex.Launch(yandex.WithIdentity(ctx, who), token)
 	if err != nil {
 		return linkError(err)

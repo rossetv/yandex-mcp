@@ -727,3 +727,26 @@ func TestSeeingABrowserMakesNoRecordAndGivesNoneToOneWithout(t *testing.T) {
 		t.Errorf("err=%v browser=%+v", err, e.state(t).Browser)
 	}
 }
+
+func TestARobotCheckMetWhileLinkingHoldsBackOnlyThatPerson(t *testing.T) {
+	e := newEnv(t)
+	other := "ee55ff66"
+	if err := e.store.Create(other, noon); err != nil {
+		t.Fatal(err)
+	}
+	link := func(id string) error {
+		return e.sess.LinkWithCookie(context.Background(), id, devyandex.SessionB, "", nil)
+	}
+	e.captcha.Store(new(launchPath))
+	if err := link(e.id); !errors.Is(err, yandex.ErrCaptcha) {
+		t.Fatalf("err = %v", err)
+	}
+	e.captcha.Store(nil)
+	launches := e.launches()
+	if err := link(e.id); !errors.Is(err, yandex.ErrPaused) || e.launches() != launches {
+		t.Errorf("the same person again: %v, %d more checks", err, e.launches()-launches)
+	}
+	if err := link(other); err != nil {
+		t.Errorf("another person: %v", err)
+	}
+}
