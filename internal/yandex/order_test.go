@@ -15,7 +15,7 @@ const madeUpOrderNr = "000000-00000001"
 
 func madeUpOffer() Offer {
 	return Offer{RequestID: "cart.a", Speed: SpeedStandard, CardID: "card-1", Phone: "+70000000000",
-		Total: Money{Amount: 239300, Currency: "KZT"}, Hold: Money{Amount: 250005, Currency: "KZT"},
+		Total: Money{Amount: 400000, Currency: "KZT"}, Hold: Money{Amount: 500005, Currency: "KZT"},
 		LeaveAtDoorVisible: true, Agreements: []Agreement{{ID: "terms", Text: "t", Required: true}, {ID: "news", Text: "n"}}}
 }
 
@@ -35,7 +35,7 @@ func TestTheOrderBodyIsExactlyWhatTheSiteSends(t *testing.T) {
 		t.Fatalf("%q, %v", nr, err)
 	}
 	want := `{"payment_method_id":5,"phone":"+70000000000","change_on":0,"persons_quantity":0,
-		"payment_information":{"type":"card","id":"card-1","costForCustomer":"2500.05","currency":"KZT"},
+		"payment_information":{"type":"card","id":"card-1","costForCustomer":"5000.05","currency":"KZT"},
 		"extended_options":[{"type":"delivery_options","leave_at_the_door":false},{"type":"agreement_confirmations","agreement_ids":["terms"]}],
 		"payment":{"recently_link_cards":false},"place_slug":"made_up_shop",
 		"address":{"areas":[],"city":"Testville","districts":[],"floor":"2","house":"1","id":"101","location":{"latitude":51.1283,"longitude":71.4305},"street":"Made-up Street","version":3},

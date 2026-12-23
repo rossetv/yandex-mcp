@@ -231,15 +231,15 @@ func cartBill(total, bag string) string {
 		"country":{"code":"KZ","currency":{"code":"KZT","sign":"₸"}},
 		"place":{"name":"A Shop","slug":"a-shop","brand_slug":"a","business":"shop"},
 		"items":[
-		 {"id":9223441683084,"item_id":0,"public_id":"p-1","name":"Plums","quantity":3,"decimal_price":"600.50","decimal_promo_price":"150.25",
+		 {"id":1000000000001,"item_id":0,"public_id":"p-1","name":"Plums","quantity":3,"decimal_price":"600.50","decimal_promo_price":"150.25",
 		  "subtotal":"1801.50","promo_subtotal":"450.75","item_options":[],
-		  "place_menu_item":{"available":true,"in_stock":2,"is_catch_weight":true,"weight_data":{"price_per_kg":"353","quantim_value_g":500}}},
-		 {"id":2,"item_id":0,"public_id":"p-2","name":"Kefir","quantity":1,"decimal_price":"524","subtotal":"524",
+		  "place_menu_item":{"available":true,"in_stock":2,"is_catch_weight":true,"weight_data":{"price_per_kg":"400","quantim_value_g":500}}},
+		 {"id":2,"item_id":0,"public_id":"p-2","name":"Kefir","quantity":1,"decimal_price":"500","subtotal":"500",
 		  "place_menu_item":{"available":false,"adult":true,"labels":["need_verification"]}}],
-		"charges":[{"title":"A bag","cost":"` + bag + `","type":"delivery"},{"title":"Courier","cost":"1 610,50 $SIGN$$CURRENCY$","type":"delivery"}],
-		"additional_payments":[{"amount":{"amount":"25 $SIGN$$CURRENCY$"},"title":{"text":"A bag"},"type":"delivery_fee"}],
-		"expenses_holding":{"title":"Running the service","holding_amount":1099,"description":"d"},
-		"decimal_subtotal":"2350.50","decimal_delivery_fee":"1610.5","decimal_discount":"10","decimal_total":"` + total + `",
+		"charges":[{"title":"A bag","cost":"` + bag + `","type":"delivery"},{"title":"Courier","cost":"1 500,50 $SIGN$$CURRENCY$","type":"delivery"}],
+		"additional_payments":[{"amount":{"amount":"50 $SIGN$$CURRENCY$"},"title":{"text":"A bag"},"type":"delivery_fee"}],
+		"expenses_holding":{"title":"Running the service","holding_amount":1000,"description":"d"},
+		"decimal_subtotal":"2326.50","decimal_delivery_fee":"1500.5","decimal_discount":"10","decimal_total":"` + total + `",
 		"requirements":{"min_order_cost":1500,"violated_constraints":[{"type":"min_order_cost","title":"Minimum order","violation_message":"Add more"}]}}}`
 }
 
@@ -259,11 +259,11 @@ func TestCartListReadsTheWholeCostAndCountsNoBagAndNoLavka(t *testing.T) {
 			{"cart_id":"c1","place_slug":"lavka_x","place_business":"shop"},
 			{"cart_id":"c2","place_slug":"a-store","place_business":"store"},
 			{"cart_id":"c3","place_slug":"a-shop","place_business":"shop","items":[{"id":1},{"id":2}],
-			 "items_cost_decimal":"2323","promo_subtotal_decimal":"724","country":{"currency":{"code":"KZT"}}}]}`,
+			 "items_cost_decimal":"5000","promo_subtotal_decimal":"1000","country":{"currency":{"code":"KZT"}}}]}`,
 		"POST /eats/v1/cart/v2/full-carts": `{"cart":{"items":[{"id":1}]}}`,
 	})
 	got, err := c.Carts(context.Background(), cartTokenA, cartAt)
-	want := []CartSummary{{Slug: "a-shop", Kind: KindShop, CartID: "c3", Lines: 1, Cost: cartKZT(232300)}}
+	want := []CartSummary{{Slug: "a-shop", Kind: KindShop, CartID: "c3", Lines: 1, Cost: cartKZT(500000)}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v %v", got, err)
 	}
@@ -271,19 +271,19 @@ func TestCartListReadsTheWholeCostAndCountsNoBagAndNoLavka(t *testing.T) {
 
 func TestCartBillIsReadExactly(t *testing.T) {
 	t.Parallel()
-	got, asked, err := cartRead(t, cartBill("3699.25", "25 $SIGN$$CURRENCY$"))
+	got, asked, err := cartRead(t, cartBill("3491.25", "50 $SIGN$$CURRENCY$"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Cart{ID: "c1", Revision: "4", Slug: "a-shop", Kind: KindShop, Brand: "a", StoreName: "A Shop", Currency: "KZT",
 		Lines: []CartLine{
-			{ID: "9223441683084", ItemID: "p-1", Name: "Plums", Quantity: 3, UnitPrice: cartKZT(15025), Total: cartKZT(45075),
-				Weight: &Weight{StepGrams: 500, PerKg: cartKZT(35300)}},
-			{ID: "2", ItemID: "p-2", Name: "Kefir", Quantity: 1, UnitPrice: cartKZT(52400), Total: cartKZT(52400), Adult: true, NeedsDocs: true},
+			{ID: "1000000000001", ItemID: "p-1", Name: "Plums", Quantity: 3, UnitPrice: cartKZT(15025), Total: cartKZT(45075),
+				Weight: &Weight{StepGrams: 500, PerKg: cartKZT(40000)}},
+			{ID: "2", ItemID: "p-2", Name: "Kefir", Quantity: 1, UnitPrice: cartKZT(50000), Total: cartKZT(50000), Adult: true, NeedsDocs: true},
 		},
-		Charges: []Charge{{"A bag", cartKZT(2500), ChargeOther}, {"Courier", cartKZT(161050), ChargeDelivery},
-			{"Running the service", cartKZT(109900), ChargeService}},
-		Subtotal: cartKZT(97475), Delivery: cartKZT(161050), Discount: cartKZT(1000), Total: cartKZT(369925), MinOrder: cartKZT(150000),
+		Charges: []Charge{{"A bag", cartKZT(5000), ChargeOther}, {"Courier", cartKZT(150050), ChargeDelivery},
+			{"Running the service", cartKZT(100000), ChargeService}},
+		Subtotal: cartKZT(95075), Delivery: cartKZT(150050), Discount: cartKZT(1000), Total: cartKZT(349125), MinOrder: cartKZT(150000),
 		Violations: []string{"Add more", "Only 2 of Plums left"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -296,8 +296,8 @@ func TestCartBillIsReadExactly(t *testing.T) {
 
 func TestCartBillThatDoesNotAddUpKeepsYandexsTotalAndSaysSo(t *testing.T) {
 	t.Parallel()
-	for total, rest := range map[string]int64{"3715": 1575, "3615": -8425} {
-		got, _, err := cartRead(t, cartBill(total, "25 $SIGN$$CURRENCY$"))
+	for total, rest := range map[string]int64{"3507": 1575, "3407": -8425} {
+		got, _, err := cartRead(t, cartBill(total, "50 $SIGN$$CURRENCY$"))
 		if err != nil || len(got.Charges) != 4 {
 			t.Fatalf("%s: %+v %v", total, got.Charges, err)
 		}
@@ -311,16 +311,16 @@ func TestCartBillThatDoesNotAddUpKeepsYandexsTotalAndSaysSo(t *testing.T) {
 func TestCartChargeIsReadOnlyFromItsTemplate(t *testing.T) {
 	t.Parallel()
 	const tpl = " $SIGN$$CURRENCY$"
-	for text, want := range map[string]int64{"25" + tpl: 2500, "1099" + tpl: 109900, "12 345" + tpl: 1234500,
-		"1\u00a0099" + tpl: 109900, "1\u202f099.5" + tpl: 109950, "0,05\u00a0$SIGN$$CURRENCY$": 5,
+	for text, want := range map[string]int64{"50" + tpl: 5000, "1000" + tpl: 100000, "12 345" + tpl: 1234500,
+		"1\u00a0000" + tpl: 100000, "1\u202f000.5" + tpl: 100050, "0,05\u00a0$SIGN$$CURRENCY$": 5,
 		"1,500.00" + tpl: 150000, "1.500,5" + tpl: 150050, "12,345,678.90" + tpl: 1234567890, "1 500,00" + tpl: 150000} {
 		if got, err := cartAmount(text, "KZT"); err != nil || got != cartKZT(want) {
 			t.Errorf("%q: %v %v", text, got, err)
 		}
 	}
 	// A comma or a point before three digits may mark thousands or decimals.
-	for _, text := range []string{"", "25", "25 ₸", "free" + tpl, "-25" + tpl, "10 99" + tpl, "25" + tpl + " x", "0.001" + tpl,
-		"1,500" + tpl, "1.500" + tpl, "1 500,000" + tpl, "1,500,000" + tpl, "1.500.00" + tpl, "1,50.00" + tpl, "25.0000" + tpl} {
+	for _, text := range []string{"", "50", "50 ₸", "free" + tpl, "-50" + tpl, "10 00" + tpl, "50" + tpl + " x", "0.001" + tpl,
+		"1,500" + tpl, "1.500" + tpl, "1 500,000" + tpl, "1,500,000" + tpl, "1.500.00" + tpl, "1,50.00" + tpl, "50.0000" + tpl} {
 		if got, err := cartAmount(text, "KZT"); err == nil {
 			t.Errorf("%q was read as %v", text, got)
 		}
@@ -329,13 +329,13 @@ func TestCartChargeIsReadOnlyFromItsTemplate(t *testing.T) {
 
 func TestCartChargeThatCannotBeReadIsLeftToTheUnitemisedRest(t *testing.T) {
 	t.Parallel()
-	body := strings.Replace(cartBill("3699.25", "1,500 $SIGN$$CURRENCY$"), `"holding_amount":1099`, `"holding_amount":"free"`, 1)
+	body := strings.Replace(cartBill("3491.25", "1,500 $SIGN$$CURRENCY$"), `"holding_amount":1000`, `"holding_amount":"free"`, 1)
 	got, _, err := cartRead(t, body)
-	want := []Charge{{"Courier", cartKZT(161050), ChargeDelivery}, {"Not itemised by Yandex", cartKZT(112400), ChargeOther}}
-	if err != nil || got.Total != cartKZT(369925) || !slices.Equal(got.Charges, want) {
+	want := []Charge{{"Courier", cartKZT(150050), ChargeDelivery}, {"Not itemised by Yandex", cartKZT(105000), ChargeOther}}
+	if err != nil || got.Total != cartKZT(349125) || !slices.Equal(got.Charges, want) {
 		t.Errorf("total=%v charges=%+v %v", got.Total, got.Charges, err)
 	}
-	if got, _, err := cartRead(t, cartBill("1,500", "25 $SIGN$$CURRENCY$")); err == nil {
+	if got, _, err := cartRead(t, cartBill("1,500", "50 $SIGN$$CURRENCY$")); err == nil {
 		t.Errorf("a basket with an unreadable total was read: %v", got.Total)
 	}
 }

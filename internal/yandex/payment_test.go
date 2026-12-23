@@ -91,8 +91,8 @@ func TestAnOrderAwaitingPaymentIsRead(t *testing.T) {
 			t.Errorf("%s: %+v, %v", name, a, err)
 		}
 	}
-	a, err := read(200, `{"order_nr":"`+madeUpOrderNr+`","cart":{"id":"cart","decimal_total":"2393.00","place_slug":"made_up_shop","place":{"name":"Made-up Shop"}}}`)
-	if err != nil || a == nil || a.Total == nil || *a.Total != (Money{Amount: 239300, Currency: "KZT"}) {
+	a, err := read(200, `{"order_nr":"`+madeUpOrderNr+`","cart":{"id":"cart","decimal_total":"4000.00","place_slug":"made_up_shop","place":{"name":"Made-up Shop"}}}`)
+	if err != nil || a == nil || a.Total == nil || *a.Total != (Money{Amount: 400000, Currency: "KZT"}) {
 		t.Fatalf("%+v, %v", a, err)
 	}
 	if a.Number != madeUpOrderNr || a.CartID != "cart" || a.StoreSlug != "made_up_shop" || a.StoreName != "Made-up Shop" {
