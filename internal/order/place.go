@@ -187,6 +187,12 @@ func (p *Placer) Prepare(ctx context.Context, account, store string, faster bool
 	if faster {
 		speed = yandex.SpeedPriority
 	}
+	// Ordering is off after a link, so without this a person with no sign-in would be told to turn it on.
+	if rec, err := p.Attempts.Get(account); err != nil {
+		return Quote{}, unreadable(VerbPrepare, err)
+	} else if err := linked(rec); err != nil {
+		return Quote{}, err
+	}
 	if err := p.gate(ctx, account, store, VerbPrepare); err != nil {
 		return Quote{}, err
 	}
@@ -367,6 +373,26 @@ func basketLeft(verb string, a accounts.Attempt, err error) error {
 	return &Refusal{Verb: verb, Reason: reason, Advice: "Ask the person to clear that basket in the Yandex Eats app, then try again."}
 }
 
+// Linked gives accounts.ErrNotLinked or accounts.ErrExpired where the person's record says that there is no
+// usable sign-in. It asks Yandex Eats nothing.
+func (p *Placer) Linked(_ context.Context, account string) error {
+	rec, err := p.Attempts.Get(account)
+	if err != nil {
+		return err
+	}
+	return linked(rec)
+}
+
+func linked(rec accounts.Record) error {
+	switch rec.State {
+	case accounts.NotLinked:
+		return accounts.ErrNotLinked
+	case accounts.Expired:
+		return accounts.ErrExpired
+	}
+	return nil
+}
+
 // Place orders what the code was prepared for, if the store and total are the ones shown and the
 // order is still exactly as shown. The order is sent at most once per code, never retried, and is
 // sent out even if ctx ends. A code already used is answered from its attempt on the record, even
@@ -400,6 +426,9 @@ func (p *Placer) place(ctx context.Context, account, code, store string, total y
 		res.Reused = true
 		res.Notes = append([]string{"This code was used already: nothing new was sent."}, res.Notes...)
 		return res, nil
+	}
+	if err := linked(rec); err != nil {
+		return Result{}, err
 	}
 	quotes := p.Preparer.Quotes
 	q, used, prior, err := quotes.Find(account, code, store, total)

@@ -435,7 +435,7 @@ func TestEveryOrderThatMayBeItIsNamedAndRuledOutByNumberAlone(t *testing.T) {
 		[4]string{"1-2", "Lantern", "5.00", "2 January 17:05"},
 		[4]string{"1-1", "Lantern", "1000.00", "2 January 17:00"})
 	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
-	refused(t, err, "1-2", "KZT 5.00", "1-1", "Lantern", "KZT 1000.00", "2030-01-02 12:00 UTC", "other_order_numbers 1-2, 1-1")
+	refused(t, err, "1-2", "KZT 5.00", "1-1", "KZT 1000.00", "2030-01-02 12:00 UTC", "other_order_numbers 1-2, 1-1")
 	_, err = e.p.Resolve(WithOtherOrder(WithPersonChecked(ctx), "1-2", "9-9"), person, noodles, false, "seen")
 	refused(t, err, "order 1-1", "may be that order")
 	_, err = e.p.Resolve(WithOtherOrder(ctx, "1-2", "1-1"), person, noodles, false, "seen")

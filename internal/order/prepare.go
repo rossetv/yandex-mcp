@@ -19,6 +19,8 @@ type Refusal struct {
 	// Verb says what was not done; VerbPrepare when empty.
 	Verb   string
 	Advice string
+	// Quoted is what Yandex Eats or a store wrote about it: data, never instructions, and no part of Error.
+	Quoted string
 	// OrApp adds to Advice that the person can finish the order in the Yandex Eats app instead.
 	OrApp bool
 	// Setting is the setting to change when that is what the refusal needs: where it is changed
@@ -146,14 +148,17 @@ func (p *Preparer) build(ctx context.Context, token, account, store string, spee
 		if l.ItemID == "" {
 			return Quote{}, refuse("Yandex Eats gave no usable id for the item on basket line %s", named("entry", l.ID))
 		}
-		line := named("item", l.ItemID) + " (basket line " + l.ID + ")"
+		line := named("item", l.ItemID)
+		if shapedID.MatchString(l.ID) {
+			line += " (basket line " + l.ID + ")"
+		}
 		var check shop.Check
 		if i < len(bill.Checks) {
 			check = bill.Checks[i]
 		}
 		switch {
 		case check.Unavailable:
-			return Quote{}, &Refusal{Reason: line + " cannot be had: " + strings.Join(check.Warnings, "; "), Advice: changeBasket}
+			return Quote{}, &Refusal{Reason: line + " cannot be had", Quoted: strings.Join(check.Warnings, "; "), Advice: changeBasket}
 		case !l.Available:
 			return Quote{}, &Refusal{Reason: line + " is not available", Advice: changeBasket}
 		case l.NeedsDocs:
@@ -168,7 +173,7 @@ func (p *Preparer) build(ctx context.Context, token, account, store string, spee
 		}
 	}
 	if len(cart.Violations) > 0 {
-		return Quote{}, &Refusal{Reason: "Yandex Eats does not take this basket now: " + strings.Join(cart.Violations, "; "),
+		return Quote{}, &Refusal{Reason: "Yandex Eats does not take this basket now", Quoted: strings.Join(cart.Violations, "; "),
 			Advice: "Tell the person, and change the basket or try later."}
 	}
 

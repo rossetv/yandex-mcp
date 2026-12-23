@@ -330,6 +330,7 @@ func TestAWrongStoreOrTotalSendsNothingAndKeepsTheCode(t *testing.T) {
 	} {
 		if c.account == stranger {
 			must(t, e.store.Create(stranger, noon))
+			must(t, e.sessions.LinkWithCookie(ctx, stranger, devyandex.SessionB, devyandex.SessionB, nil))
 		}
 		if _, err := e.p.Place(ctx, c.account, q.Code, c.store, c.total); !errors.Is(err, c.want) {
 			t.Errorf("%+v: %v", c, err)

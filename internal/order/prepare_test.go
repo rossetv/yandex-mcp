@@ -75,7 +75,7 @@ func TestPrepareRefuses(t *testing.T) {
 		"two cards and none chosen":       {func(e *env) { e.dev.SetCards(devyandex.SessionA, 2) }, "several saved cards"},
 		"no card":                         {func(e *env) { e.dev.SetCards(devyandex.SessionA, 0) }, "card"},
 		"sold out":                        {func(e *env) { e.dev.SellOut(noodles, tea) }, "item 1001"},
-		"store closed":                    {func(e *env) { e.dev.CloseStore(noodles) }, "closed"},
+		"store closed":                    {func(e *env) { e.dev.CloseStore(noodles) }, "does not take this basket"},
 		"not now":                         {func(e *env) { e.dev.SetCheckout(devyandex.Checkout{NotNow: true}) }, "no order for delivery now"},
 		"promo code":                      {func(e *env) { e.dev.SetCheckout(devyandex.Checkout{PromoCode: true}) }, "promo code"},
 		"another login": {func(e *env) {
@@ -223,5 +223,30 @@ func TestAnOrdersStartIsGivenInTheStoresTime(t *testing.T) {
 	must(t, err)
 	if _, east := res.Started.Zone(); !res.Started.Equal(noon) || east != 5*60*60 {
 		t.Fatalf("started %v", res.Started)
+	}
+}
+
+func TestARefusalKeepsWhatYandexWroteApartFromItsOwnWords(t *testing.T) {
+	const words = "made-up words of a store"
+	e := newEnv(t)
+	e.add(noodles, tea, 5)
+	e.rewrite("/eats/v1/cart/v2/full-carts", func(body string) string {
+		return strings.Replace(body, `"violated_constraints":[]`, `"violated_constraints":[{"type":"x","violation_message":"`+words+`"}]`, 1)
+	})
+	_, err := e.p.Prepare(ctx, person, noodles, false)
+	ref, ok := IsRefusal(err)
+	if !ok || ref.Quoted != words || strings.Contains(err.Error(), words) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestAStoresNameInTheHistoryIsQuotedApart(t *testing.T) {
+	e := newEnv(t)
+	e.lost()
+	e.shows("1-1", "made-up words of a store", "1000.00", "", noodles)
+	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
+	ref, ok := IsRefusal(err)
+	if !ok || !strings.Contains(ref.Quoted, "made-up words") || strings.Contains(err.Error(), "made-up words") {
+		t.Fatalf("%v", err)
 	}
 }

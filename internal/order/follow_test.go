@@ -1036,9 +1036,12 @@ func TestAfterACancelAnUnreadablePaymentKeepsTheWarning(t *testing.T) {
 	for name, c := range map[string]struct {
 		status  string
 		ordered bool
+		checked bool
 		state   accounts.AttemptState
 		outcome string
 	}{
+		"not ordered, checked":          {status: "created", checked: true, state: accounts.AttemptFailed, outcome: cancelledCharged},
+		"not ordered, unchecked":        {status: "created", state: accounts.AttemptUnknown, outcome: paidCancelled},
 		"tracking cancelled":            {status: "cancelled", state: accounts.AttemptFailed, outcome: cancelledCharged},
 		"ordered, tracking says little": {status: "created", ordered: true, state: accounts.AttemptUnknown, outcome: paidCancelled},
 	} {
@@ -1056,15 +1059,30 @@ func TestAfterACancelAnUnreadablePaymentKeepsTheWarning(t *testing.T) {
 				}
 				return true
 			})
-			_, err := e.p.Resolve(ctx, person, noodles, c.ordered, "seen")
+			in := ctx
+			if c.checked {
+				in = WithPersonChecked(in)
+			}
+			_, err := e.p.Resolve(in, person, noodles, c.ordered, "seen")
 			want(t, e.only(), c.state, c.outcome)
-			if c.ordered {
+			if c.state == accounts.AttemptUnknown {
 				refused(t, err, "cancel", "charged", "bank", "person_checked_app")
 			} else {
 				must(t, err)
 			}
 		})
 	}
+}
+
+func TestAfterACancelNothingIsRecordedAsNotOrderedOnceTheCallHasEnded(t *testing.T) {
+	e := cancelledAndPaid(t, "created")
+	in, cancel := context.WithCancel(WithPersonChecked(ctx))
+	defer cancel()
+	e.before(paymentPath, func(*http.Request) { cancel() })
+	if _, err := e.p.Resolve(in, person, noodles, false, "seen"); err == nil {
+		t.Fatal("recorded")
+	}
+	want(t, e.only(), accounts.AttemptUnknown, paidCancelled)
 }
 
 // These words are on records already written, and what is done about an order turns on them.

@@ -183,8 +183,11 @@ func (p *Placer) byNumber(ctx context.Context, account string, a accounts.Attemp
 		return "", "", &Refusal{Verb: VerbResolve, Reason: order + " exists at Yandex Eats and is not paid",
 			Advice: "Ask the person to pay or cancel it in the Yandex Eats app, then call resolve_order again."}
 	// Recording that it was ordered never sends anything, so it needs no answer from Yandex.
-	case ordered && cancelSent && !checked:
+	// Asked, and told neither: after a cancel only the person can say, whichever the outcome.
+	case cancelSent && (ordered || err == nil && ctx.Err() == nil) && !checked:
 		return mayBeCharged("does not say what came of it")
+	case cancelSent && !ordered && err == nil && ctx.Err() == nil:
+		return accounts.AttemptFailed, cancelledCharged, nil
 	case ordered:
 		return accounts.AttemptPlaced, settledOrdered, nil
 	case errors.Is(err, errOtherLogin):
@@ -246,10 +249,11 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 	}
 	whats := make([]string, len(found))
 	numbers, rulable := slices.Clone(others), true
+	var stores []string
 	for i, f := range found {
 		whats[i] = named("order", f.order.Number)
 		if f.order.StoreName != "" {
-			whats[i] += " from " + f.order.StoreName
+			stores = append(stores, whats[i]+" from "+f.order.StoreName)
 		}
 		if f.order.Total != nil {
 			whats[i] += " for " + moneyText(*f.order.Total)
@@ -270,7 +274,7 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 		advice += " Only if the person, having looked, says that " + different + ", call resolve_order again with not_ordered, " +
 			"person_checked_app and other_order_numbers " + strings.Join(numbers, ", ") + "."
 	}
-	return nil, &Refusal{Verb: VerbResolve, Reason: reason, Advice: advice}
+	return nil, &Refusal{Verb: VerbResolve, Reason: reason, Quoted: strings.Join(stores, "; "), Advice: advice}
 }
 
 // clockSlack is how far Yandex's clock may be from this server's.
