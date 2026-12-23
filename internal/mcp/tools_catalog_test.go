@@ -448,3 +448,41 @@ func (r *shopRig) editCart(edit func(cart map[string]any)) {
 		return true
 	})
 }
+
+func TestSearchItemsWithNoWordsGivesARestaurantsMenu(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	out, got := ask[searchItemsOut](t, r, "search_items", `{"store":"`+north+`"}`)
+	if len(out.Menu) < 2 || out.Menu[0].Untrusted.Name == "" || len(out.Menu[0].Dishes) == 0 ||
+		out.Menu[0].Dishes[0].Untrusted.Name == "" || out.Menu[0].Dishes[0].Price.Amount == "" {
+		t.Fatalf("%s %+v", got.said, out.Menu)
+	}
+	wantUnmarked(t, got, out.Menu[0].Untrusted.Name, out.Menu[0].Dishes[0].Untrusted.Name)
+	one, _ := ask[searchItemsOut](t, r, "search_items", `{"store":"`+north+`","category":"`+out.Menu[1].Untrusted.Name+`"}`)
+	if len(one.Menu) != 1 || one.Menu[0].Untrusted.Name != out.Menu[1].Untrusted.Name {
+		t.Errorf("%+v", one.Menu)
+	}
+	for name, args := range map[string]string{
+		"a shop":               `{"store":"green_crate"}`,
+		"no such category":     `{"store":"` + north + `","category":"made up"}`,
+		"a category and words": `{"store":"` + north + `","category":"made up","searches":["tea"]}`,
+	} {
+		if got := r.tool(t, ann, "search_items", args); !got.isError {
+			t.Errorf("%s: %s", name, got.said)
+		}
+	}
+}
+
+func TestALongMenuIsCutAndSaysSo(t *testing.T) {
+	t.Parallel()
+	sections := []yandex.MenuSection{{Name: "Soups", Items: make([]yandex.Item, maxMenuDishes)}, {Name: "Teas", Items: make([]yandex.Item, 2)}}
+	for _, s := range sections {
+		for i := range s.Items {
+			s.Items[i].Price = yandex.Money{Amount: 100, Currency: "KZT"}
+		}
+	}
+	menu, cut, err := menuViews(sections)
+	if err != nil || cut != 2 || len(menu) != 2 || len(menu[0].Dishes) != maxMenuDishes || len(menu[1].Dishes) != 0 {
+		t.Error(err, cut, len(menu))
+	}
+}

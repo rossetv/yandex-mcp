@@ -123,6 +123,33 @@ func (w wireItem) item(kind Kind, cur string) (Item, bool) {
 type described struct {
 	Item
 	description string
+	category    string // the first the menu lists it in
+}
+
+// MenuSection is one category of a restaurant's menu.
+type MenuSection struct {
+	Name  string
+	Items []Item
+}
+
+// Menu gives a restaurant's menu for today, category by category.
+func (c *Client) Menu(ctx context.Context, token, slug string, at Point) ([]MenuSection, error) {
+	if err := checkStore(slug); err != nil {
+		return nil, err
+	}
+	dishes, err := c.menu(c.operation(ctx), token, slug, at)
+	if err != nil {
+		return nil, err
+	}
+	var out []MenuSection
+	for _, d := range dishes {
+		if n := len(out); n == 0 || out[n-1].Name != d.category {
+			out = append(out, MenuSection{Name: d.category})
+		}
+		last := &out[len(out)-1]
+		last.Items = append(last.Items, d.Item)
+	}
+	return out, nil
 }
 
 // menu reads a restaurant's whole menu.
@@ -149,12 +176,13 @@ func (c *Client) menu(send sender, token, slug string, at Point) ([]described, e
 	// A dish may be listed in more than one category.
 	listed := map[string]bool{}
 	eachOf(out.Payload.Categories, func(cat struct {
+		Name  string            `json:"name"`
 		Items []json.RawMessage `json:"items"`
 	}) {
 		eachOf(cat.Items, func(w wireItem) {
 			if it, ok := w.item(KindRestaurant, cur); ok && !listed[it.ID] {
 				listed[it.ID] = true
-				dishes = append(dishes, described{it, w.Description})
+				dishes = append(dishes, described{it, w.Description, cleanWords(cat.Name)})
 			}
 		})
 	})
