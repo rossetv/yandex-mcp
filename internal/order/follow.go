@@ -331,6 +331,8 @@ func (w *watch) again(now time.Time) (time.Duration, bool) {
 // reports whether the attempt is settled or gone, for good.
 func (f *Follower) run(account, key string) (settled bool) {
 	var w watch
+	// The bank's page goes with the following, however the order left it: somebody else may have moved it on.
+	defer f.p.forgetURL(account, key)
 	for f.ctx.Err() == nil {
 		wait, settled := f.step(account, key, &w)
 		if settled {

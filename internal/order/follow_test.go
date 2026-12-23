@@ -1136,3 +1136,20 @@ func TestACheckTellsOfACancelThatWentOutWhileItReadTheBank(t *testing.T) {
 		t.Fatalf("got %+v", res)
 	}
 }
+
+func TestFollowForgetsTheBankPageOfAnOrderThatSomebodyElseEnded(t *testing.T) {
+	e := newFollowing(t)
+	var key string
+	var held bool
+	e.woke = func(int) {
+		if key == "" && e.p.verifyURL(person, e.only().Key) != "" {
+			key, held = e.only().Key, true
+			must(t, e.store.Update(person, func(r *accounts.Record) error { r.Attempts = nil; return nil }))
+		}
+	}
+	e.order(devyandex.Payment{Script: devyandex.NeverApproved})
+	e.idle(e.f)
+	if !held || e.p.verifyURL(person, key) != "" {
+		t.Fatalf("held %v, still held %q", held, e.p.verifyURL(person, key))
+	}
+}
