@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rossetv/yandex-mcp/internal/shop"
@@ -44,6 +45,7 @@ type lineResult struct {
 	Options        []choiceOut    `json:"options,omitempty"`
 	Groups         []groupOut     `json:"option_groups,omitempty"` // the item's choices, when the line is refused over them
 	Untrusted      lineResultText `json:"untrusted"`
+	stepGrams      int            // of goods sold by weight
 }
 
 type updateOut struct {
@@ -109,8 +111,8 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	unclear := false
 	for i, o := range got.Outcomes {
 		res := lineResult{ItemID: shortened(o.ItemID), Line: shortened(o.Line), Result: o.Result, Quantity: o.Quantity,
-			QuantityBefore: o.Was,
-			Untrusted:      lineResultText{Name: shortened(o.Name), Reason: shortened(o.Reason), Words: shortened(o.Words)}}
+			QuantityBefore: o.Was, stepGrams: o.StepGrams,
+			Untrusted: lineResultText{Name: shortened(o.Name), Reason: shortened(o.Reason), Words: shortened(o.Words)}}
 		if res.Options, err = renderChoices(o.Options); err != nil {
 			c.d.Log.Warn("mcp choices unshown", "cause", causeClass(err))
 		}
@@ -171,7 +173,7 @@ func outcomeSaid(i int, r lineResult) string {
 		said += holds(r)
 	}
 	if r.QuantityBefore != nil {
-		said += fmt.Sprintf(", before it held %d", *r.QuantityBefore)
+		said += ", before it held " + r.counted(*r.QuantityBefore)
 	}
 	return said + "."
 }
@@ -180,5 +182,13 @@ func holds(r lineResult) string {
 	if r.Quantity == nil {
 		return ", how many the basket holds is unknown"
 	}
-	return fmt.Sprintf(", the basket holds %d", *r.Quantity)
+	return ", the basket holds " + r.counted(*r.Quantity)
+}
+
+// counted words a quantity, which for goods sold by weight counts steps and not pieces.
+func (r lineResult) counted(n int) string {
+	if r.stepGrams == 0 || n == 0 {
+		return strconv.Itoa(n)
+	}
+	return fmt.Sprintf("%d g (%d steps of %d g)", n*r.stepGrams, n, r.stepGrams)
 }

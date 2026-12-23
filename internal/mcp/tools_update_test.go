@@ -180,3 +180,9 @@ func TestAnUnchangedLineWithAReasonPointsToIt(t *testing.T) {
 	said := outcomeSaid(0, lineResult{Result: shop.Unchanged, Untrusted: lineResultText{Reason: "why"}})
 	wantAll(t, said, "reason is under untrusted")
 }
+
+func TestAWeighedItemsCountIsSaidInGrams(t *testing.T) {
+	t.Parallel()
+	said := outcomeSaid(0, lineResult{Result: shop.Changed, Quantity: new(3), QuantityBefore: new(1), stepGrams: 500})
+	wantAll(t, said, "holds 1500 g (3 steps of 500 g)", "before it held 500 g")
+}

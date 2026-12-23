@@ -55,6 +55,8 @@ type Outcome struct {
 	Result  Result   `json:"result"`
 	Reason  string   `json:"reason,omitempty"`
 	Words   string   `json:"yandex_says,omitempty"`
+	// StepGrams is what one of the quantity weighs, 0 for goods not sold by weight.
+	StepGrams int `json:"-"`
 	// Groups are the item's choices, given when a line is refused over them.
 	Groups []yandex.OptionGroup `json:"option_groups,omitempty"`
 }
@@ -364,6 +366,9 @@ func (u *update) target(r Line, cart yandex.Cart, l *lineState) *plan {
 	// of is the plan for a line the basket has, as it stands.
 	of := func(line yandex.CartLine) *plan {
 		l.out.Line, l.out.ItemID, l.out.Name = line.ID, line.ItemID, line.Name
+		if line.Weight != nil {
+			l.out.StepGrams = line.Weight.StepGrams
+		}
 		return &plan{lineID: line.ID, itemID: line.ItemID, picks: line.Picks, qty: line.Quantity, was: line.Quantity, result: Changed}
 	}
 	if (r.ItemID == "") == (r.Line == "") {
@@ -534,6 +539,9 @@ func (u *update) describe(o *Outcome, r Line) {
 		}
 		if found {
 			o.Name, picks, names = line.Name, line.Picks, line.PickNames
+			if line.Weight != nil {
+				o.StepGrams = line.Weight.StepGrams
+			}
 		}
 		if len(same) < 2 {
 			// A line that was not found is the zero one.

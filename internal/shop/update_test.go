@@ -606,3 +606,19 @@ func TestADishSentWithNoChoicesIsToldWhichOnesItNeeds(t *testing.T) {
 		t.Error(required, o.Reason)
 	}
 }
+
+func TestAWeighedLineSaysWhatAStepWeighs(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.update(t, noodles, Line{ItemID: tea})
+	e.editCart(true, func(cart map[string]any) {
+		item := cart["items"].([]any)[0].(map[string]any)["place_menu_item"].(map[string]any)
+		item["is_catch_weight"], item["weight_data"] = true, map[string]any{"price_per_kg": "900", "quantim_value_g": 500}
+	})
+	id := e.lines(t, person, noodles)[0].ID
+	for _, req := range []Line{{Line: id, Quantity: n(1)}, {Line: id, Quantity: n(0)}} {
+		if o := e.update(t, noodles, req).Outcomes[0]; o.StepGrams != 500 {
+			t.Errorf("%+v", o)
+		}
+	}
+}
