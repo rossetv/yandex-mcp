@@ -1,0 +1,140 @@
+package yandex
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"testing"
+	"time"
+)
+
+func paymentJSON(payment, more string) string {
+	return `{"order":{"title":"Made-up title","order":{"order_id":"` + madeUpOrderNr + `"},"payment":{` + payment + `}},"meta":{"check_after":1.5}` + more + `}`
+}
+
+func TestEachPaymentStatusIsRead(t *testing.T) {
+	t.Parallel()
+	for name, x := range map[string]struct {
+		body string
+		want PaymentState
+	}{
+		"pending":                   {paymentJSON(`"status":"pending"`, ``), PaymentWaiting},
+		"sbp":                       {paymentJSON(`"status":"sbp_required"`, ``), PaymentWaiting},
+		"qr":                        {paymentJSON(`"status":"qr_pay_required"`, ``), PaymentWaiting},
+		"3ds":                       {paymentJSON(`"status":"3ds_required"`, ``), PaymentBank},
+		"sbp token":                 {paymentJSON(`"status":"sbp_token_required"`, ``), PaymentBank},
+		"error":                     {paymentJSON(`"status":"error","error_message":"the card was declined"`, ``), PaymentRefused},
+		"cancelled":                 {paymentJSON(`"status":"cancelled","error_message":"x"`, ``), PaymentCancelled},
+		"done":                      {paymentJSON(`"status":"done","error_message":null`, `,"transparentPayment":null`), PaymentDone},
+		"done, still shown":         {paymentJSON(`"status":"done"`, `,"transparentPayment":{"screen":{}}`), PaymentUnclear},
+		"done with an error":        {paymentJSON(`"status":"done","error_message":"no"`, ``), PaymentUnclear},
+		"done with an error object": {paymentJSON(`"status":"done","error_message":{"text":"no"}`, ``), PaymentUnclear},
+		"a status not known":        {paymentJSON(`"status":"reversed"`, ``), PaymentUnclear},
+		"an empty answer":           {`{}`, PaymentUnclear},
+	} {
+		p, _, err := testClient(t, answer(200, x.body)).PaymentStatus(context.Background(), offerToken, madeUpOrderNr)
+		if err != nil || p.State != x.want {
+			t.Errorf("%s: %q, %v", name, p.State, err)
+		}
+	}
+}
+
+func TestAPaymentReadingThatCannotBeReadIsAnError(t *testing.T) {
+	t.Parallel()
+	for name, h := range map[string]http.HandlerFunc{
+		"nothing":       answer(200, ``),
+		"a page":        answer(200, `<html></html>`),
+		"not found":     answer(404, `{}`),
+		"a wrong shape": answer(200, `{"order":[]}`),
+		"another order": answer(200, `{"order":{"order":{"order_id":"000000-00000002"},"payment":{"status":"done"}}}`),
+	} {
+		if p, _, err := testClient(t, h).PaymentStatus(context.Background(), offerToken, madeUpOrderNr); err == nil {
+			t.Errorf("%s: read %q", name, p.State)
+		}
+	}
+}
+
+func TestAPaymentGivesTheWordsThePauseAndTheBanksPage(t *testing.T) {
+	t.Parallel()
+	read := func(link string) (Payment, time.Duration) {
+		t.Helper()
+		body := paymentJSON(`"status":"3ds_required","payload":{"type":"3ds","url":"`+link+`"}`, ``)
+		p, pause, err := testClient(t, answer(200, body)).PaymentStatus(context.Background(), offerToken, madeUpOrderNr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p, pause
+	}
+	const good = "https://trust-rs.yandex.kz/made-up?x=1"
+	if p, pause := read(good); p.VerifyURL != good || p.Words != "Made-up title" || pause != 1500*time.Millisecond {
+		t.Errorf("%+v, %v", p, pause)
+	}
+	for _, link := range []string{
+		"http://trust-rs.yandex.kz/x", "https://trust-rs.yandex.kz.example.com/x", "https://example.com/trust-rs.yandex.kz",
+		"https://trust-rs.yandex.kz@example.com/x", "https://someone@trust-rs.yandex.kz/x", "https://trust-rs.yandex.kz:8443/x",
+		"https://evil.trust-rs.yandex.kz/x", "javascript:alert(1)", "",
+	} {
+		if p, _ := read(link); p.VerifyURL != "" {
+			t.Errorf("kept %q", p.VerifyURL)
+		}
+	}
+}
+
+func TestAnOrderAwaitingPaymentIsRead(t *testing.T) {
+	t.Parallel()
+	read := func(status int, body string) (*AwaitingOrder, error) {
+		return testClient(t, answer(status, body)).AwaitingPayment(context.Background(), offerToken, "KZT")
+	}
+	for name, body := range map[string]string{"empty": ``, "an empty object": `{}`, "nulls": `{"cart":null,"order_nr":null}`} {
+		if a, err := read(200, body); a != nil || err != nil {
+			t.Errorf("%s: %+v, %v", name, a, err)
+		}
+	}
+	a, err := read(200, `{"order_nr":"`+madeUpOrderNr+`","cart":{"id":"cart","decimal_total":"2393.00","place_slug":"made_up_shop","place":{"name":"Made-up Shop"}}}`)
+	if err != nil || a == nil || a.Total == nil || *a.Total != (Money{Amount: 239300, Currency: "KZT"}) {
+		t.Fatalf("%+v, %v", a, err)
+	}
+	if a.Number != madeUpOrderNr || a.CartID != "cart" || a.StoreSlug != "made_up_shop" || a.StoreName != "Made-up Shop" {
+		t.Errorf("%+v", a)
+	}
+	if a, err := read(200, `{"orderNr":"`+madeUpOrderNr+`","cart":{"id":7}}`); err != nil || a == nil || a.Total != nil || a.CartID != "7" {
+		t.Errorf("no total: %+v, %v", a, err)
+	}
+	for name, body := range map[string]string{"a cart and no number": `{"cart":{"id":"c"}}`, "another shape": `{"orders":[1]}`, "a list": `[]`} {
+		if a, err := read(200, body); err == nil {
+			t.Errorf("%s: taken as %+v", name, a)
+		}
+	}
+}
+
+func TestAnUnpaidOrderIsCancelledOnlyWithItsOwnPaymentContext(t *testing.T) {
+	t.Parallel()
+	var sent []string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		sent = append(sent, r.Method+" "+r.URL.Path+" "+string(b))
+		_, _ = io.WriteString(w, `{}`)
+	})
+	for name, ctx := range map[string]context.Context{
+		"none": context.Background(), "another order's": WithGiveUp(context.Background(), "000000-00000002"),
+	} {
+		var refused *RefusedError
+		if err := c.CancelUnpaid(ctx, offerToken, madeUpOrderNr); !errors.As(err, &refused) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(sent) != 0 {
+		t.Fatalf("sent %v", sent)
+	}
+	if err := c.CancelUnpaid(WithGiveUp(context.Background(), madeUpOrderNr), offerToken, madeUpOrderNr); err != nil {
+		t.Fatal(err)
+	}
+	if want := "POST /api/v2/orders/" + madeUpOrderNr + `/cancel {"reasonCode":"client.self.did_not_pay"}`; len(sent) != 1 || sent[0] != want {
+		t.Errorf("sent %v", sent)
+	}
+	refusing := testClient(t, answer(400, `{"err":"no"}`))
+	if refusing.CancelUnpaid(WithGiveUp(context.Background(), madeUpOrderNr), offerToken, madeUpOrderNr) == nil {
+		t.Error("a refused cancel was taken as accepted")
+	}
+}
