@@ -17,6 +17,7 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/devyandex"
 	"github.com/rossetv/yandex-mcp/internal/images"
+	"github.com/rossetv/yandex-mcp/internal/order"
 	"github.com/rossetv/yandex-mcp/internal/vault"
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
@@ -41,7 +42,7 @@ func (fakePictures) Fetch(context.Context, string) (images.Image, error) {
 	return images.Image{Data: []byte("jpeg"), MIMEType: "image/jpeg"}, nil
 }
 
-func newShopRig(t *testing.T) *shopRig {
+func newShopRig(t *testing.T, opts ...yandex.ClientOption) *shopRig {
 	t.Helper()
 	r := &shopRig{yandex: devyandex.New()}
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -65,9 +66,10 @@ func newShopRig(t *testing.T) *shopRig {
 	}
 	store := accounts.New(v, t.TempDir(), 5)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	client := yandex.New("yandex.example.com", yandex.WithBaseURL(fake.URL), yandex.WithPace(1000, 1000))
+	client := yandex.New("yandex.example.com", append(opts, yandex.WithBaseURL(fake.URL), yandex.WithPace(1000, 1000))...)
 	sessions := accounts.NewSessions(store, client, accounts.Config{Log: log})
-	r.d = newDeps(t, sessions)
+	r.d = newDeps(t, testAccounts{sessions, store})
+	r.d.Orders = &order.Placer{Attempts: store, OrderingOff: true}
 	r.d.Pictures = fakePictures{}
 	r.h = handler(r.d, groups(false))
 	for email, who := range map[string]struct{ cookie, address string }{ann: {devyandex.SessionA, "101"}, bob: {devyandex.SessionB, "201"}} {
@@ -249,7 +251,7 @@ func TestSearchItemsOutOfTimeKeepsTheFinishedSearches(t *testing.T) {
 	store := accounts.New(d.IDs.(*vault.Vault), t.TempDir(), 5)
 	client := yandex.New("yandex.example.com", yandex.WithBaseURL(hang.URL), yandex.WithPace(1000, 1000))
 	sessions := accounts.NewSessions(store, client, accounts.Config{Log: d.Log})
-	d.Accounts = sessions
+	d.Accounts = testAccounts{sessions, store}
 	if err := store.Create("acct", time.Now()); err != nil {
 		t.Fatal(err)
 	}

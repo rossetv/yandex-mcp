@@ -23,6 +23,7 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/access"
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/images"
+	"github.com/rossetv/yandex-mcp/internal/order"
 	"github.com/rossetv/yandex-mcp/internal/shop"
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
@@ -51,7 +52,11 @@ type Deps struct {
 	Site     string          // the site's address, told to people who must link
 	Host     string          // the Yandex Eats site that store links open
 	Ordering bool            // the ordering tools exist only when this is on
-	Log      *slog.Logger
+	// Orders is there with ordering off too, to warn of the orders on record.
+	Orders Orders
+	// OrderingHeld gives an *accounts.HeldError while ordering cannot be turned on for the account. It reads every record.
+	OrderingHeld func(accountID string) error
+	Log          *slog.Logger
 }
 
 // registry is what a tools_*.go file registers into.
@@ -91,7 +96,7 @@ func newServer(d *Deps, cache *sdk.SchemaCache, gs []func(*registry)) *sdk.Serve
 
 // Handler gives the handler for /mcp. Every request needs an Access proof for the mcp part with an email;
 // anything else gets a 403 with an empty body. It never creates an account record.
-func Handler(d *Deps) http.Handler { return handler(d, groups(d.Ordering)) }
+func Handler(d *Deps) http.Handler { return handler(d, groups(d.Ordering, registerOrder)) }
 
 func handler(d *Deps, gs []func(*registry)) http.Handler {
 	srv := newServer(d, sdk.NewSchemaCache(), gs)
@@ -212,7 +217,7 @@ func methodName(method string) string {
 
 // RunStdio serves the one local account over standard input and output until it ends, or until ctx does.
 func RunStdio(ctx context.Context, d *Deps) error {
-	s := newServer(d, sdk.NewSchemaCache(), groups(d.Ordering))
+	s := newServer(d, sdk.NewSchemaCache(), groups(d.Ordering, registerOrder))
 	return serve(context.WithValue(ctx, callerKey{}, accounts.LocalID), s, &sdk.StdioTransport{})
 }
 
@@ -225,6 +230,11 @@ type Call struct {
 // Session runs fn with the caller's Yandex access token.
 func (c *Call) Session(ctx context.Context, fn func(ctx context.Context, token string) error) error {
 	return c.d.Accounts.WithSession(ctx, c.ID, fn)
+}
+
+// Settings gives the caller's saved choices.
+func (c *Call) Settings(ctx context.Context) (accounts.Settings, error) {
+	return c.d.Accounts.Settings(ctx, c.ID)
 }
 
 // Deps gives the wired services.
@@ -268,7 +278,11 @@ func add[In any](r *registry, tool *sdk.Tool, run func(context.Context, *Call, I
 				err = errTimeout
 			}
 			text := problemText(err, d.Site)
-			res := answer(text, map[string]any{"error": text}, true)
+			body := map[string]any{"error": text}
+			if why := stepReason(err); why != "" {
+				body["untrusted"] = Untrusted{Text: why}
+			}
+			res := answer(text, body, true)
 			res.SetError(err) // for the log line; the content above stays
 			return res, nil, nil
 		}
@@ -336,12 +350,17 @@ type explainedError interface {
 
 // causeClass names what failed in the program's own words, or by type: an error's text may hold Yandex Eats' words or a person's data.
 func causeClass(err error) string {
+	var at *order.StepError
+	if errors.As(err, &at) {
+		return at.Step + ": " + causeClass(at.Err)
+	}
 	var explained explainedError
 	if errors.As(err, &explained) {
 		return explained.Cause()
 	}
 	for _, known := range []error{errTimeout, context.Canceled, accounts.ErrNotLinked, accounts.ErrNotFound, accounts.ErrExpired,
 		accounts.ErrTooManyAccounts, accounts.ErrBadID, accounts.ErrNoSuchChoice, accounts.ErrNeedBasket, shop.ErrNoAddress, shop.ErrChooseAddress,
+		order.ErrUnknown, order.ErrExpired, order.ErrMismatch, order.ErrChanged,
 		yandex.ErrSignedOut, yandex.ErrUnauthorized, yandex.ErrInvalidID, yandex.ErrCaptcha} {
 		if errors.Is(err, known) {
 			return known.Error()

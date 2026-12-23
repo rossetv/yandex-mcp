@@ -192,6 +192,34 @@ func (r *identityRig) everyTool(t *testing.T, p identityPerson) {
 		t.Fatalf("the page offers no card: %s", page)
 	}
 
+	const shop, milk = `"store":"green_crate"`, `00000000-0000-4000-8000-000000005001`
+	call("search_items", `{`+shop+`,"searches":["milk"]}`)
+	call("search_all_stores", `{"query":"milk"}`)
+	call("get_item_images", `{`+shop+`,"item_ids":["`+milk+`"]}`)
+	call("item_options", `{"store":"paper_lantern_north","item_ids":["1003"]}`)
+	call("update_basket", `{`+shop+`,"lines":[{"item_id":"`+milk+`","quantity":10}]}`)
+	call("view_baskets", `{}`)
+	call("order_history", `{}`)
+	call("track_order", `{}`)
+	if r.app.Config.Ordering {
+		call("set_order_limit", `{"amount":"100000","currency":"KZT"}`)
+		if err := r.app.Store.Update(r.account(p), func(rec *accounts.Record) error { rec.Settings.Ordering = true; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		quote := r.call(t, p, "prepare_order", `{`+shop+`}`)
+		called["prepare_order"] = true
+		total, err := json.Marshal(quote["total"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		// An answer that is lost leaves the order unclear at once, with nothing to wait for.
+		r.yandex.LoseOrderAnswer(http.StatusInternalServerError, devyandex.NeverListed)
+		call("place_order", fmt.Sprintf(`{"code":%q,%s,"total":%s}`, quote["code"], shop, total))
+		call("check_payment", `{}`)
+		call("resolve_order", `{`+shop+`,"outcome":"ordered","evidence":"a receipt"}`)
+	}
+	call("clear_baskets", `{"all":true}`)
+
 	for _, tool := range listed.Result.Tools {
 		if !called[tool.Name] {
 			t.Errorf("%s is listed and was not driven", tool.Name)

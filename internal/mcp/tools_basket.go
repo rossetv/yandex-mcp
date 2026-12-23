@@ -80,7 +80,7 @@ type basketText struct {
 type basketView struct {
 	Slug        string       `json:"store"`
 	Kind        yandex.Kind  `json:"kind,omitempty"`
-	Link        string       `json:"open_in_yandex"`
+	Link        string       `json:"open_in_yandex,omitempty"`
 	Lines       []lineView   `json:"lines"`
 	Subtotal    *Money       `json:"items_subtotal,omitempty"`
 	Charges     []chargeView `json:"charges,omitempty"`
@@ -91,6 +91,7 @@ type basketView struct {
 	Unchecked   string       `json:"not_checked,omitempty"`
 	Untrusted   basketText   `json:"untrusted"`
 	Warning     string       `json:"warning,omitempty"` // an earlier order stands in the way of paying
+	cartID      string
 }
 
 // checkoutLink opens a store's checkout on the Yandex Eats site.
@@ -113,7 +114,7 @@ func renderChoices(choices []shop.Choice) ([]choiceOut, error) {
 
 // renderBill shows a priced basket the way view_baskets does.
 func renderBill(host string, b shop.Bill) (basketView, error) {
-	v := basketView{Slug: b.Slug, Kind: b.Kind, Link: checkoutLink(host, b.Slug), Lines: []lineView{}, Unchecked: b.Unchecked,
+	v := basketView{Slug: b.Slug, cartID: b.ID, Kind: b.Kind, Link: checkoutLink(host, b.Slug), Lines: []lineView{}, Unchecked: b.Unchecked,
 		Untrusted: basketText{Name: shortened(b.StoreName)}}
 	if len(b.Lines) == 0 {
 		return v, nil
@@ -218,13 +219,14 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 		}
 		out.Baskets = append(out.Baskets, v)
 	}
+	orders := markOrders(ctx, c, out.Baskets)
 	switch n := len(out.Baskets); {
 	case n == 0 && in.Store != "":
 		return out, "There is no open basket at that store.", nil
 	case n == 0:
 		return out, "There are no open baskets.", nil
 	default:
-		return out, fmt.Sprintf("%d open basket(s), each with Yandex Eats' own bill.", n) + warned(out.Baskets...), nil
+		return out, fmt.Sprintf("%d open basket(s), each with Yandex Eats' own bill.", n) + warned(out.Baskets...) + orders, nil
 	}
 }
 

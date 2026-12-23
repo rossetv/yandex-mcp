@@ -18,6 +18,7 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/config"
 	"github.com/rossetv/yandex-mcp/internal/images"
 	"github.com/rossetv/yandex-mcp/internal/mcp"
+	"github.com/rossetv/yandex-mcp/internal/order"
 	"github.com/rossetv/yandex-mcp/internal/shop"
 	"github.com/rossetv/yandex-mcp/internal/site"
 	"github.com/rossetv/yandex-mcp/internal/vault"
@@ -84,13 +85,16 @@ func New(cfg config.Config, o Options) (*App, error) {
 
 	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{Transport: o.Pictures, Headers: client.SetBrowserHeaders})}
 	a.Deps = &mcp.Deps{
-		Accounts: sessions,
+		Accounts: toolAccounts{sessions, store},
+		Orders:   newOrders(cfg, sessions, store),
 		Pictures: a.Images,
 		IDs:      v,
 		Site:     cfg.Site,
 		Host:     cfg.Host,
 		Ordering: cfg.Ordering,
 		Log:      log,
+
+		OrderingHeld: store.OrderingHeld,
 	}
 	if cfg.Ordering {
 		// An order request that was being sent when the last process stopped may have gone out: it is unknown now.
@@ -110,6 +114,42 @@ func New(cfg config.Config, o Options) (*App, error) {
 		a.Site = s
 	}
 	return a, nil
+}
+
+// toolAccounts adds to the sessions what the tools ask of the record.
+type toolAccounts struct {
+	*accounts.Sessions
+	store *accounts.Store
+}
+
+func (a toolAccounts) Settings(_ context.Context, id string) (accounts.Settings, error) {
+	r, err := a.store.Get(id)
+	return r.Settings, err
+}
+
+func (a toolAccounts) SetLimit(_ context.Context, id string, limit yandex.Money) error {
+	if err := accounts.ValidateLimit(limit); err != nil {
+		return err
+	}
+	return a.store.Update(id, func(r *accounts.Record) error {
+		r.Settings.Limit = &limit
+		return nil
+	})
+}
+
+func (a toolAccounts) Attempts(_ context.Context, id string) ([]accounts.Attempt, error) {
+	r, err := a.store.Get(id)
+	return r.Attempts, err
+}
+
+// newOrders is the one placer, sharing the process's codes. With ordering off all it can do is warn of the
+// orders on record.
+func newOrders(cfg config.Config, sessions *accounts.Sessions, store *accounts.Store) *order.Placer {
+	if !cfg.Ordering {
+		return &order.Placer{Attempts: store, OrderingOff: true}
+	}
+	preparer := &order.Preparer{Accounts: sessions, Quotes: &order.Quotes{TTL: cfg.QuoteTTL}}
+	return &order.Placer{Preparer: preparer, Attempts: store}
 }
 
 // writable writes a file where the account records go, the way they are written, and removes it.

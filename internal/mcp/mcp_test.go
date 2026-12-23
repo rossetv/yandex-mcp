@@ -67,6 +67,36 @@ func (a *accountsFake) Addresses(context.Context, string) (accounts.AddressChoic
 	return accounts.AddressChoices{}, a.err
 }
 func (a *accountsFake) Client() *yandex.Client { return nil }
+func (a *accountsFake) Settings(context.Context, string) (accounts.Settings, error) {
+	return accounts.Settings{}, a.err
+}
+func (a *accountsFake) SetLimit(context.Context, string, yandex.Money) error { return a.err }
+func (a *accountsFake) Attempts(context.Context, string) ([]accounts.Attempt, error) {
+	return nil, a.err
+}
+
+// testAccounts joins real sessions and their store into what the tools ask, as package wire does.
+type testAccounts struct {
+	*accounts.Sessions
+	store *accounts.Store
+}
+
+func (a testAccounts) Settings(_ context.Context, id string) (accounts.Settings, error) {
+	r, err := a.store.Get(id)
+	return r.Settings, err
+}
+
+func (a testAccounts) SetLimit(_ context.Context, id string, limit yandex.Money) error {
+	return a.store.Update(id, func(r *accounts.Record) error {
+		r.Settings.Limit = &limit
+		return nil
+	})
+}
+
+func (a testAccounts) Attempts(_ context.Context, id string) ([]accounts.Attempt, error) {
+	r, err := a.store.Get(id)
+	return r.Attempts, err
+}
 
 func stubTools(r *registry) {
 	readTool(r, "whoami", "test", func(ctx context.Context, c *Call, _ struct{}) (any, string, error) {

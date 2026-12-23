@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/rossetv/yandex-mcp/internal/access"
+	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/config"
 	"github.com/rossetv/yandex-mcp/internal/devaccess"
 	"github.com/rossetv/yandex-mcp/internal/devyandex"
@@ -359,5 +360,34 @@ func TestOnlyARequestThatWasLetInGetsTimeToWriteTheLongestCall(t *testing.T) {
 	}
 	if until := send("no proof"); !until.IsZero() {
 		t.Errorf("a refused request was given until %v", until)
+	}
+}
+
+func TestAnOrderBeingSentWhenTheServerStoppedIsUnclearAtTheNextStart(t *testing.T) {
+	cfg := testConfig(t, true)
+	start := func() *App {
+		app, err := New(cfg, Options{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Yandex: against(t, devyandex.New())})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return app
+	}
+	first := start()
+	id := first.Vault.AccountID("ann@example.test")
+	if err := first.Store.Create(id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Sessions.LinkWithCookie(t.Context(), id, devyandex.SessionA, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Store.Update(id, func(r *accounts.Record) error {
+		return accounts.BeginAttempt(r, accounts.Attempt{Key: "k", Store: "green_crate", StartedAt: time.Now(), Login: r.LoginKey,
+			Total: yandex.Money{Amount: 100, Currency: "KZT"}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := start().Store.Get(id)
+	if err != nil || len(rec.Attempts) != 1 || rec.Attempts[0].State != accounts.AttemptUnknown {
+		t.Errorf("%+v %v", rec.Attempts, err)
 	}
 }

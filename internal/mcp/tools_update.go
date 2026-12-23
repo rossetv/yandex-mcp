@@ -90,13 +90,16 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 		c.d.Log.Warn("mcp basket change stopped", "cause", causeClass(err))
 		out.Problem = problemText(err, c.d.Site)
 	}
+	orders := ""
 	// What was done is told even when an amount of the basket cannot be shown.
 	if got.Bill != nil {
 		view, err := renderBill(c.d.Host, *got.Bill)
 		if err != nil {
 			c.d.Log.Warn("mcp basket unshown", "cause", causeClass(err))
 		} else {
-			out.Basket = &view
+			views := []basketView{view}
+			orders = markOrders(ctx, c, views)
+			out.Basket = &views[0]
 		}
 	}
 	said := "Basket at " + out.Store + "."
@@ -125,6 +128,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	default:
 		said += " The basket is empty."
 	}
+	said += orders
 	if out.Problem != "" {
 		said += " The call stopped partway: " + out.Problem
 	}

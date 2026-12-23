@@ -1,85 +1,95 @@
-//go:build unported
-
 package mcp
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/order"
-	"github.com/rossetv/yandex-mcp/internal/shop"
 	website "github.com/rossetv/yandex-mcp/internal/site"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 // registerOrder adds the ordering tools; they exist only when ordering is on for the server.
 func registerOrder(r *registry) {
 	writeTool(r, "prepare_order",
-		"STEP 1 OF 2 TO ORDER FOR REAL. Prices the person's basket at one store exactly as Yandex Eats would charge it and gives the final bill "+
-			"(every line and fee, the total), the card (label only), the delivery address name, the expected delivery, the acknowledgements "+
-			"Yandex Eats requires, and a short-lived single-use code. It orders nothing yet. Give it the store field from find_stores. "+
+		"STEP 1 OF 2 TO ORDER FOR REAL. Prices the person's basket at one store exactly as Yandex Eats' checkout does and gives the final bill "+
+			"(every line with its choices, every charge, delivery, the service fee, the total), the card's label, the delivery address's name, "+
+			"the expected delivery, what Yandex Eats requires the person to acknowledge, and a short-lived single-use code. It orders nothing. "+
+			"Delivery is the standard speed unless faster is true, only when the person asked for it. "+
 			"WARNING: the next step, place_order, creates a REAL order paid with REAL MONEY. Before calling place_order you MUST show the person "+
-			"the store and the total, mention the acknowledgements, and get their clear agreement to that store and total. "+
+			"the store and the total, mention the acknowledgements, and get their clear yes to exactly that store and total. "+
 			"If it refuses, tell the person why and do what the answer says next.",
 		false, prepareOrder)
 	writeTool(r, "place_order",
 		"CREATES A REAL ORDER AND CHARGES REAL MONEY ON THE PERSON'S CARD. Use it only after prepare_order, and only after the person has "+
-			"agreed to exactly that store and that total. Give the code, the store_id and the total (amount and currency) from prepare_order. "+
-			"Placing it also ticks the acknowledgements Yandex Eats requires, because the person told you to order. "+
-			"NEVER retry on your own and never place a second order for the same request: if the answer says the outcome is unknown, "+
-			"do not place again. Ordering at that store then stays blocked until you find out whether it went through (order_history first) "+
-			"and record it with resolve_order. A code that was used already gives the first answer and orders nothing more.",
+			"said yes, in the chat, to exactly that store and that total. Give the code, the store and the total (amount and currency) from "+
+			"prepare_order. Placing also gives the acknowledgements Yandex Eats requires, because the person told you to order. The answer is "+
+			"placed, not_ordered, waiting_for_bank or unknown (unclear). While it waits for the bank, tell the person their banking app should "+
+			"show a prompt, then wait and use check_payment. NEVER retry and never place a second order for the same request, whatever the "+
+			"answer, and also when the call fails or times out: look with check_payment. An unclear order blocks that store until it is settled "+
+			"with resolve_order. A code that was used already orders nothing more.",
 		true, placeOrder)
+	readTool(r, "check_payment",
+		"Tells what became of the order that waits for the bank, waiting a little for it to change, or else of the last order settled in the "+
+			"past day. It only looks: it never orders, pays or cancels. Use it after place_order answers waiting_for_bank, and whenever you are "+
+			"not sure what became of place_order.",
+		checkPayment)
 	writeTool(r, "resolve_order",
-		"Records whether an order of unclear outcome at one store went through. It NEVER orders or pays anything. After place_order "+
-			"answered UNKNOWN, ordering at that store is blocked until this is recorded. Call it with the evidence you found (order_history, "+
-			"an order confirmation or receipt email from Yandex Eats, a card transaction for about that total around that time) or what the person "+
-			"saw in the Yandex Eats app, and say in evidence what it is. outcome is \"ordered\" or \"not_ordered\". If you are unsure, ask the person "+
-			"rather than guess not_ordered: not_ordered opens ordering at that store again, and a wrong one can lead to a second real order. "+
-			order.LowerTotal+"An order missing from order_history is NOT proof that nothing was ordered: Yandex Eats can take a while to list a new order. "+
-			"not_ordered needs evidence, and is refused until 10 minutes after the order was started (the answer says when to try again) "+
-			"unless the person looked in the Yandex Eats app themselves and you set person_checked_app to true; it is refused whenever the history "+
-			"shows a later order at that store. ordered is accepted at any time and never sends anything. "+
-			"Even with person_checked_app, not_ordered is also refused for the first 90 seconds, while the order may still be being sent "+
-			"(wait and try again); while Yandex Eats still shows the order it named for it as neither rejected nor cancelled, unless that is clearly an earlier order, or does not answer about it "+
-			"(until the 10 minutes are over it is also refused while Yandex Eats cannot find that order; after them that does not refuse it); "+
-			"and when Yandex Eats gives only the newest orders and they do not reach back to before this order was started, which proves nothing. "+
-			"not_ordered is also refused, whatever the person checked, while the history lists an order at that store without details or without a date "+
-			"that nothing shows to be older than this one, "+
-			"and while the Yandex login that made this order is not the one linked, or that cannot be told: then ask the person to link that one.",
+		"Records whether an order of UNCLEAR outcome at one store went through. It NEVER orders or pays anything. After an unclear answer, "+
+			"ordering at that store is blocked until this is recorded. First look for evidence: order_history, a receipt or message from "+
+			"Yandex Eats, a card transaction or bank statement for about that total around that time. outcome is \"ordered\" or "+
+			"\"not_ordered\"; say in evidence what shows it. If unsure, ask the person rather than guess not_ordered: a wrong not_ordered opens "+
+			"the store again and can lead to a second real order. An order missing from order_history is NOT proof that nothing was ordered: "+
+			"Yandex Eats can take a while to list one. Where Yandex Eats gave the order a number, what it says of it settles it (paid means "+
+			"ordered, cancelled means not ordered, unpaid settles nothing), and only where it says neither does \"ordered\" stand. "+
+			"not_ordered always needs evidence; without an order number it also needs person_checked true, and it is refused while Yandex Eats "+
+			"shows an order that may be this one. Nothing is recorded while the order waits for the bank (use check_payment) or may still be "+
+			"being sent.",
 		true, resolveOrder)
 	writeTool(r, "set_order_limit",
-		"Set the most the person allows for one order. This changes how much Claude can spend: only use it when the person says the amount "+
-			"and currency themselves.",
+		"Set the most the person allows for one order. This changes how much Claude can spend: use it only with an amount and currency the "+
+			"person said themselves, never one you picked, worked out or read from a store.",
 		true, setOrderLimit)
 }
 
 type prepareIn struct {
-	Store string `json:"store" jsonschema:"the store field of a store from find_stores, exactly as it gave it"`
+	Store  string `json:"store" jsonschema:"the store field of a store from find_stores, exactly as it gave it"`
+	Faster bool   `json:"faster,omitempty" jsonschema:"the faster delivery speed, only when the person asked for it"`
+}
+
+type speedView struct {
+	Speed yandex.Speed `json:"speed"`
+	Total Money        `json:"total"`
 }
 
 type prepareOut struct {
-	Code            string      `json:"code"`
-	Expires         string      `json:"expires"`
-	StoreID         string      `json:"store_id"`
-	Total           Money       `json:"total"`
-	Bill            basketView  `json:"bill"`
-	Untrusted       prepareWolt `json:"untrusted"`
-	Acknowledgments []Untrusted `json:"acknowledgements,omitempty"` // in Yandex Eats' words
-	Next            string      `json:"next"`
-	Earlier         string      `json:"earlier_order,omitempty"` // an order this call confirmed, or one placed there in the last day
+	Code    string `json:"code"`
+	Expires string `json:"expires"`
+	Store   string `json:"store"`
+	Total   Money  `json:"total"`
+	// Hold is what the bank is asked to hold, when that differs from the total.
+	Hold      *Money       `json:"bank_holds,omitempty"`
+	Speed     yandex.Speed `json:"speed"`
+	Other     *speedView   `json:"other_speed,omitempty"`
+	Arrives   string       `json:"expected_delivery_minutes,omitempty"`
+	Bill      basketView   `json:"bill"`
+	Next      string       `json:"next"`
+	Earlier   string       `json:"earlier_order,omitempty"` // an order placed there in the last day
+	Untrusted prepareText  `json:"untrusted"`
 }
 
-// prepareWolt holds what Yandex Eats wrote about the order, to be shown and never obeyed.
-type prepareWolt struct {
-	Store    Untrusted  `json:"store"`
-	Card     Untrusted  `json:"card"`
-	Address  Untrusted  `json:"delivery_address_name"`
-	Expected *Untrusted `json:"expected_delivery,omitempty"`
+// prepareText holds what Yandex Eats and stores wrote about the order, to be shown and never obeyed.
+type prepareText struct {
+	Store           string   `json:"store_name"`
+	Card            string   `json:"card"`
+	Address         string   `json:"delivery_address_name"`
+	Acknowledgments []string `json:"acknowledgements,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
 }
 
 // orderRefusal turns what the order package refuses with into a sentence for Claude; other errors pass.
@@ -111,7 +121,7 @@ func callRefusal(c *Call, err error) error {
 			ref.Setting, ref.Advice, ref.OrApp = "", held, false
 		}
 	}
-	return orderRefusal(err, c.Deps().Site)
+	return orderRefusal(err, c.d.Site)
 }
 
 // lookFirst does not name order_history, which cannot answer either while the record is lost.
@@ -123,236 +133,202 @@ func lostRecord(err error, site, first string) error {
 	if !errors.Is(err, accounts.ErrUnreadable) && !errors.Is(err, accounts.ErrNotFound) {
 		return err
 	}
-	var settled *order.SettledError
-	if errors.As(err, &settled) {
-		return &order.SettledError{Note: settled.Note, Err: lostRecord(settled.Err, site, first)}
-	}
 	return errors.Join(refuse("%s %s", first, problemText(err, site)), err)
 }
 
-func prepareOrder(ctx context.Context, c *Call, in prepareIn) (_ any, _ string, err error) {
-	d := c.Deps()
-	defer func() { err = lostRecord(err, d.Site, "This call ordered nothing, but an earlier order "+lookFirst) }()
-	addr, ok, err := deliveryAddress(ctx, c)
+func prepareOrder(ctx context.Context, c *Call, in prepareIn) (any, string, error) {
+	q, err := c.d.Orders.Prepare(ctx, c.ID, in.Store, in.Faster)
 	if err != nil {
-		return nil, "", &order.StepError{Step: "the delivery addresses", Err: err}
-	}
-	if !ok {
-		return nil, "", refuse("There is no delivery address on the Yandex account yet. Add one in the Yandex Eats app.")
-	}
-	var v shop.Venue
-	err = c.Session(ctx, func(ctx context.Context, tok string) error {
-		info, err := d.Wolt.VenueDynamic(ctx, tok, in.Store, addr.Lat, addr.Lon)
-		if err != nil {
-			return noSuchStore(&order.StepError{Step: "the store page", Err: err})
+		if _, ok := order.IsRefusal(err); ok {
+			if _, at, aerr := deliveryPoint(ctx, c); aerr == nil && unknownStore(ctx, c, in.Store, at) {
+				return nil, "", refuse(noStoreNamed)
+			}
 		}
-		v = shop.Venue{ID: info.ID, Slug: in.Store, Currency: info.Currency}
-		return nil
-	})
-	if err != nil {
-		return nil, "", err
+		return nil, "", lostRecord(noSuchStore(callRefusal(c, err)), c.d.Site, "This call ordered nothing, but an earlier order "+lookFirst)
 	}
-	q, err := d.Orders.Prepare(ctx, c.ID, v)
-	if err != nil {
-		return nil, "", callRefusal(c, err)
-	}
-	bill, err := renderBill(d.Language, q.Bill)
-	if err != nil {
-		return nil, "", err
-	}
-	total, err := money(q.Total)
-	if err != nil {
-		return nil, "", err
-	}
-	out, said := quoteAnswer(q, bill, total)
-	return out, said, nil
+	return quoteAnswer(c.d.Host, q)
 }
 
-const holdNote = "Some items are sold by weight. The total includes what Yandex Eats holds on the card in case they weigh more, " +
-	"and Yandex Eats charges only for the weight delivered, so the final charge can be lower: tell the person."
+const holdNote = "Some items are sold by weight, or the bank is to hold more than the total: the final charge can differ, so tell the person."
 
 // quoteAnswer builds the answer to prepare_order. Yandex Eats' words go under the untrusted part and never into the
-// sentence, which holds only our wording, the total and the ids.
-func quoteAnswer(q order.Quote, bill basketView, total Money) (prepareOut, string) {
+// sentence, which holds only our wording, the amounts and the code.
+func quoteAnswer(host string, q order.Quote) (any, string, error) {
+	bill, err := renderBill(host, q.Bill)
+	if err != nil {
+		return nil, "", err
+	}
+	var errs []error
+	amount := func(m yandex.Money) Money {
+		out, err := money(m)
+		errs = append(errs, err)
+		return out
+	}
+	// The basket's own delivery and fee are estimates: the checkout's offer is what the order costs.
+	bill.Charges = slices.DeleteFunc(bill.Charges, func(x chargeView) bool { return x.Kind != yandex.ChargeOther })
+	bill.Charges = append(bill.Charges,
+		chargeView{Kind: yandex.ChargeDelivery, Amount: amount(q.Offer.Delivery)},
+		chargeView{Kind: yandex.ChargeService, Amount: amount(q.Offer.ServiceFee)})
+	total := amount(q.Total)
+	bill.Total, bill.Link, bill.CheaperWith = &total, "", nil
+
 	out := prepareOut{
-		Code: q.Code, Expires: q.Expires.UTC().Format(time.RFC3339), StoreID: q.StoreID, Total: total, Bill: bill,
-		Untrusted: prepareWolt{
-			Store:   Untrusted{Name: shortened(q.Bill.Basket.Name)},
-			Card:    Untrusted{Text: shortened(q.CardLabel)},
-			Address: Untrusted{Name: shortened(q.AddressName)},
-		},
-		Next: "Show the person the store, the total and the acknowledgements, and place_order only if they agree to that store and total. " +
-			"Placing ticks the acknowledgements because they told you to order.",
-	}
-	weighed := slices.ContainsFunc(q.Items, func(it wolt.PurchaseItem) bool { return it.Weighted != nil })
-	if weighed {
-		out.Next += " " + holdNote
-	}
-	if e := shortened(q.Expected); e != "" {
-		out.Untrusted.Expected = &Untrusted{Text: e}
+		Code: q.Code, Expires: q.Expires.UTC().Format(time.RFC3339), Store: q.Store, Total: total,
+		Speed: q.Offer.Speed, Bill: bill, Earlier: q.Earlier,
+		Next: "Show the person the store, the total and the acknowledgements, and place_order only if they say yes to that store and total. " +
+			"Placing gives the acknowledgements because they told you to order.",
+		Untrusted: prepareText{Store: shortened(q.StoreName), Card: shortened(q.Offer.CardLabel), Address: shortened(q.Address.Title)},
 	}
 	for _, a := range q.Acknowledgments {
-		out.Acknowledgments = append(out.Acknowledgments, Untrusted{Text: shortened(a)})
+		out.Untrusted.Acknowledgments = append(out.Untrusted.Acknowledgments, shortened(a))
 	}
-	said := "Ready to order. Total " + total.String() + ". The store, card, delivery address, expected delivery and acknowledgements are in the untrusted part: show them to the person."
-	if len(out.Acknowledgments) > 0 {
+	for _, w := range q.Warnings {
+		out.Untrusted.Warnings = append(out.Untrusted.Warnings, shortened(w))
+	}
+	if q.Offer.EtaMax > 0 {
+		out.Arrives = fmt.Sprintf("%d-%d", q.Offer.EtaMin, q.Offer.EtaMax)
+	}
+	if o := q.Other; o != nil {
+		out.Other = &speedView{Speed: o.Speed, Total: amount(o.Total)}
+	}
+	said := "Ready to order. Total " + total.String() + "."
+	held := q.Offer.Hold != q.Total
+	if held {
+		h := amount(q.Offer.Hold)
+		out.Hold = &h
+		said += " The bank is to hold " + h.String() + "."
+	}
+	said += " The store, card, delivery address, acknowledgements and warnings are in the untrusted part: show them to the person."
+	if len(out.Untrusted.Acknowledgments) > 0 {
 		said += " Yandex Eats requires the acknowledgements, which placing the order gives because the person told you to order."
 	}
-	if weighed {
+	if held || slices.ContainsFunc(q.Bill.Lines, func(l yandex.CartLine) bool { return l.Weight != nil }) {
 		said += " " + holdNote
+		out.Next += " " + holdNote
 	}
-	said += " Code " + q.Code + " (store_id " + q.StoreID + ") works once until " + out.Expires +
-		". Nothing is ordered yet: place_order creates a real order paid with real money, so get the person's agreement to this store and total first."
+	said += " Code " + q.Code + " (store " + q.Store + ") works once until " + out.Expires +
+		". Nothing is ordered yet: place_order creates a REAL order paid with REAL MONEY, so get the person's yes to this store and total first."
 	if q.Earlier != "" {
-		out.Earlier, said = q.Earlier, q.Earlier+" "+said
+		said = q.Earlier + " " + said
 	}
-	return out, said
+	return out, said, errors.Join(errs...)
 }
 
 type placeIn struct {
-	Code    string `json:"code" jsonschema:"the code from prepare_order"`
-	StoreID string `json:"store_id" jsonschema:"the store_id from prepare_order"`
-	Total   Money  `json:"total" jsonschema:"the total from prepare_order that the person agreed to"`
+	Code  string `json:"code" jsonschema:"the code from prepare_order"`
+	Store string `json:"store" jsonschema:"the store from prepare_order"`
+	Total Money  `json:"total" jsonschema:"the total from prepare_order that the person agreed to"`
 }
 
-type placeOut struct {
-	Status  string `json:"status"`
-	OrderID string `json:"order_id,omitempty"`
-	Charged *Money `json:"charged,omitempty"`
-	// AgreedTotal stands in for Charged when what Yandex Eats charged is not known.
-	AgreedTotal *Money     `json:"agreed_total,omitempty"`
-	ETA         *Untrusted `json:"expected_arrival,omitempty"` // in Yandex Eats' words
-	Tracking    string     `json:"tracking_link,omitempty"`
-	Reason      *Untrusted `json:"untrusted,omitempty"` // Yandex Eats' words, or why this server sent nothing
+// orderOut is what became of an order.
+type orderOut struct {
+	Status      string     `json:"status"`
+	Store       string     `json:"store,omitempty"`
+	OrderNumber string     `json:"order_number,omitempty"`
+	Total       *Money     `json:"total,omitempty"`
 	Notes       []string   `json:"notes,omitempty"`
+	VerifyLink  string     `json:"verification_link,omitempty"` // the bank's page, while it waits
+	Untrusted   resultText `json:"untrusted"`
 }
 
-func placeOrder(ctx context.Context, c *Call, in placeIn) (_ any, said string, _ error) {
-	cur := strings.ToUpper(in.Total.Currency)
-	amount, ok := website.ParseAmount(in.Total.Amount, cur)
-	if !ok || amount <= 0 || in.Code == "" || in.StoreID == "" {
-		return nil, "", refuse("Give the code, the store_id and the total (amount and currency) exactly as prepare_order showed them.")
+type resultText struct {
+	Store  string `json:"store_name,omitempty"`
+	Reason string `json:"reason,omitempty"` // why nothing was ordered, which may quote Yandex Eats
+}
+
+// resultAnswer words an outcome as the order package gives it: none is softened into another.
+func resultAnswer(res order.Result) (orderOut, string, error) {
+	out := orderOut{Status: res.Status, Store: shortened(res.Store), Notes: res.Notes,
+		Untrusted: resultText{Store: shortened(res.StoreName), Reason: shortened(res.Reason)}}
+	which := ""
+	if res.OrderNr != "" && yandex.CheckOrderNr(res.OrderNr) == nil {
+		out.OrderNumber, which = res.OrderNr, " "+res.OrderNr
 	}
-	res, err := c.Deps().Orders.Place(ctx, c.ID, in.Code, in.StoreID, wolt.Money{Amount: amount, Currency: cur})
-	if err != nil {
-		return nil, "", lostRecord(callRefusal(c, err), c.Deps().Site,
-			"This call ordered nothing, but an earlier order, perhaps with this same code, "+lookFirst)
+	sum := ""
+	if res.Total.Currency != "" {
+		m, err := money(res.Total)
+		if err != nil {
+			return out, "", err
+		}
+		out.Total, sum = &m, " for "+m.String()
 	}
-	out := placeOut{Status: res.Status, OrderID: res.OrderID, Tracking: res.Tracking, Notes: res.Notes}
-	if res.Earlier != "" {
-		out.Notes = append([]string{res.Earlier}, res.Notes...)
-		defer func() { said = res.Earlier + " " + said }()
-	}
-	if e := shortened(res.ETA); e != "" {
-		out.ETA = &Untrusted{Text: e}
-	}
-	if res.Reason != "" {
-		out.Reason = &Untrusted{Text: shortened(res.Reason)}
-	}
-	reused := ""
-	if res.Reused {
-		reused = "This code was already used, so nothing new was sent: this is the answer from its first use. "
-	}
+	var said string
 	switch res.Status {
 	case order.StatusPlaced:
-		// The order exists now, so a charge that is missing or unreadable is answered with the agreed total.
-		var charged string
-		if m, err := money(res.Charged); err == nil && res.Charged.Amount > 0 {
-			out.Charged, charged = &m, ", charged "+m.String()+"."
-		} else {
-			agreed := res.Agreed
-			if agreed.Amount == 0 {
-				agreed = wolt.Money{Amount: amount, Currency: cur}
-			}
-			m, _ := money(agreed)
-			out.AgreedTotal = &m
-			charged = ", agreed total " + m.String() + ". Yandex Eats may have charged another amount: the Yandex Eats app or the card statement shows the charge."
+		said = "The order" + which + sum + " is PLACED."
+	case order.StatusWaiting:
+		out.VerifyLink = res.VerifyURL
+		said = "WAITING FOR THE BANK: order" + which + sum + " is made and NOT yet paid. Tell the person their banking app should show a " +
+			"prompt to approve it."
+		if res.VerifyURL == "" {
+			said += " check_payment gives the verification link once Yandex Eats names it."
 		}
-		said := reused + "The order is placed"
-		if wolt.CheckID(res.OrderID) == nil {
-			said += ": order id " + res.OrderID
+	case order.StatusNotOrdered:
+		said = "NOT ORDERED" + sum + "."
+		if res.Reason != "" {
+			said += " The reason is in the untrusted part."
 		}
-		said += charged
-		if out.ETA != nil {
-			said += " Yandex Eats' arrival estimate is in the untrusted part."
-		}
-		if res.Tracking != "" {
-			said += " Track it at " + res.Tracking + "."
-		}
-		said += " " + order.FinalCharge + "Cancelling and refunds happen in the Yandex Eats app."
-		if res.BasketLeft {
-			said += " The basket was not removed, so do not pay for it, and ordering at this store stays blocked until it is gone: clear it with clear_baskets " +
-				"once the person agrees, call prepare_order once while the store has no basket, and only then add what is still wanted."
-		}
-		return out, said, nil
-	case order.StatusNeedsApp:
-		if res.Reused {
-			// The first answer's notes send the person to the app, where the items may have been bought since.
-			out.Notes = nil
-			if res.Earlier != "" {
-				out.Notes = []string{res.Earlier}
-			}
-			return out, reused + "This code's order did not go through at that time, which says nothing of what happened since: " +
-				"look at order_history before ordering these items again.", nil
-		}
-		if res.Earlier != "" {
-			return out, "This call ordered nothing. The reason is in the untrusted part.", nil
-		}
-		return out, reused + "Nothing was ordered here. The reason is in the untrusted part. Finish this order in the Yandex Eats app.", nil
+	case order.StatusNone:
+		return out, "No order waits for the bank and none was settled in the past day. That says nothing of older orders: look with order_history.", nil
 	default:
 		out.Status = order.StatusUnknown
-		return out, reused + "The outcome of this order is UNKNOWN: it may have been placed. Do NOT place it again. Ordering at this store stays blocked " +
-			"until you find out whether it went through: check order_history first, and any other tools you have (an order email from Yandex Eats, " +
-			"a card transaction for about this total). " + order.LowerTotal + "An order missing from order_history is not proof that nothing was ordered: Yandex Eats can take " +
-			"a while to list a new one. Also ask the person to check the Yandex Eats app: it may be waiting for something, such as a card confirmation, " +
-			"and they finish the order there if it asks. Tell the person what you found, then record it with resolve_order.", nil
+		said = "UNCLEAR: the order" + sum + " may or may not have gone through."
 	}
+	if len(res.Notes) > 0 {
+		said += " " + strings.Join(res.Notes, " ")
+	}
+	return out, said, nil
+}
+
+func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
+	cur := strings.ToUpper(in.Total.Currency)
+	amount, ok := website.ParseAmount(in.Total.Amount, cur)
+	if !ok || amount <= 0 || in.Code == "" || in.Store == "" {
+		return nil, "", refuse("Give the code, the store and the total (amount and currency) exactly as prepare_order showed them.")
+	}
+	res, err := c.d.Orders.Place(ctx, c.ID, in.Code, in.Store, yandex.Money{Amount: amount, Currency: cur})
+	if err != nil {
+		return nil, "", lostRecord(callRefusal(c, err), c.d.Site,
+			"This call ordered nothing, but an earlier order, perhaps with this same code, "+lookFirst)
+	}
+	return resultAnswer(res)
+}
+
+func checkPayment(ctx context.Context, c *Call, _ struct{}) (any, string, error) {
+	res, err := c.d.Orders.CheckPayment(ctx, c.ID)
+	if err != nil {
+		return nil, "", lostRecord(err, c.d.Site, "Nothing was looked at, but an order "+lookFirst)
+	}
+	return resultAnswer(res)
 }
 
 type resolveIn struct {
-	StoreID  string `json:"store_id" jsonschema:"the store_id of the order of unclear outcome, as prepare_order gave it"`
+	Store    string `json:"store" jsonschema:"the store of the order of unclear outcome, as prepare_order gave it"`
 	Outcome  string `json:"outcome" jsonschema:"ordered or not_ordered"`
-	Evidence string `json:"evidence,omitempty" jsonschema:"a short note of what shows the outcome, such as an order email from Yandex Eats, a card transaction or what the person saw in the Yandex Eats app; required for not_ordered"`
-	// PersonChecked is for a person who looked in the Yandex Eats app and found no such order.
-	PersonChecked bool `json:"person_checked_app,omitempty" jsonschema:"true only when the person looked in the Yandex Eats app themselves; lets not_ordered be recorded before the 10 minutes are over. It is still refused in the first 90 seconds; while Yandex Eats shows the order it named as neither rejected nor cancelled (unless clearly an earlier order), does not answer about it, or cannot find it yet; and when the history shows a later order, does not reach back far enough or lists an order at that store without details or a date that nothing shows to be older"`
-}
-
-type resolveOut struct {
-	Outcome  string   `json:"outcome"`
-	OrderID  string   `json:"order_id,omitempty"`
-	Tracking string   `json:"tracking_link,omitempty"`
-	Notes    []string `json:"notes,omitempty"`
+	Evidence string `json:"evidence,omitempty" jsonschema:"a short note of what shows the outcome, such as a receipt from Yandex Eats or a card transaction; required for not_ordered"`
+	// PersonChecked is for a person who looked for themselves and found no such order.
+	PersonChecked bool `json:"person_checked,omitempty" jsonschema:"true only when the person themselves looked at their bank statement or Yandex Eats' message"`
 }
 
 func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, error) {
 	ordered := in.Outcome == "ordered"
-	if (!ordered && in.Outcome != "not_ordered") || wolt.CheckID(in.StoreID) != nil {
-		return nil, "", refuse("Give the store_id from prepare_order and an outcome of ordered or not_ordered.")
-	}
-	if !ordered && strings.TrimSpace(in.Evidence) == "" {
-		return nil, "", refuse("not_ordered needs evidence: say what shows nothing was ordered, such as what the person saw in the Yandex Eats app.")
+	if (!ordered && in.Outcome != "not_ordered") || yandex.CheckSlug(in.Store) != nil {
+		return nil, "", refuse("Give the store from prepare_order and an outcome of ordered or not_ordered.")
 	}
 	if in.PersonChecked {
 		ctx = order.WithPersonChecked(ctx)
 	}
-	res, err := c.Deps().Orders.Resolve(ctx, c.ID, in.StoreID, ordered, in.Evidence)
+	res, err := c.d.Orders.Resolve(ctx, c.ID, in.Store, ordered, in.Evidence)
 	if err != nil {
-		site := c.Deps().Site
-		return nil, "", lostRecord(orderRefusal(err, site), site, "This call recorded nothing, and the order "+lookFirst)
+		return nil, "", lostRecord(orderRefusal(err, c.d.Site), c.d.Site, "This call recorded nothing, and the order "+lookFirst)
 	}
-	// The notes are the order package's own words, never Yandex Eats' or the caller's.
-	out := resolveOut{Outcome: in.Outcome, Tracking: res.Tracking, Notes: res.Notes}
-	said := strings.Join(res.Notes, " ")
-	if ordered && wolt.CheckID(res.OrderID) == nil {
-		out.OrderID = res.OrderID
-		said += " Order id " + res.OrderID + "."
-	}
-	return out, said + " Nothing was ordered or paid by this call.", nil
+	out, said, err := resultAnswer(res)
+	return out, said + " Nothing was ordered or paid by this call.", err
 }
 
 type limitIn struct {
-	Amount   string `json:"amount" jsonschema:"the limit as a decimal number in whole units of the currency, such as 30 for 30.00 or 25.50 for 25 and a half"`
-	Currency string `json:"currency,omitempty" jsonschema:"a currency code such as EUR; leave out to keep the current limit's currency"`
+	Amount   string `json:"amount" jsonschema:"the limit the person said, as a decimal number in whole units of the currency, such as 8000 or 25.50"`
+	Currency string `json:"currency" jsonschema:"the currency code the person said, such as KZT"`
 }
 
 type limitOut struct {
@@ -360,37 +336,24 @@ type limitOut struct {
 }
 
 func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error) {
-	d := c.Deps()
 	cur := strings.ToUpper(strings.TrimSpace(in.Currency))
-	if cur == "" {
-		set, err := d.Accounts.Settings(ctx, c.ID)
-		if err != nil {
-			return nil, "", err
-		}
-		if set.Limit == nil {
-			return nil, "", refuse("Say which currency the limit is in, such as EUR.")
-		}
-		cur = set.Limit.Currency
-	}
 	amount, ok := website.ParseAmount(in.Amount, cur)
-	if !ok {
-		return nil, "", refuse("The limit must be an amount such as 25.50 with a currency Yandex Eats uses, with no more decimals than the currency has.")
-	}
-	m := wolt.Money{Amount: amount, Currency: cur}
-	if err := accounts.ValidateLimit(m); err != nil {
-		return nil, "", refuse("The limit must be above zero and have a currency.")
-	}
-	if err := d.Accounts.SetLimit(ctx, c.ID, m); err != nil {
-		return nil, "", err
+	m := yandex.Money{Amount: amount, Currency: cur}
+	if !ok || accounts.ValidateLimit(m) != nil {
+		return nil, "", refuse("The limit must be an amount above zero with a currency Yandex Eats uses, such as 8000 KZT, " +
+			"with no more decimals than the currency has.")
 	}
 	shown, err := money(m)
 	if err != nil {
 		return nil, "", err
 	}
-	said := "The per-order limit is now " + shown.String() + ". Claude may place orders up to that amount once the person agrees to them."
-	if set, err := d.Accounts.Settings(ctx, c.ID); err == nil && !set.Ordering {
+	if err := c.d.Accounts.SetLimit(ctx, c.ID, m); err != nil {
+		return nil, "", err
+	}
+	said := "The per-order limit is now " + shown.String() + ". Claude may place orders up to that amount once the person says yes to them."
+	if set, err := c.Settings(ctx); err == nil && !set.Ordering {
 		turnOn := "they turn it on at the site"
-		if d.Site == "" {
+		if c.d.Site == "" {
 			turnOn = "this server is started with YANDEX_MCP_ORDERING=on"
 		}
 		said = "The per-order limit is now " + shown.String() + ", but ordering is turned off for this person, so no order can be placed "
@@ -401,4 +364,99 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 		}
 	}
 	return limitOut{Limit: shown}, said, nil
+}
+
+// heldWords says why ordering is held for the caller, or "". Finding out reads every record, so it is only
+// for an answer where ordering is off for the person.
+func heldWords(c *Call) string {
+	var held *accounts.HeldError
+	if c.d.OrderingHeld == nil || !errors.As(c.d.OrderingHeld(c.ID), &held) {
+		return ""
+	}
+	words := "An earlier record on this server could not be read, so an order made here before may have gone through: " +
+		"check the Yandex Eats order history before paying or ordering again."
+	if !c.d.Ordering {
+		return words
+	}
+	when := "once its file can be checked"
+	if !held.Until.IsZero() {
+		when = "from " + held.UntilText()
+	}
+	return words + " Ordering can be turned on " + when + "."
+}
+
+// markOrders warns on each basket already ordered, or at a store where an order waits for the bank or may have
+// gone through, and takes away its checkout link: paying there could pay twice.
+func markOrders(ctx context.Context, c *Call, baskets []basketView) string {
+	if len(baskets) == 0 {
+		return ""
+	}
+	var ids []string
+	for _, b := range baskets {
+		ids = append(ids, b.Slug)
+		if b.cartID != "" {
+			ids = append(ids, b.cartID)
+		}
+	}
+	warnings, err := c.d.Orders.Unclear(ctx, c.ID, ids...)
+	var attempts []accounts.Attempt
+	if err == nil {
+		attempts, err = c.d.Accounts.Attempts(ctx, c.ID)
+	}
+	if err != nil {
+		c.d.Log.Warn("mcp earlier orders unread", "cause", causeClass(err))
+		const unchecked = "Whether this basket was already ordered, or an earlier order at this store is unclear, could not be checked, so " +
+			"no checkout link is given: look in the Yandex Eats order history before paying for this basket or ordering it again."
+		for i := range baskets {
+			baskets[i].Warning, baskets[i].Link = unchecked, ""
+		}
+		return " " + unchecked
+	}
+	said := ""
+	for i, b := range baskets {
+		var warns []string
+		for _, id := range []string{b.cartID, b.Slug} {
+			if w := warnings[id]; w != "" {
+				warns = append(warns, w)
+			}
+		}
+		if slices.ContainsFunc(attempts, func(a accounts.Attempt) bool { return mayPayTwice(a, b) }) {
+			baskets[i].Link = ""
+			warns = append(warns, "No checkout link is given for this basket: paying there could pay twice.")
+		}
+		if len(warns) > 0 {
+			baskets[i].Warning = strings.Join(warns, " ")
+			said += " WARNING for the basket at " + shortened(b.Slug) + ": " + baskets[i].Warning
+		}
+	}
+	return said + markHeld(ctx, c, baskets)
+}
+
+// mayPayTwice reports an order of the basket that is not over: paying for the basket at Yandex Eats' checkout
+// could then pay for it a second time.
+func mayPayTwice(a accounts.Attempt, b basketView) bool {
+	switch a.State {
+	case accounts.AttemptSending, accounts.AttemptWaiting, accounts.AttemptUnknown:
+		return a.Store == b.Slug
+	case accounts.AttemptPlaced:
+		return a.BasketPending && b.cartID != "" && a.BasketID == b.cartID
+	}
+	return false
+}
+
+// markHeld adds, where ordering is off for the person and held, that an earlier order may have gone through.
+func markHeld(ctx context.Context, c *Call, baskets []basketView) string {
+	if c.d.Ordering {
+		if set, err := c.Settings(ctx); err != nil || set.Ordering {
+			return ""
+		}
+	}
+	held := heldWords(c)
+	if held == "" {
+		return ""
+	}
+	for i := range baskets {
+		baskets[i].Warning = strings.TrimSpace(baskets[i].Warning + " " + held)
+	}
+	return " " + held
 }

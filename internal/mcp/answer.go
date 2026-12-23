@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/order"
 	"github.com/rossetv/yandex-mcp/internal/shop"
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
@@ -82,6 +83,8 @@ func problemText(err error, site string) string {
 	var ref refusal
 	var tr *yandex.TransientError
 	var st *yandex.StatusError
+	var at *order.StepError
+	stepped := errors.As(err, &at)
 	switch {
 	case errors.As(err, &ref):
 		return ref.msg
@@ -106,15 +109,40 @@ func problemText(err error, site string) string {
 	case errors.Is(err, yandex.ErrCaptcha):
 		return "Yandex Eats asks for a robot check, which this server does not pass. Try again later, or use the Yandex Eats app."
 	case errors.As(err, &tr), errors.Is(err, yandex.ErrUnauthorized):
+		if stepped {
+			return "Yandex Eats did not answer properly when asked for " + at.Step + ". " + nothingOrdered + " Try again in a minute."
+		}
 		return "Yandex Eats did not answer properly just now. Try again in a minute."
 	case errors.As(err, &st):
-		return "Yandex Eats refused that request."
+		if !stepped {
+			return "Yandex Eats refused that request."
+		}
+		said := fmt.Sprintf("Yandex Eats refused the request for %s (status %d). %s", at.Step, st.Status, nothingOrdered)
+		if stepReason(err) != "" {
+			said += " Its own reason is in the untrusted part."
+		}
+		return said
 	case errors.Is(err, yandex.ErrInvalidID):
 		return "That id or store name is not one Yandex Eats uses. Search again for it."
 	case errors.Is(err, errTimeout):
 		return "That took too long. Try again."
+	case stepped:
+		return "Something went wrong on the server when asking for " + at.Step + ". " + nothingOrdered
 	}
 	return "Something went wrong on the server. Try again, or use the Yandex Eats app."
+}
+
+// nothingOrdered speaks for the failed call alone: an earlier order at the store may not have been looked at.
+const nothingOrdered = "This call ordered nothing."
+
+// stepReason is what Yandex Eats wrote when it refused a request made to price or place an order, or "".
+func stepReason(err error) string {
+	var at *order.StepError
+	var st *yandex.StatusError
+	if !errors.As(err, &at) || !errors.As(err, &st) {
+		return ""
+	}
+	return shortened(st.Words())
 }
 
 func linkAnswer(site string) string {

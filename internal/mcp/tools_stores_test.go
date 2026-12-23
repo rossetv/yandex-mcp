@@ -40,7 +40,7 @@ func newStoresRig(t *testing.T, link bool) *storesRig {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	client := yandex.New("yandex.example.com", yandex.WithBaseURL(fake.URL), yandex.WithPace(1000, 1000))
 	sessions := accounts.NewSessions(store, client, accounts.Config{Log: log})
-	d := newDeps(t, sessions)
+	d := newDeps(t, testAccounts{sessions, store})
 	r := &storesRig{yandex: made, h: handler(d, groups(false)), sessions: sessions, id: d.IDs.AccountID(ann)}
 	if err := store.Create(r.id, time.Now()); err != nil {
 		t.Fatal(err)
