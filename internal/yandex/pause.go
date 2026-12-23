@@ -43,6 +43,11 @@ type pause struct {
 func (c *Client) hold(loginKey string, d time.Duration, why error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for key, p := range c.pauses {
+		if !c.now().Before(p.until) {
+			delete(c.pauses, key)
+		}
+	}
 	if until := c.now().Add(d); until.After(c.pauses[loginKey].until) {
 		c.pauses[loginKey] = pause{until, why}
 	}
