@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/config"
 	"github.com/rossetv/yandex-mcp/internal/devyandex"
+	"github.com/rossetv/yandex-mcp/internal/order"
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
@@ -52,6 +54,9 @@ type identityRig struct {
 	web    http.Handler
 	yandex *devyandex.Server
 
+	// ahead is how far the ordering clock runs before the real one.
+	ahead atomic.Int64
+
 	mu       sync.Mutex
 	pictures []http.Header
 	answers  []string // every answer a tool gave
@@ -76,6 +81,9 @@ func startIdentityRig(t *testing.T, cfg config.Config) *identityRig {
 	r.app, err = New(cfg, Options{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Yandex: against(t, r.yandex), Pictures: r})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if placer, ok := r.app.Deps.Orders.(*order.Placer); ok {
+		placer.Now = func() time.Time { return time.Now().Add(time.Duration(r.ahead.Load())) }
 	}
 	if r.web, err = r.app.Web(); err != nil {
 		t.Fatal(err)
@@ -216,6 +224,7 @@ func (r *identityRig) everyTool(t *testing.T, p identityPerson) {
 		r.yandex.LoseOrderAnswer(http.StatusInternalServerError, devyandex.NeverListed)
 		call("place_order", fmt.Sprintf(`{"code":%q,%s,"total":%s}`, quote["code"], shop, total))
 		call("check_payment", `{}`)
+		r.ahead.Add(int64(time.Minute)) // past the time in which the order may still be on its way
 		call("resolve_order", `{`+shop+`,"outcome":"ordered","evidence":"a receipt"}`)
 	}
 	call("clear_baskets", `{"all":true}`)

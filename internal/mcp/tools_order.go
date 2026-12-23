@@ -47,9 +47,9 @@ func registerOrder(r *registry) {
 			"the store again and can lead to a second real order. An order missing from order_history is NOT proof that nothing was ordered: "+
 			"Yandex Eats can take a while to list one. Where Yandex Eats gave the order a number, what it says of it settles it (paid means "+
 			"ordered, cancelled means not ordered, unpaid settles nothing), and only where it says neither does \"ordered\" stand. "+
-			"not_ordered always needs evidence; without an order number it also needs person_checked true, and it is refused while Yandex Eats "+
+			"not_ordered always needs evidence; without an order number it also needs person_checked_app true, and it is refused while Yandex Eats "+
 			"shows an order that may be this one. Nothing is recorded while the order waits for the bank (use check_payment) or may still be "+
-			"being sent.",
+			"being sent: the answer says when to call again.",
 		true, resolveOrder)
 	writeTool(r, "set_order_limit",
 		"Set the most the person allows for one order. This changes how much Claude can spend: use it only with an amount and currency the "+
@@ -106,8 +106,7 @@ func orderRefusal(err error, site string) error {
 		}
 	}
 	if ok ||
-		errors.Is(err, order.ErrUnknown) || errors.Is(err, order.ErrExpired) ||
-		errors.Is(err, order.ErrMismatch) || errors.Is(err, order.ErrChanged) {
+		errors.Is(err, order.ErrUnknown) || errors.Is(err, order.ErrMismatch) || errors.Is(err, order.ErrChanged) {
 		return refuse("%s", strings.TrimPrefix(err.Error(), "order: "))
 	}
 	return err
@@ -260,9 +259,6 @@ func resultAnswer(res order.Result) (orderOut, string, error) {
 		out.VerifyLink = res.VerifyURL
 		said = "WAITING FOR THE BANK: order" + which + sum + " is made and NOT yet paid. Tell the person their banking app should show a " +
 			"prompt to approve it."
-		if res.VerifyURL == "" {
-			said += " check_payment gives the verification link once Yandex Eats names it."
-		}
 	case order.StatusNotOrdered:
 		said = "NOT ORDERED" + sum + "."
 		if res.Reason != "" {
@@ -307,7 +303,7 @@ type resolveIn struct {
 	Outcome  string `json:"outcome" jsonschema:"ordered or not_ordered"`
 	Evidence string `json:"evidence,omitempty" jsonschema:"a short note of what shows the outcome, such as a receipt from Yandex Eats or a card transaction; required for not_ordered"`
 	// PersonChecked is for a person who looked for themselves and found no such order.
-	PersonChecked bool `json:"person_checked,omitempty" jsonschema:"true only when the person themselves looked at their bank statement or Yandex Eats' message"`
+	PersonChecked bool `json:"person_checked_app,omitempty" jsonschema:"true only when the person themselves looked at their bank statement or Yandex Eats' message"`
 }
 
 func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, error) {

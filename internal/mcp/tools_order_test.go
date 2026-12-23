@@ -32,7 +32,8 @@ func orderRig(t *testing.T) *shopRig {
 	acc := r.d.Accounts.(testAccounts)
 	r.d.Ordering = true
 	r.d.OrderingHeld = acc.store.OrderingHeld
-	r.d.Orders = &order.Placer{Preparer: &order.Preparer{Accounts: acc.Sessions, Quotes: &order.Quotes{}}, Attempts: acc.store,
+	now := func() time.Time { return time.Now().Add(time.Duration(r.ahead.Load())) }
+	r.d.Orders = &order.Placer{Preparer: &order.Preparer{Accounts: acc.Sessions, Quotes: &order.Quotes{Now: now}}, Attempts: acc.store, Now: now,
 		PlaceWait: 20 * time.Millisecond, CheckWait: 20 * time.Millisecond}
 	r.h = handler(r.d, groups(true, registerOrder))
 	for _, email := range []string{ann, bob} {
@@ -87,6 +88,9 @@ func placeArgs(q prepareOut, amount string) string {
 	return fmt.Sprintf(`{"code":%q,"store":%q,"total":{"amount":%q,"currency":%q}}`, q.Code, q.Store, amount, q.Total.Currency)
 }
 
+// settled moves past the time in which a lost order may still be on its way.
+func (r *shopRig) settled() { r.ahead.Add(int64(time.Minute)) }
+
 func (r *shopRig) sent() int { return r.yandex.Count(http.MethodPost, ordersPath) }
 
 func wantAll(t *testing.T, said string, words ...string) {
@@ -131,7 +135,7 @@ func TestADishWithChoicesIsPreparedPlacedOnceAndWaitsForTheBank(t *testing.T) {
 		t.Errorf("%d orders sent; %s", r.sent(), check.said)
 	}
 	for name, args := range map[string]string{"prepare_order": `{"store":"` + north + `"}`,
-		"resolve_order": `{"store":"` + north + `","outcome":"not_ordered","evidence":"none","person_checked":true}`} {
+		"resolve_order": `{"store":"` + north + `","outcome":"not_ordered","evidence":"none","person_checked_app":true}`} {
 		if got := r.tool(t, ann, name, args); !got.isError || !strings.Contains(got.said, "bank") {
 			t.Errorf("%s while the order waits: %s", name, got.said)
 		}
@@ -177,8 +181,16 @@ func TestALostAnswerStaysUnclearUntilItIsResolvedAndNothingIsSentAgain(t *testin
 	if len(view.Baskets) != 1 || view.Baskets[0].Link != "" || view.Baskets[0].Warning == "" {
 		t.Fatalf("%+v", view.Baskets)
 	}
+	early := r.tool(t, ann, "resolve_order", `{"store":"green_crate","outcome":"ordered","evidence":"a card transaction"}`)
+	if !early.isError {
+		t.Errorf("settled while it may still be on its way: %s", early.said)
+	}
+	wantAll(t, early.said, "may still be on its way", "again no earlier than")
+	r.settled()
 	if got := r.tool(t, ann, "resolve_order", `{"store":"green_crate","outcome":"not_ordered","evidence":"an empty list"}`); !got.isError {
 		t.Errorf("not_ordered without the person's own look: %s", got.said)
+	} else {
+		wantAll(t, got.said, "person_checked_app")
 	}
 	done := r.tool(t, ann, "resolve_order", `{"store":"green_crate","outcome":"ordered","evidence":"a card transaction"}`)
 	if decode[orderOut](t, done).Status != order.StatusPlaced || r.sent() != 1 {
@@ -309,6 +321,9 @@ func TestARefusedPricingSaysTheStepAndStatusAndLogsNothingPersonal(t *testing.T)
 	got := r.tool(t, ann, "prepare_order", `{"store":"green_crate"}`)
 	wantAll(t, got.said, "the checkout (status 422)", "ordered nothing")
 	q := r.prepare(t, ann, grocer)
+	r.tool(t, ann, "set_order_limit", `{"amount":"10","currency":"KZT"}`)
+	r.place(t, ann, q)
+	r.tool(t, ann, "set_order_limit", `{"amount":"100000","currency":"KZT"}`)
 	out := decode[orderOut](t, r.place(t, ann, q))
 	r.tool(t, ann, "resolve_order", `{"store":"green_crate","outcome":"ordered","evidence":"SECRET-EVIDENCE"}`)
 	line := logged.String()

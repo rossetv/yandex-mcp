@@ -360,7 +360,7 @@ func causeClass(err error) string {
 	}
 	for _, known := range []error{errTimeout, context.Canceled, accounts.ErrNotLinked, accounts.ErrNotFound, accounts.ErrExpired,
 		accounts.ErrTooManyAccounts, accounts.ErrBadID, accounts.ErrNoSuchChoice, accounts.ErrNeedBasket, shop.ErrNoAddress, shop.ErrChooseAddress,
-		order.ErrUnknown, order.ErrExpired, order.ErrMismatch, order.ErrChanged,
+		order.ErrUnknown, order.ErrMismatch, order.ErrChanged,
 		yandex.ErrSignedOut, yandex.ErrUnauthorized, yandex.ErrInvalidID, yandex.ErrCaptcha} {
 		if errors.Is(err, known) {
 			return known.Error()

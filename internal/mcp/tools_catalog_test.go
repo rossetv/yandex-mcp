@@ -31,6 +31,8 @@ type shopRig struct {
 	h      http.Handler
 	// lost makes every write to a basket go unanswered and every reading of a basket after it fail.
 	lost, wrote atomic.Bool
+	// ahead is how far the ordering clock runs before the real one.
+	ahead atomic.Int64
 }
 
 // fakePictures gives a tiny picture for any address the real fetcher would accept.
