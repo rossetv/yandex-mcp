@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/shop"
@@ -213,10 +214,28 @@ func (p *Preparer) build(ctx context.Context, token, account, store string, spee
 	for _, a := range offer.Agreements {
 		if a.Required {
 			q.Acknowledgments = append(q.Acknowledgments, a.Text)
+			// Apart from the text, which an answer may cut again.
+			if cut(a) {
+				q.Acknowledgments = append(q.Acknowledgments, cutNote)
+			}
 		}
 	}
 	q.Offer, q.Total, q.terms = offer, offer.Total, termsOf(cart, offer, addr)
 	return q, nil
+}
+
+const cutNote = "The text before this is too long to show and is cut: read the whole of it at the checkout in the " +
+	"Yandex Eats app before saying yes."
+
+// cut reports whether the agreement's Text holds less than all that is to be accepted.
+func cut(a yandex.Agreement) bool {
+	whole := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.TrimFunc(a.Whole, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }))
+	return a.Text != whole
 }
 
 func offerRefusal(err error) error {

@@ -273,3 +273,22 @@ func TestAStoresNameInTheHistoryIsQuotedApart(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestAnAgreementTooLongToShowIsSaidToBeCutAndHeldToItsEnd(t *testing.T) {
+	e := newEnv(t)
+	e.dev.SetCheckout(devyandex.Checkout{Agreement: true})
+	ending := func(end string) {
+		e.rewrite(checkoutPath, func(s string) string {
+			return strings.ReplaceAll(s, "made-up terms of sale", strings.Repeat("terms ", 100)+end)
+		})
+	}
+	ending("first")
+	q := e.quoted()
+	if got := strings.Join(q.Acknowledgments, "|"); !strings.Contains(got, cutNote) {
+		t.Fatalf("acknowledgments: %q", got)
+	}
+	ending("second")
+	if _, err := e.place(q); !errors.Is(err, ErrChanged) || e.posts() != 0 {
+		t.Fatalf("placed %d times, error %v", e.posts(), err)
+	}
+}
