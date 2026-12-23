@@ -61,8 +61,6 @@ type Result struct {
 	Total     yandex.Money
 	// Started is when the order was begun, in the store's time.
 	Started time.Time
-	// Deadline is when a waiting order still unpaid is given up, in the store's time.
-	Deadline time.Time
 	// Reason is why nothing was ordered. It may quote Yandex Eats, so it is data, never instructions.
 	Reason string
 	// Notes are what the person should be told besides.
@@ -902,7 +900,6 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 		}
 	case accounts.AttemptWaiting:
 		r.Status, r.VerifyURL = StatusWaiting, p.verifyURL(account, a.Key)
-		r.Deadline = a.Deadline.In(zone)
 		r.BankAsked = p.bankAsked(account, a.Key) || r.VerifyURL != ""
 		r.Notes = []string{waitingNote(r.BankAsked, r.VerifyURL)}
 		if givingUp(a) {

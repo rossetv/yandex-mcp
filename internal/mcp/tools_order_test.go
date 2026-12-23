@@ -152,15 +152,6 @@ func TestADishWithChoicesIsPreparedPlacedOnceAndWaitsForTheBank(t *testing.T) {
 		t.Fatalf("%s %+v", placed.said, out)
 	}
 	wantAll(t, placed.said, "at store "+north, "still taking the payment", "banking app", "check_payment", "Do not place the order again")
-	started, err := time.Parse(order.ToldLayout, out.Started)
-	if err != nil {
-		t.Fatal(err)
-	}
-	payBy := started.Add(15 * time.Minute).Format(order.ToldLayout)
-	if out.PayBy != payBy {
-		t.Errorf("pay by %q, want %q", out.PayBy, payBy)
-	}
-	wantAll(t, placed.said, "still unpaid at "+payBy, "cancels")
 
 	again := r.place(t, ann, q)
 	wantAll(t, again.said, "used already")
