@@ -72,7 +72,7 @@ func TestPrepareRefuses(t *testing.T) {
 			l := yandex.Money{Amount: 1, Currency: "EUR"}
 			e.settings(func(s *accounts.Settings) { s.Limit = &l })
 		}, "limit is in EUR"},
-		"no address chosen among several": {func(e *env) { e.settings(func(s *accounts.Settings) { s.AddressID = "" }) }, "delivery address"},
+		"no address chosen among several": {func(e *env) { e.settings(func(s *accounts.Settings) { s.AddressID = "" }) }, "several are saved and none is chosen"},
 		"two cards and none chosen":       {func(e *env) { e.dev.SetCards(devyandex.SessionA, 2) }, "several saved cards"},
 		"no card":                         {func(e *env) { e.dev.SetCards(devyandex.SessionA, 0) }, "card"},
 		"sold out":                        {func(e *env) { e.dev.SellOut(noodles, tea) }, "item 1001"},
@@ -290,5 +290,24 @@ func TestAnAgreementTooLongToShowIsSaidToBeCutAndHeldToItsEnd(t *testing.T) {
 	ending("second")
 	if _, err := e.place(q); !errors.Is(err, ErrChanged) || e.posts() != 0 {
 		t.Fatalf("placed %d times, error %v", e.posts(), err)
+	}
+}
+
+func TestPrepareSaysWhetherAnAddressIsGoneOrNoneIsSaved(t *testing.T) {
+	for name, c := range map[string]struct {
+		arrange func(*env)
+		says    string
+	}{
+		"the chosen one is gone": {func(e *env) {
+			e.settings(func(s *accounts.Settings) { s.AddressID = "gone" })
+		}, "no longer in Yandex Eats"},
+		"none is saved": {func(e *env) { e.answer(addressesPath, 200, `[]`) }, "no delivery address is saved"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			c.arrange(e)
+			_, err := e.p.Prepare(ctx, person, noodles, false)
+			refused(t, err, c.says)
+		})
 	}
 }

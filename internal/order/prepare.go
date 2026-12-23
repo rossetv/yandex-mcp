@@ -101,11 +101,17 @@ type Preparer struct {
 // address is where the person's orders go: the one chosen, or the only saved one.
 func (p *Preparer) address(ctx context.Context, account string) (yandex.Address, error) {
 	addr, err := shop.DeliveryAddress(ctx, p.Accounts, account)
-	if errors.Is(err, shop.ErrChooseAddress) || errors.Is(err, shop.ErrNoAddress) {
-		return yandex.Address{}, &Refusal{Reason: "no delivery address is chosen, or none is saved", Setting: SettingAddress,
-			Advice: "Ask the person to choose one on the linking site, then prepare the order again."}
+	why, advice := "", "Ask the person to choose one on the linking site, then prepare the order again."
+	switch {
+	case errors.Is(err, shop.ErrNoAddress):
+		why = "no delivery address is saved on the Yandex account"
+		advice = "Ask the person to add one in Yandex Eats and choose it on the linking site, then prepare the order again."
+	case errors.Is(err, shop.ErrChooseAddress):
+		why = "the address chosen for deliveries is no longer in Yandex Eats, or several are saved and none is chosen"
+	default:
+		return addr, err
 	}
-	return addr, err
+	return yandex.Address{}, &Refusal{Reason: why, Setting: SettingAddress, Advice: advice}
 }
 
 // build prices the basket at the store as Yandex's checkout does, or refuses when it cannot be
