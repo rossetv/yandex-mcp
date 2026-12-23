@@ -254,7 +254,7 @@ func TestGiveUpRefusedAndThenPaidPlaces(t *testing.T) {
 func TestGiveUpRefusedAndStillUnpaidIsUnknownAfterAMinute(t *testing.T) {
 	e := newFollowing(t)
 	a := e.settled(devyandex.Payment{Script: devyandex.NeverApproved, Cancel: devyandex.CancelRefused})
-	want(t, a, accounts.AttemptUnknown, "")
+	want(t, a, accounts.AttemptUnknown, cancelRefused)
 	if e.cancels() != 1 || e.clock().Sub(a.Deadline) < time.Minute {
 		t.Fatalf("cancels %d, left %v past the deadline", e.cancels(), e.clock().Sub(a.Deadline))
 	}
@@ -443,7 +443,7 @@ func TestGiveUpSendsNoSecondCancelAfterARestart(t *testing.T) {
 	want(t, a, accounts.AttemptWaiting, cancelRefused)
 	e.woke = nil
 	e.idle(e.restart())
-	want(t, e.only(), accounts.AttemptUnknown, "")
+	want(t, e.only(), accounts.AttemptUnknown, cancelRefused)
 	if e.cancels() != 1 {
 		t.Fatal(e.cancels())
 	}
@@ -1152,4 +1152,18 @@ func TestFollowForgetsTheBankPageOfAnOrderThatSomebodyElseEnded(t *testing.T) {
 	if !held || e.p.verifyURL(person, key) != "" {
 		t.Fatalf("held %v, still held %q", held, e.p.verifyURL(person, key))
 	}
+}
+
+func TestFollowKeepsAnOutcomeItDoesNotKnowOnAnOrderLeftUnknown(t *testing.T) {
+	e := newFollowing(t)
+	const words = "words of another version"
+	var once bool
+	e.woke = func(int) {
+		if !once {
+			once = true
+			e.edit(func(a *accounts.Attempt) { a.Outcome = words })
+			e.failing(paymentPath, func() bool { return true })
+		}
+	}
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptUnknown, words)
 }

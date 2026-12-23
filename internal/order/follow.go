@@ -531,12 +531,13 @@ func (f *Follower) settle(account string, a accounts.Attempt, to accounts.Attemp
 	return 0
 }
 
-// leave makes an open attempt unknown, for the person to settle. A cancel that may have reached the
-// order stays on it, whatever outcome says.
+// leave makes an open attempt unknown, for the person to settle. What the record already says of it, a
+// cancel above all, stays on it, whatever outcome says.
 func (f *Follower) leave(account string, a accounts.Attempt, outcome string) time.Duration {
 	now := f.p.now()
 	if _, err := f.p.Attempts.ChangeAttempt(account, a.Key, a.State, a.OrderNr, func(x *accounts.Attempt) {
-		if !cancelStood(*x) {
+		// Words this version does not know are kept too: they may speak of a cancel.
+		if x.Outcome == "" || x.Outcome == foundSent || x.Outcome == foundUnsure {
 			x.Outcome = outcome
 		}
 		x.State, x.FinishedAt = accounts.AttemptUnknown, now
