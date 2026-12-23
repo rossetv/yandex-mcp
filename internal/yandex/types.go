@@ -188,6 +188,8 @@ type Agreement struct {
 	ID       string `json:"id"`
 	Text     string `json:"text"`
 	Required bool   `json:"required"`
+	// Whole is the text uncut, so that a change past what Text holds is still seen.
+	Whole string `json:"-"`
 }
 
 // Offer is one checkout offer: a way to pay together with a delivery speed.

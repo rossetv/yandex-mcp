@@ -128,9 +128,10 @@ func (c *Client) Checkout(ctx context.Context, token, slug string, addr Address)
 	}
 	co := Checkout{Phone: out.Meta.Phone, AvailableNow: out.AvailableNow, currency: out.Currency.Code, offers: out.Offers}
 	for _, a := range out.Agreements {
-		text := ""
+		text, whole := "", ""
 		for _, raw := range []json.RawMessage{a.Text, a.Title, a.Description, a.ErrorText} {
-			if text = agreementText(raw); text != "" {
+			whole = agreementText(raw)
+			if text = cleanWords(whole); text != "" {
 				break
 			}
 		}
@@ -138,7 +139,7 @@ func (c *Client) Checkout(ctx context.Context, token, slug string, addr Address)
 		if a.UID == "" || a.Required == nil || *a.Required && text == "" {
 			return Checkout{}, &shapeError{}
 		}
-		co.Agreements = append(co.Agreements, Agreement{ID: a.UID, Text: text, Required: *a.Required})
+		co.Agreements = append(co.Agreements, Agreement{ID: a.UID, Text: text, Required: *a.Required, Whole: whole})
 	}
 	cards := map[string]string{}
 	for _, o := range out.Offers {
@@ -260,7 +261,7 @@ func agreementText(raw json.RawMessage) string {
 			s = o.Text
 		}
 	}
-	return cleanWords(s)
+	return s
 }
 
 // checkoutAddress is the address as checkout and the order take it: all Yandex gave, with the two lists
