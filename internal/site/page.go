@@ -50,6 +50,14 @@ var notices = map[string]string{
 	"order_held": "Ordering was not turned on: an earlier record on this server could not be read, so an order you made here before may have gone through. Check your Yandex Eats order history first.",
 }
 
+// hostCurrencies is the currency of each Yandex Eats site that is not Kazakhstan's.
+var hostCurrencies = map[string]string{
+	"eda.yandex.ru": "RUB", "eda.yandex.by": "BYN", "eda.yandex.kg": "KGS", "eda.yandex.uz": "UZS", "eats.yandex.com": "AMD",
+}
+
+// exampleCurrency is the currency the page's examples name: a limit in another country's is of no use.
+func (s *Site) exampleCurrency() string { return cmp.Or(hostCurrencies[s.cfg.Host], "KZT") }
+
 // noticeFor gives the message of a code from the address bar, if it is still true of the page: the address
 // outlives the state it was written for, on reload, back or a link from elsewhere.
 func (s *Site) noticeFor(code string, rec accounts.Record) string {
@@ -114,10 +122,10 @@ func fillRefused(v *view, amount, currency string) {
 }
 
 // badLimit says what a limit has to look like in the currency that was typed.
-func badLimit(currency string) string {
+func (s *Site) badLimit(currency string) string {
 	currency = strings.ToUpper(strings.TrimSpace(currency))
 	if _, ok := yandex.CurrencyExponent(currency); !ok {
-		return notices["bad_limit"]
+		return strings.Replace(notices["bad_limit"], "KZT", s.exampleCurrency(), 1)
 	}
 	return "That limit was not saved. Write it in " + currency + " as an amount above zero, such as 2500 or 25,50, with no spaces, thousands separators or currency sign."
 }
@@ -167,6 +175,7 @@ type view struct {
 	LimitCurrent string
 	// What the two limit fields hold: the saved limit, or what was typed and refused.
 	LimitValue, CurrencyValue string
+	CurrencyExample           string
 }
 
 func (s *Site) page(w http.ResponseWriter, r *http.Request) {
@@ -198,7 +207,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 	code := q.Get("notice")
 	notice := s.noticeFor(code, rec)
 	if code == "bad_limit" && notice != "" {
-		notice = badLimit(q.Get("currency"))
+		notice = s.badLimit(q.Get("currency"))
 		fillRefused(&v, q.Get("limit"), q.Get("currency"))
 	}
 	if code == "order_held" && notice != "" {
@@ -211,7 +220,7 @@ func (s *Site) page(w http.ResponseWriter, r *http.Request) {
 
 // view is the page for a record, with what Yandex Eats has to say about it. Its notice is only about loading it.
 func (s *Site) view(ctx context.Context, id string, rec accounts.Record) view {
-	v := view{State: string(rec.State), Host: s.cfg.Host, Ordering: s.cfg.Ordering}
+	v := view{State: string(rec.State), Host: s.cfg.Host, Ordering: s.cfg.Ordering, CurrencyExample: s.exampleCurrency()}
 	if s.cfg.Ordering {
 		v.Blocked = blockedStores(rec.Attempts)
 		v.Waiting = waitingOrder(rec.Attempts)

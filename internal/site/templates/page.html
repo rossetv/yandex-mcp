@@ -120,7 +120,7 @@
 <label for="limit">Limit for one order</label>
 <div class="row">
 <input id="limit" name="limit" inputmode="decimal" required autocomplete="off" value="{{.LimitValue}}" placeholder="10000">
-<input id="currency" name="currency" aria-label="Currency" required maxlength="3" size="4" autocomplete="off" autocapitalize="characters" value="{{.CurrencyValue}}" placeholder="KZT">
+<input id="currency" name="currency" aria-label="Currency" required maxlength="3" size="4" autocomplete="off" autocapitalize="characters" value="{{.CurrencyValue}}" placeholder="{{.CurrencyExample}}">
 </div>
 {{if not .Limit}}<p class="cap">No limit is set, so ordering is refused until you set one.</p>{{end}}
 <button class="btn" type="submit">Save limit</button>

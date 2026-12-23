@@ -589,3 +589,13 @@ func TestTheNoticeOfAnAwaitedPaymentComesOnlyFromReadingTheCards(t *testing.T) {
 		t.Errorf("said %d times\n%s", strings.Count(body, said), body)
 	}
 }
+
+func TestTheCurrencyExamplesAreTheHostsOwn(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	for host, want := range map[string]string{"eda.yandex.kz": "KZT", "eda.yandex.ru": "RUB", "eats.yandex.com": "AMD"} {
+		g.site.cfg.Host = host
+		has(t, g.visit(t, alex, "/"), true, `placeholder="`+want+`"`)
+		has(t, g.after(t, "/limit", url.Values{"limit": {"9"}, "currency": {"EURO"}}), true, "such as "+want+" and")
+	}
+}
