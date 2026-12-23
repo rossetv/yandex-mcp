@@ -457,12 +457,10 @@ func (c *Client) SearchAll(ctx context.Context, token, words string, at Point, k
 			Text string `json:"text"`
 		} `json:"delivery"`
 		// Each absent or "" when not given.
-		AvailableFrom string `json:"available_from"`
-		AvailableTo   string `json:"available_to"`
-		LowerMeta     []struct {
-			Text string `json:"text"`
-		} `json:"lower_meta"`
-		Link struct {
+		AvailableFrom string            `json:"available_from"`
+		AvailableTo   string            `json:"available_to"`
+		LowerMeta     []json.RawMessage `json:"lower_meta"`
+		Link          struct {
 			Web string `json:"web"`
 		} `json:"link"`
 		Items []json.RawMessage `json:"items"`
@@ -483,9 +481,7 @@ func (c *Client) SearchAll(ctx context.Context, token, words string, at Point, k
 			}
 			s.Open, s.DeliveryText = p.Available, p.Delivery.Text
 			keepToTimes(&s, c.now(), p.AvailableFrom, p.AvailableTo)
-			if len(p.LowerMeta) > 0 {
-				s.Rating = p.LowerMeta[0].Text
-			}
+			s.Rating = rating(p.LowerMeta)
 			if web := p.Link.Web; strings.HasPrefix(web, "/") && !strings.HasPrefix(web, "//") {
 				s.Link = c.site + web
 			}
@@ -532,6 +528,28 @@ func keepToTimes(s *Store, now time.Time, from, to string) {
 		closed := false
 		s.Open = &closed
 	}
+}
+
+// rating is the line with the star among the facts under a store's name: the others are its delivery time and such.
+func rating(meta []json.RawMessage) string {
+	found := ""
+	eachOf(meta, func(m struct {
+		Payload struct {
+			Icon struct {
+				Icon struct {
+					URL string `json:"url"`
+				} `json:"icon"`
+			} `json:"icon"`
+			Text struct {
+				Value string `json:"value"`
+			} `json:"text"`
+		} `json:"payload"`
+	}) {
+		if m.Payload.Icon.Icon.URL == "asset://rating_star" {
+			found = m.Payload.Text.Value
+		}
+	})
+	return found
 }
 
 // ShopPage reads the fees a shop's own page names.

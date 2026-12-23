@@ -150,7 +150,9 @@ func (s *Server) search(c *call) (int, any) {
 			"slug": p.slug, "title": p.name, "brand": map[string]any{"slug": p.brand}, "business": p.business, "available": true,
 			"picture": map[string]any{"url": placePicture(p)}, "tags": []string{}, "price_category": "₸₸",
 			"delivery": map[string]any{"text": delivery}, "available_from": from, "available_to": to,
-			"lower_meta": []any{map[string]any{"text": "4.7"}}, "chips": []any{},
+			"lower_meta": []any{
+				metaLine(delivery, ""), metaLine("4.7 (200)", "asset://rating_star"),
+			}, "chips": []any{},
 			"link":  map[string]any{"app": "eda.yandex://shop/" + p.slug, "web": p.webLink()},
 			"items": five,
 		})
@@ -160,6 +162,15 @@ func (s *Server) search(c *call) (int, any) {
 		"blocks":   []any{map[string]any{"type": "filters", "payload": []any{}}, map[string]any{"type": "places", "payload": places}},
 		"currency": currency(),
 	}
+}
+
+// metaLine is one of the facts under a found store's name; only the rating has the star.
+func metaLine(text, icon string) map[string]any {
+	payload := map[string]any{"text": map[string]any{"value": text}}
+	if icon != "" {
+		payload["icon"] = map[string]any{"icon": map[string]any{"url": icon}}
+	}
+	return map[string]any{"type": "info", "payload": payload}
 }
 
 // closing is the coming 23:00 by the Server's clock, and opening the coming 09:00.

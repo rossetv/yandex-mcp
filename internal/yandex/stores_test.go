@@ -88,7 +88,7 @@ func TestStoreSearchAcrossStoresGivesThemWithTheirItems(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	for _, m := range got {
-		if m.Kind != KindShop || m.Open == nil || m.ClosesAt == "" || m.Rating == "" || m.Link == "" ||
+		if m.Kind != KindShop || m.Open == nil || m.ClosesAt == "" || m.Rating != "4.7 (200)" || m.Link == "" ||
 			len(m.Items) != 1 || m.Items[0].Price.Amount == 0 || m.Items[0].Price.Currency != "KZT" || m.Items[0].InStock == nil {
 			t.Errorf("%+v", m)
 		}
@@ -113,7 +113,8 @@ func TestStoreSearchReadsExactPricesAndSkipsWhatItCannotRead(t *testing.T) {
 	c := storeAnswers(t, map[string]string{pathTextSearch: `{"currency":{"code":"KZT"},"blocks":[{"type":"filters","payload":{}},{"type":"places","payload":[
 		null, {"slug":"odd","title":7,"business":"shop"},
 		{"slug":"lavka_x","title":"L","business":"shop"}, {"slug":"dark","title":"D","business":"store"},
-		{"slug":"corner","title":"Corner","brand":{"slug":"corner"},"business":"shop","link":{"web":"//elsewhere.example.com/x"},"items":[
+		{"slug":"corner","title":"Corner","brand":{"slug":"corner"},"business":"shop","link":{"web":"//elsewhere.example.com/x"},
+		"lower_meta":[null,"odd",{"type":"info","payload":{"text":{"value":"35 – 45 min"}}}],"items":[
 			{"public_id":"p1","title":"Tea","price":"500 ₸","decimal_price":"500.50","decimal_old_price":"600","in_stock":100,
 			 "gallery":[{"url":"asset://star"},{"url":"/images/1/ab-{w}x{h}.jpeg"}]},
 			{"public_id":"p2","title":"No price","decimal_price":null},
@@ -122,6 +123,9 @@ func TestStoreSearchReadsExactPricesAndSkipsWhatItCannotRead(t *testing.T) {
 	got, err := c.SearchAll(context.Background(), storeToken, "tea", storeAt, "")
 	if err != nil || len(got) != 1 || len(got[0].Items) != 1 {
 		t.Fatalf("%+v %v", got, err)
+	}
+	if got[0].Rating != "" {
+		t.Errorf("rating %q, though no line has the star", got[0].Rating)
 	}
 	it := got[0].Items[0]
 	if it.ID != "p1" || it.Price != (Money{50050, "KZT"}) || it.OldPrice == nil || *it.OldPrice != (Money{60000, "KZT"}) ||
