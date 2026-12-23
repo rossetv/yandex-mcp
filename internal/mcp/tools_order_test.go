@@ -739,3 +739,31 @@ func TestOrderingTurnedOffIsAnsweredWithTheSitesAddress(t *testing.T) {
 		t.Fatal("no site to name")
 	}
 }
+
+func TestAQuoteNamesOnlyTheAcknowledgementsAndWarningsItHas(t *testing.T) {
+	t.Parallel()
+	const head = " The store, card, delivery address"
+	for _, tc := range []struct {
+		acks, warnings []string
+		want           string
+	}{
+		{nil, nil, " The store, card and delivery address are in the untrusted part: show them to the person. There is nothing to acknowledge."},
+		{[]string{"a"}, nil, head + " and acknowledgements are in the untrusted part: show them to the person."},
+		{nil, []string{"w"}, head + " and warnings are in the untrusted part: show them to the person. There is nothing to acknowledge."},
+		{[]string{"a"}, []string{"w"}, head + ", acknowledgements and warnings are in the untrusted part: show them to the person."},
+	} {
+		q := order.Quote{Code: "c", Store: grocer, Total: yandex.Money{Currency: "KZT"}, Acknowledgments: tc.acks, Warnings: tc.warnings}
+		q.Offer.ServiceFee, q.Offer.Delivery, q.Offer.Hold = q.Total, q.Total, q.Total
+		q.Bill.Slug = grocer
+		out, said, err := quoteAnswer("yandex.example.com", q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := out.(prepareOut).Next
+		has := len(tc.acks) > 0
+		if !strings.Contains(said, tc.want) || !has && strings.Contains(said, "acknowledgements") ||
+			strings.Contains(next, "acknowledgements") != has {
+			t.Errorf("%v %v: said %q, next %q", tc.acks, tc.warnings, said, next)
+		}
+	}
+}

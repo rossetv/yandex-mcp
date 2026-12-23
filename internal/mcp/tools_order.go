@@ -210,9 +210,6 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 	out := prepareOut{
 		Code: q.Code, Expires: inStoreTime(host, q.Expires).Format(time.RFC3339), Store: q.Store, Total: total,
 		Speed: q.Offer.Speed, Bill: bill, Earlier: q.Earlier,
-		Next: "Show the person every line with its choices and quantity, every charge, the delivery time, the store, the total and the " +
-			"acknowledgements. Then ask, and place_order only if they say yes to that store and total. " +
-			"Placing gives the acknowledgements because they told you to order.",
 		Untrusted: prepareText{Store: shortened(q.StoreName), Card: shortened(q.Offer.CardLabel), Address: shortened(q.Address.Title)},
 	}
 	for _, a := range q.Acknowledgments {
@@ -230,6 +227,16 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 	if o := q.Other; o != nil {
 		out.Other = &speedView{Speed: o.Speed, Total: amount(o.Total)}
 	}
+	// What is named but not there reads to the person as missing.
+	acks, warnings := len(out.Untrusted.Acknowledgments) > 0, len(out.Untrusted.Warnings) > 0
+	out.Next = "Show the person every line with its choices and quantity, every charge, the delivery time, the store and the total"
+	if acks {
+		out.Next += ", and the acknowledgements"
+	}
+	out.Next += ". Then ask, and place_order only if they say yes to that store and total."
+	if acks {
+		out.Next += " Placing gives the acknowledgements because they told you to order."
+	}
 	said := "Ready to order. Total " + total.String() + "."
 	held := q.Offer.Hold != q.Total
 	if held {
@@ -237,9 +244,18 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 		out.Hold = &h
 		said += " The bank is to hold " + h.String() + "."
 	}
-	said += " The store, card, delivery address, acknowledgements and warnings are in the untrusted part: show them to the person."
-	if len(out.Untrusted.Acknowledgments) > 0 {
+	there := []string{"store", "card", "delivery address"}
+	if acks {
+		there = append(there, "acknowledgements")
+	}
+	if warnings {
+		there = append(there, "warnings")
+	}
+	said += " The " + strings.Join(there[:len(there)-1], ", ") + " and " + there[len(there)-1] + " are in the untrusted part: show them to the person."
+	if acks {
 		said += " Yandex Eats requires the acknowledgements, which placing the order gives because the person told you to order."
+	} else {
+		said += " There is nothing to acknowledge."
 	}
 	said += basketNotes(bill)
 	if held || slices.ContainsFunc(q.Bill.Lines, func(l yandex.CartLine) bool { return l.Weight != nil }) {
