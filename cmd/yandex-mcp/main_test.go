@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -886,5 +888,78 @@ func TestBothServersLimitWhatARequestsHeadersMayTakeAndWeigh(t *testing.T) {
 		if s.MaxHeaderBytes <= 0 || s.MaxHeaderBytes >= http.DefaultMaxHeaderBytes {
 			t.Errorf("%s: header size limit %d", name, s.MaxHeaderBytes)
 		}
+	}
+}
+
+func TestStdioSettlesAnOrderThatWasWaitingWhenItWasStopped(t *testing.T) {
+	dir, pretend := localYandex(t)
+	pretend.SetPayment(devyandex.Payment{Script: devyandex.Cancelled})
+	linkLocal(t)
+	if err := run(t.Context(), []string{"set", "address", "101"}, nil, io.Discard, quiet); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YANDEX_MCP_ORDERING", "on")
+	ctx, stop := context.WithCancel(t.Context())
+	c := startStdio(ctx, t, quiet)
+	const shop = `"store":"green_crate"`
+	for id, call := range [][2]string{
+		{"set_order_limit", `{"amount":"100000","currency":"KZT"}`},
+		{"search_items", `{` + shop + `,"searches":["milk"]}`},
+		{"update_basket", `{` + shop + `,"lines":[{"item_id":"00000000-0000-4000-8000-000000005001","quantity":10}]}`},
+	} {
+		c.call(strconv.Itoa(id+2), call[0], call[1])
+		c.answer(strconv.Itoa(id + 2))
+	}
+	c.call("10", "prepare_order", `{`+shop+`}`)
+	var quote struct {
+		Result struct {
+			Structured struct {
+				Code  string          `json:"code"`
+				Total json.RawMessage `json:"total"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(c.answer("10")), &quote); err != nil || quote.Result.Structured.Code == "" {
+		t.Fatal("no quote", err)
+	}
+	// The answer waits for the payment; the stop cuts that wait.
+	c.call("11", "place_order", `{"code":"`+quote.Result.Structured.Code+`",`+shop+`,"total":`+string(quote.Result.Structured.Total)+`}`)
+	state := func() accounts.AttemptState {
+		v, err := vault.OpenKeyFile(os.Getenv("YANDEX_MCP_KEY_FILE"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := accounts.New(v, dir, 5)
+		rec, err := store.Get(accounts.LocalID)
+		if err != nil || len(rec.Attempts) != 1 {
+			return ""
+		}
+		return rec.Attempts[0].State
+	}
+	until := func(want accounts.AttemptState) {
+		t.Helper()
+		for start := time.Now(); state() != want; time.Sleep(20 * time.Millisecond) {
+			if time.Since(start) > 10*time.Second {
+				t.Fatalf("state %q, want %q", state(), want)
+			}
+		}
+	}
+	until(accounts.AttemptWaiting)
+	stop()
+	if !strings.Contains(c.answer("11"), "waiting_for_bank") {
+		t.Fatal("the order was not left waiting")
+	}
+	if err := <-c.ended; err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); got != accounts.AttemptWaiting {
+		t.Fatalf("settled before the restart: %q", got)
+	}
+	again, over := context.WithCancel(t.Context())
+	second := startStdio(again, t, quiet)
+	until(accounts.AttemptFailed)
+	over()
+	if err := <-second.ended; err != nil {
+		t.Fatal(err)
 	}
 }

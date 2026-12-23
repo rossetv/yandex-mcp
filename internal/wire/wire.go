@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/rossetv/yandex-mcp/internal/access"
@@ -45,6 +46,10 @@ type App struct {
 	Images   *images.Fetcher
 	Deps     *mcp.Deps
 	Site     *site.Site // web mode only
+
+	placer   *order.Placer
+	follower *order.Follower // nil until Follow
+	stop     func()
 }
 
 // New opens the key file and builds everything. It fails when the key file is missing or wrong, or
@@ -84,9 +89,12 @@ func New(cfg config.Config, o Options) (*App, error) {
 		KeepOrdering: cfg.Mode == config.Local})
 
 	a := &App{Config: cfg, Log: log, Vault: v, Store: store, Client: client, Sessions: sessions, Images: images.New(images.Options{Transport: o.Pictures, Headers: client.SetBrowserHeaders})}
+	stopping := make(chan struct{})
+	a.stop = sync.OnceFunc(func() { close(stopping) })
+	a.placer = newOrders(cfg, sessions, store, stopping)
 	a.Deps = &mcp.Deps{
 		Accounts: toolAccounts{sessions, store},
-		Orders:   newOrders(cfg, sessions, store),
+		Orders:   a.placer,
 		Pictures: a.Images,
 		IDs:      v,
 		Site:     cfg.Site,
@@ -142,14 +150,36 @@ func (a toolAccounts) Attempts(_ context.Context, id string) ([]accounts.Attempt
 	return r.Attempts, err
 }
 
-// newOrders is the one placer, sharing the process's codes. With ordering off all it can do is warn of the
-// orders on record.
-func newOrders(cfg config.Config, sessions *accounts.Sessions, store *accounts.Store) *order.Placer {
-	if !cfg.Ordering {
-		return &order.Placer{Attempts: store, OrderingOff: true}
-	}
+// newOrders is the one placer, sharing the process's codes. With ordering off it places nothing, but the orders
+// made while it was on are still followed to their end.
+func newOrders(cfg config.Config, sessions *accounts.Sessions, store *accounts.Store, stop <-chan struct{}) *order.Placer {
 	preparer := &order.Preparer{Accounts: sessions, Quotes: &order.Quotes{TTL: cfg.QuoteTTL}}
-	return &order.Placer{Preparer: preparer, Attempts: store}
+	return &order.Placer{Preparer: preparer, Attempts: store, Stop: stop, OrderingOff: !cfg.Ordering}
+}
+
+// Follow takes up the orders on record that wait for their payment, and follows every later one. A program that
+// serves the tools calls it before it serves any.
+func (a *App) Follow() {
+	if a.follower != nil {
+		return
+	}
+	follower, err := order.StartFollowing(a.placer, a.Store, a.Config.DataDir)
+	a.follower = follower
+	if err != nil {
+		a.Log.Error("the orders on record could not be listed; they are looked for again shortly", "err", accounts.Pathless(err))
+	}
+}
+
+// Stop says that the server is stopping: no order is begun after it, and no answer waits for a payment.
+func (a *App) Stop() { a.stop() }
+
+// Close stops following orders, and waits for what is under way until ctx ends.
+func (a *App) Close(ctx context.Context) error {
+	a.Stop()
+	if a.follower == nil {
+		return nil
+	}
+	return a.follower.Close(ctx)
 }
 
 // writable writes a file where the account records go, the way they are written, and removes it.
@@ -165,7 +195,7 @@ func writable(dataDir string) error {
 	return nil
 }
 
-// Web is the whole web server: the site at / and the tools at /mcp.
+// Web is the whole web server: the site at / and the tools at /mcp. Orders are followed from here on.
 func (a *App) Web() (http.Handler, error) {
 	if a.Site == nil {
 		return nil, errors.New("wire: the site exists only in web mode")
@@ -174,6 +204,7 @@ func (a *App) Web() (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.Follow()
 	mux := http.NewServeMux()
 	limit := mcp.NewLimit(a.Deps)
 	mux.Handle("/mcp", limit.Handler(access.MCP, mcp.Handler(a.Deps)))

@@ -217,6 +217,7 @@ func serve(ctx context.Context, stop context.CancelFunc, app *wire.App, siteLn, 
 		err = fmt.Errorf("a server stopped: %w", err)
 	}
 	stop()
+	app.Stop()
 	closing, done := stopWithin(ctx, requestWait)
 	defer done()
 	draining, over := stopWithin(ctx, drainWait)
@@ -230,6 +231,7 @@ func serve(ctx context.Context, stop context.CancelFunc, app *wire.App, siteLn, 
 	if well.Shutdown(closing) != nil {
 		_ = well.Close()
 	}
+	closeOrders(draining, app)
 	select {
 	case <-kept:
 	case <-draining.Done():
@@ -239,6 +241,13 @@ func serve(ctx context.Context, stop context.CancelFunc, app *wire.App, siteLn, 
 }
 
 // health asks the running server, for the image's health check, which has no shell to do it with.
+// closeOrders stops following orders, within what time the stop has left.
+func closeOrders(ctx context.Context, app *wire.App) {
+	if app.Close(ctx) != nil {
+		app.Log.Warn("stopping with an order still being followed")
+	}
+}
+
 func health(ctx context.Context, address string) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -350,13 +359,21 @@ func stdio(ctx context.Context, app *wire.App) error {
 		}
 		return err
 	}
+	app.Follow()
 	served := make(chan error, 1)
 	go func() { served <- mcp.RunStdio(ctx, app.Deps) }()
 	select {
 	case err := <-served:
+		closing, done := stopWithin(ctx, drainWait)
+		defer done()
+		closeOrders(closing, app)
 		return err
 	case <-ctx.Done():
 	}
+	app.Stop()
+	draining, over := stopWithin(ctx, drainWait)
+	defer over()
+	defer closeOrders(draining, app)
 	// A stop waits for the calls under way, but not so long that a client kills the process before the drain.
 	// A call left behind is cut off when the process ends, so an order being sent stays recorded as such.
 	waiting, done := stopWithin(ctx, requestWait)

@@ -76,19 +76,37 @@ func (r *identityRig) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func startIdentityRig(t *testing.T, cfg config.Config) *identityRig {
 	t.Helper()
-	r := &identityRig{yandex: devyandex.New()}
+	return startRig(t, cfg, devyandex.New(), io.Discard)
+}
+
+// startRig is startIdentityRig over a made-up Yandex that may have served an earlier run.
+func startRig(t *testing.T, cfg config.Config, fake *devyandex.Server, log io.Writer) *identityRig {
+	t.Helper()
+	r := &identityRig{yandex: fake}
 	var err error
-	r.app, err = New(cfg, Options{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Yandex: against(t, r.yandex), Pictures: r})
+	r.app, err = New(cfg, Options{Log: slog.New(slog.NewTextHandler(log, nil)), Yandex: against(t, r.yandex), Pictures: r})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if placer, ok := r.app.Deps.Orders.(*order.Placer); ok {
 		placer.Now = func() time.Time { return time.Now().Add(time.Duration(r.ahead.Load())) }
+		placer.PlaceWait, placer.CheckWait = 50*time.Millisecond, 50*time.Millisecond
 	}
 	if r.web, err = r.app.Web(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { r.close(t) })
 	return r
+}
+
+// close stops the server as a stop of the program does.
+func (r *identityRig) close(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := r.app.Close(ctx); err != nil {
+		t.Error(err)
+	}
 }
 
 func (r *identityRig) account(p identityPerson) string { return r.app.Vault.AccountID(p.email) }
