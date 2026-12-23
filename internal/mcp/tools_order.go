@@ -386,7 +386,7 @@ func signInGone(ctx context.Context, c *Call) string {
 	case errors.Is(err, accounts.ErrExpired):
 		return " The Yandex sign-in has ended: link the Yandex account again " + linkHow(c.d.Site) + "."
 	case errors.Is(err, accounts.ErrNotLinked):
-		return " No Yandex account is linked now: link it again " + linkHow(c.d.Site) + "."
+		return " No Yandex account is linked now: link one " + linkHow(c.d.Site) + "."
 	}
 	return ""
 }

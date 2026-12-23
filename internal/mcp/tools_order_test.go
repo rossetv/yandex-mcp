@@ -587,6 +587,9 @@ func TestOrderToolsSayThatTheSignInIsGone(t *testing.T) {
 			for _, got := range []reply{check, done} {
 				decode[orderOut](t, got)
 				wantAll(t, got.said, words[1], "link")
+				if state == accounts.NotLinked && strings.Contains(got.said, "link it again") {
+					t.Errorf("never linked: %s", got.said)
+				}
 			}
 			if got := r.tool(t, ann, "resolve_order", `{"store":"green_crate","outcome":"ordered"}`); !got.isError {
 				t.Errorf("an order not on record: %s", got.said)
