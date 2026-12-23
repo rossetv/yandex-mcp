@@ -86,3 +86,16 @@ func TestARecordThatCannotBeReadSaysWhatToDo(t *testing.T) {
 		}
 	}
 }
+
+func TestALongStoreLinkIsGivenWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	long := "https://yandex.example.com/retail/corner?q=" + strings.Repeat("%D1%87", 100)
+	for link, want := range map[string]string{
+		long:                             long,
+		long + strings.Repeat("a", 2000): "https://yandex.example.com/",
+	} {
+		if got := storeLink("yandex.example.com", yandex.Store{Link: link}); got != want {
+			t.Errorf("%d bytes gave %q", len(link), got)
+		}
+	}
+}

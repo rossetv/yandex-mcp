@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -483,7 +484,7 @@ func (c *Client) SearchAll(ctx context.Context, token, words string, at Point, k
 			keepToTimes(&s, c.now(), p.AvailableFrom, p.AvailableTo)
 			s.Rating = rating(p.LowerMeta)
 			if web := p.Link.Web; strings.HasPrefix(web, "/") && !strings.HasPrefix(web, "//") {
-				s.Link = c.site + web
+				s.Link = c.site + encodeLink(web)
 			}
 			m := StoreMatch{Store: s}
 			eachOf(p.Items, func(f found) {
@@ -550,6 +551,20 @@ func rating(meta []json.RawMessage) string {
 		}
 	})
 	return found
+}
+
+// encodeLink encodes the bytes a link cannot hold, such as Cyrillic, and leaves the rest as Yandex wrote
+// it: what is already encoded, and what parts the address, mean the same page.
+func encodeLink(s string) string {
+	var out strings.Builder
+	for _, b := range []byte(s) {
+		if b <= ' ' || b >= 0x7f || strings.IndexByte("\"<>\\^`{|}", b) >= 0 {
+			fmt.Fprintf(&out, "%%%02X", b)
+		} else {
+			out.WriteByte(b)
+		}
+	}
+	return out.String()
 }
 
 // ShopPage reads the fees a shop's own page names.

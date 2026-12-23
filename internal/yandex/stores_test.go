@@ -137,6 +137,17 @@ func TestStoreSearchReadsExactPricesAndSkipsWhatItCannotRead(t *testing.T) {
 	}
 }
 
+func TestStoreSearchGivesALinkWithItsWordsEncoded(t *testing.T) {
+	t.Parallel()
+	c := storeAnswers(t, map[string]string{pathTextSearch: `{"blocks":[{"type":"places","payload":[
+		{"slug":"corner","title":"C","business":"shop","link":{"web":"/retail/corner?placeSlug=corner&q=чай лист&r=%20x"}}]}]}`})
+	got, err := c.SearchAll(context.Background(), storeToken, "tea", storeAt, "")
+	want := "https://" + testHost + "/retail/corner?placeSlug=corner&q=%D1%87%D0%B0%D0%B9%20%D0%BB%D0%B8%D1%81%D1%82&r=%20x"
+	if err != nil || len(got) != 1 || got[0].Link != want {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
 func TestStorePictureAddressesAreOnlyThoseThatServeAPicture(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{

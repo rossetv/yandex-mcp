@@ -63,10 +63,14 @@ type Untrusted struct {
 	Text string `json:"text,omitempty"`
 }
 
+// maxLink bounds a link, whose encoded Cyrillic takes six bytes a letter.
+const maxLink = 2000
+
 // storeLink opens a store on the Yandex Eats site; a store that came with no link gets the site's front page.
 func storeLink(host string, s yandex.Store) string {
-	if s.Link != "" {
-		return shortened(s.Link)
+	// A link that is cut opens nothing, so one too long to give is left out whole.
+	if s.Link != "" && len(s.Link) <= maxLink {
+		return s.Link
 	}
 	return "https://" + host + "/"
 }
