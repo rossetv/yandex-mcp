@@ -2,6 +2,7 @@ package order
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -271,7 +272,7 @@ func TestGiveUpWithNoClearAnswerNeverCallsTheOrderPlaced(t *testing.T) {
 		return true
 	})
 	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved, Cancel: devyandex.CancelRefusedPaid}),
-		accounts.AttemptUnknown, paidCancelled)
+		accounts.AttemptUnknown, cancelAsked)
 }
 
 func TestFollowFindsAnOrderWhoseAnswerWasLost(t *testing.T) {
@@ -721,5 +722,186 @@ func TestFollowEmptiesTheBasketThoughTheEndCouldNotBeReadBack(t *testing.T) {
 	want(t, e.only(), accounts.AttemptPlaced, "")
 	if e.only().BasketPending || e.basketKept() {
 		t.Fatal("basket still there")
+	}
+}
+
+// failing answers 502 to the requests of path while while says so.
+func (e *following) failing(path string, while func() bool) {
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != path || !while() {
+			return false
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		return true
+	})
+}
+
+// lapsed is true from the deadline of the order placed at noon until d after it.
+func (e *following) lapsed(d time.Duration) func() bool {
+	return func() bool {
+		late := e.clock().Sub(noon.Add(payWithin))
+		return late >= 0 && late < d
+	}
+}
+
+func TestGiveUpKeepsTheCancelOnRecordWhenTheReadingsAfterItFail(t *testing.T) {
+	e := newFollowing(t)
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/cancel") || r.URL.Path == paymentPath && e.cancels() > 0 {
+			w.WriteHeader(http.StatusBadGateway)
+			return true
+		}
+		return false
+	})
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptUnknown, cancelAsked)
+}
+
+func TestGiveUpReadsOnWhenReadingsFailAtTheDeadline(t *testing.T) {
+	e := newFollowing(t)
+	e.failing(paymentPath, e.lapsed(2*time.Minute))
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptFailed, "not paid, given up")
+}
+
+func TestGiveUpReadsOnWhenReadingsFailAfterTheCancel(t *testing.T) {
+	e := newFollowing(t)
+	var cancelledAt time.Time
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/cancel") {
+			cancelledAt = e.clock()
+		}
+		if r.URL.Path == paymentPath && !cancelledAt.IsZero() && e.clock().Sub(cancelledAt) < 2*time.Minute {
+			w.WriteHeader(http.StatusBadGateway)
+			return true
+		}
+		return false
+	})
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptFailed, "not paid, given up")
+}
+
+func TestGiveUpCancelsOnceTheSignInCanBeCheckedAgain(t *testing.T) {
+	e := newFollowing(t)
+	failures := 3
+	e.failing("/eats/v1/launch/v2/native", func() bool {
+		if !e.lapsed(time.Hour)() || failures == 0 {
+			return false
+		}
+		failures--
+		return true
+	})
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptFailed, "not paid, given up")
+	if failures != 0 || e.cancels() != 1 {
+		t.Fatalf("%d failures left, cancels %d", failures, e.cancels())
+	}
+}
+
+func TestGiveUpLeavesUnknownWhatItCannotCancelForFiveMinutes(t *testing.T) {
+	e := newFollowing(t)
+	e.failing("/eats/v1/launch/v2/native", e.lapsed(time.Hour))
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptUnknown, "")
+	if late := e.clock().Sub(noon.Add(payWithin)); late < pastFor || late > pastFor+2*time.Minute || e.cancels() != 0 {
+		t.Fatalf("left %v past the deadline, cancels %d", late, e.cancels())
+	}
+}
+
+func TestFollowSkipsAnOrderStillBeingSentWhenItGoesThroughTheRecords(t *testing.T) {
+	e := newFollowing(t)
+	e.put(accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptSending, Total: kzt(1200), StartedAt: noon})
+	e.woke = func(int) { e.f.stop() }
+	followed := func() int {
+		must(t, e.f.takeUp(false))
+		e.f.mu.Lock()
+		defer e.f.mu.Unlock()
+		return len(e.f.running)
+	}
+	if n := followed(); n != 0 {
+		t.Fatalf("took up %d while the send may be under way", n)
+	}
+	e.advance(50 * time.Second)
+	if followed() != 1 {
+		t.Fatal("left alone after the send is over")
+	}
+}
+
+func TestFollowRemovesAtStartTheLeasesNobodyNeeds(t *testing.T) {
+	e := newFollowing(t)
+	e.put(accounts.Attempt{Key: "done", Store: noodles, State: accounts.AttemptFailed, StartedAt: noon, FinishedAt: noon})
+	e.put(accounts.Attempt{Key: "open", Store: grocer, State: accounts.AttemptUnknown, OrderNr: "261223-00000099",
+		StartedAt: noon, FinishedAt: noon})
+	lease := func(account, key string) string {
+		return filepath.Join(e.dir, "accounts", account+"."+key+".follow.lock")
+	}
+	gone := []string{lease(person, "done"), lease(person, "pruned"), lease(stranger, "deleted")}
+	for _, path := range append(gone, lease(person, "open")) {
+		must(t, os.WriteFile(path, nil, 0o600))
+	}
+	f := e.follower(e.newProcess())
+	must(t, f.start())
+	e.idle(f)
+	for _, path := range gone {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s is still there", filepath.Base(path))
+		}
+	}
+	if _, err := os.Stat(lease(person, "open")); err != nil {
+		t.Error("the lease of an unsettled attempt is gone")
+	}
+}
+
+// lost places an order whose answer is lost, and leaves it unknown with what outcome says of it.
+func (e *following) lost(pay devyandex.Payment, outcome string) {
+	e.t.Helper()
+	e.p.follow = nil
+	e.dev.LoseOrderAnswer(500, 0)
+	e.order(pay)
+	e.edit(func(a *accounts.Attempt) { a.Outcome = outcome })
+}
+
+func (e *following) followAgain() {
+	e.t.Helper()
+	f := e.follower(e.p)
+	f.follow(person, e.only().Key)
+	e.idle(f)
+}
+
+func TestFollowTakesNoOrderThatAnotherAttemptHolds(t *testing.T) {
+	e := newFollowing(t)
+	e.lost(devyandex.Payment{Script: devyandex.BankApproval}, sentNoAnswer)
+	var listed string
+	e.before("/api/v1/orders/awaiting-payment", func(r *http.Request) {
+		rec := httptest.NewRecorder()
+		e.dev.ServeHTTP(rec, r.Clone(ctx))
+		var out struct {
+			Number string `json:"order_nr"`
+		}
+		must(t, json.Unmarshal(rec.Body.Bytes(), &out))
+		listed = out.Number
+		e.put(accounts.Attempt{Key: "earlier", Store: grocer, State: accounts.AttemptFailed, OrderNr: listed})
+	})
+	e.followAgain()
+	if a := e.attempts()[0]; listed == "" || a.OrderNr != "" {
+		t.Fatalf("listed %q, took %q", listed, a.OrderNr)
+	}
+}
+
+func TestGiveUpAFoundOrderOnlyAtItsDeadline(t *testing.T) {
+	e := newFollowing(t)
+	e.lost(devyandex.Payment{Script: devyandex.ErrorHeld}, sentNoAnswer)
+	var early bool
+	e.woke = func(int) { early = early || e.cancels() > 0 && e.clock().Before(noon.Add(payWithin)) }
+	e.followAgain()
+	want(t, e.only(), accounts.AttemptFailed, "not paid, given up")
+	if early || e.cancels() != 1 {
+		t.Fatalf("early %v, cancels %d", early, e.cancels())
+	}
+}
+
+func TestGiveUpNeverAFoundOrderThatMayBeThePersonsOwn(t *testing.T) {
+	e := newFollowing(t)
+	// Nothing on record says that the order ever left.
+	e.lost(devyandex.Payment{Script: devyandex.ErrorHeld}, "")
+	e.followAgain()
+	want(t, e.only(), accounts.AttemptUnknown, foundUnsure)
+	if e.cancels() != 0 || e.only().OrderNr == "" {
+		t.Fatalf("cancels %d, number %q", e.cancels(), e.only().OrderNr)
 	}
 }
