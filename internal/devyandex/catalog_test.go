@@ -1,8 +1,13 @@
 package devyandex
 
 import (
+	"bytes"
+	"encoding/json"
+	"image/png"
 	"net/http"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -121,5 +126,57 @@ func TestASoldOutOptionLeavesTheMenu(t *testing.T) {
 	s.SellOutOption("paper_lantern_north", "1002", 1212)
 	if !before || has() {
 		t.Errorf("on the menu before = %v, after = %v", before, has())
+	}
+}
+
+func TestSearchGivesStockAsANumber(t *testing.T) {
+	t.Parallel()
+	_, v := start(t)
+	var out struct {
+		Blocks []struct {
+			Type    string          `json:"type"`
+			Payload json.RawMessage `json:"payload"`
+		} `json:"blocks"`
+	}
+	v.call("POST", "/eats/v1/full-text-search/v1/search",
+		`{"text":"eggs",`+nearCity+`}`, &out)
+	var places []struct {
+		Items []struct {
+			Stock int `json:"in_stock"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(out.Blocks[1].Payload, &places); err != nil {
+		t.Fatal(err)
+	}
+	if len(places) != 1 || places[0].Items[0].Stock != 3 {
+		t.Errorf("places %+v", places)
+	}
+}
+
+func TestARestaurantPictureIsASizedPathServedHere(t *testing.T) {
+	t.Parallel()
+	_, v := start(t)
+	var out struct {
+		Payload struct {
+			Categories []struct {
+				Items []struct {
+					Picture struct {
+						URI string `json:"uri"`
+					} `json:"picture"`
+				} `json:"items"`
+			} `json:"categories"`
+		} `json:"payload"`
+	}
+	v.call("GET", "/api/v2/menu/retrieve/"+north, "", &out)
+	path := out.Payload.Categories[0].Items[0].Picture.URI
+	if !regexp.MustCompile(`^/images/\d+/[0-9a-f]+-\{w\}x\{h\}\.jpeg$`).MatchString(path) {
+		t.Fatalf("path %q", path)
+	}
+	status, body, _ := v.send("GET", strings.Replace(path, "{w}x{h}", "600x600", 1), "", "")
+	if _, err := png.Decode(bytes.NewReader(body)); status != 200 || err != nil {
+		t.Errorf("picture = %d, %v", status, err)
+	}
+	if status, _, _ := v.send("GET", strings.Replace(path, "{w}x{h}", "1024x1024", 1), "", ""); status != 404 {
+		t.Errorf("a size Yandex has not = %d", status)
 	}
 }

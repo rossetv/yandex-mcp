@@ -28,6 +28,9 @@ const (
 // maxCalls is how many of the latest requests a Server remembers.
 const maxCalls = 1000
 
+// Yandex's line ids are numbers of 13 digits.
+const firstLineID = 9223441000000
+
 // routes is every call the Server answers, as http.ServeMux patterns. A file adds its calls from init.
 var routes = map[string]handler{
 	"POST /eats/v1/launch/v2/native": (*Server).launch,
@@ -80,6 +83,7 @@ func New() *Server {
 	for pattern, h := range routes {
 		s.mux.Handle(pattern, s.answer(h))
 	}
+	s.mux.HandleFunc("GET /images/{number}/{name}", picture)
 	return s
 }
 
@@ -264,19 +268,19 @@ func send(w http.ResponseWriter, status int, body []byte) {
 }
 
 func (s *Server) launch(c *call) (int, any) {
-	out := map[string]any{"is_new_created_user": false, "payload": map[string]any{}}
-	if p := c.person; p != nil {
-		out["profile"] = map[string]any{
-			"passport_uid": p.uid, "eater_uuid": "dev-eater-" + p.uid, "name": p.name,
-			"is_phone_number_exists": true, "is_email_exists": true,
-		}
+	p := c.person
+	if p == nil {
+		return http.StatusOK, map[string]any{"profile_from_launch_enabled": false, "payload": map[string]any{}}
 	}
-	return http.StatusOK, out
+	return http.StatusOK, map[string]any{"is_new_created_user": false, "payload": map[string]any{}, "profile": map[string]any{
+		"passport_uid": p.uid, "eater_uuid": "dev-eater-" + p.uid, "name": p.name,
+		"is_phone_number_exists": true, "is_email_exists": true,
+	}}
 }
 
 func (s *Server) addresses(c *call) (int, any) {
 	if c.person == nil {
-		return http.StatusOK, []any{}
+		return http.StatusUnauthorized, map[string]any{"code": "USER_UNAUTHORIZED", "message": "The user is not signed in"} //nolint:misspell // wire text
 	}
 	return http.StatusOK, c.person.addresses
 }

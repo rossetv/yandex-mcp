@@ -146,6 +146,10 @@ func overStock(k *cart, it *item, quantity int, but *line) bool {
 	return quantity > it.stock
 }
 
+func tooMany() (int, any) {
+	return http.StatusBadRequest, map[string]any{"domain": "UserData", "code": 116, "err": "Достигнуто максимальное число одного айтема в корзине"}
+}
+
 func (s *Server) addToCart(c *call) (int, any) {
 	var in struct {
 		ItemID   json.RawMessage `json:"item_id"`
@@ -194,7 +198,7 @@ func (s *Server) addToCart(c *call) (int, any) {
 	}
 	k := s.carts[c.owner][p.slug]
 	if overStock(k, it, in.Quantity, nil) {
-		return badRequest("quantity", fmt.Sprintf("Only %d left", it.stock))
+		return tooMany()
 	}
 	if k == nil {
 		if s.carts[c.owner] == nil {
@@ -210,7 +214,7 @@ func (s *Server) addToCart(c *call) (int, any) {
 		l.quantity += in.Quantity
 	} else {
 		s.seq++
-		l = &line{id: s.seq, quantity: in.Quantity, item: it, picks: chose}
+		l = &line{id: firstLineID + s.seq, quantity: in.Quantity, item: it, picks: chose}
 		l.seenPrice, _ = l.unit()
 		k.lines = append(k.lines, l)
 	}
@@ -260,7 +264,7 @@ func (s *Server) changeLine(c *call) (int, any) {
 		return refused(errs)
 	}
 	if overStock(k, l.item, in.Quantity, l) {
-		return badRequest("quantity", fmt.Sprintf("Only %d left", l.item.stock))
+		return tooMany()
 	}
 	l.quantity, l.picks = in.Quantity, chose
 	l.seenPrice, _ = l.unit()
@@ -281,8 +285,12 @@ func (s *Server) removeLine(c *call) (int, any) {
 	return http.StatusOK, map[string]any{"cart": s.cartJSON(s.place(k.slug), k)}
 }
 
-// emptyCarts empties one place's cart, or every cart when the query names none.
+// emptyCarts empties one place's cart, or every cart when the query names none. Without soft_multi it
+// answers the same and removes nothing, as Yandex does.
 func (s *Server) emptyCarts(c *call) (int, any) {
+	if c.r.URL.Query().Get("soft_multi") != "true" {
+		return http.StatusNoContent, nil
+	}
 	if slug := c.r.URL.Query().Get("placeSlug"); slug != "" {
 		delete(s.carts[c.owner], slug)
 	} else {
@@ -347,14 +355,14 @@ func lineJSON(k *cart, l *line) map[string]any {
 		menu["weight_data"] = weightData(it)
 	}
 	out := map[string]any{
-		"id": l.id, "item_uid": fmt.Sprintf("uid-%d", it.num), "public_id": it.public, "name": it.name, "quantity": l.quantity,
-		"price": price, "decimal_price": strconv.Itoa(price), "subtotal": price * l.quantity, "weight": it.size,
+		"id": l.id, "item_id": it.num, "item_uid": fmt.Sprintf("uid-%d", it.num), "public_id": it.public, "name": it.name, "quantity": l.quantity,
+		"price": price, "decimal_price": strconv.Itoa(price), "subtotal": strconv.Itoa(price * l.quantity), "weight": it.size,
 		"promo_price": nil, "decimal_promo_price": nil, "promo_subtotal": nil,
 		"item_options": options, "place_menu_item": menu,
 	}
 	if off != 0 {
 		out["promo_price"], out["decimal_promo_price"] = price-off, strconv.Itoa(price-off)
-		out["promo_subtotal"] = (price - off) * l.quantity
+		out["promo_subtotal"] = strconv.Itoa((price - off) * l.quantity)
 	}
 	return out
 }

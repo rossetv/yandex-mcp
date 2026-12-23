@@ -92,13 +92,19 @@ func (v visitor) whoAmI() (uid string, addresses addressList) {
 	if got := v.call("POST", "/eats/v1/launch/v2/native", "{}", &l); got != 200 {
 		v.t.Fatalf("launch = %d", got)
 	}
+	if l.Profile == nil {
+		var out struct {
+			Code string `json:"code"`
+		}
+		if got := v.call("GET", "/api/v3/user/addresses", "", &out); got != http.StatusUnauthorized || out.Code != "USER_UNAUTHORIZED" { //nolint:misspell // wire text
+			v.t.Fatalf("addresses signed out = %d %q", got, out.Code)
+		}
+		return "", nil
+	}
 	if got := v.call("GET", "/api/v3/user/addresses", "", &addresses); got != 200 {
 		v.t.Fatalf("addresses = %d", got)
 	}
-	if l.Profile != nil {
-		uid = l.Profile.UID
-	}
-	return uid, addresses
+	return l.Profile.UID, addresses
 }
 
 func TestEachSessionCookieSignsInItsOwnPerson(t *testing.T) {
@@ -135,7 +141,7 @@ func TestAWrongCookieIsRefusedAndAnAgedOrMissingOneIsAnonymous(t *testing.T) {
 func TestTheVisitCookiesAreSetAsYandexSetsThem(t *testing.T) {
 	t.Parallel()
 	_, v := start(t)
-	_, _, cookies := v.send("GET", "/api/v3/user/addresses", "", "")
+	_, _, cookies := v.send("GET", "/api/v3/user/addresses", "", "") // any route will do
 	names := map[string]bool{}
 	for _, c := range cookies {
 		names[c.Name] = true

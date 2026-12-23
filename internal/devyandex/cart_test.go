@@ -3,6 +3,7 @@ package devyandex
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -180,7 +181,7 @@ func TestRemovingALineLeavesTheOthersAndEmptyingLeavesOtherPlaces(t *testing.T) 
 	if n := len(v.cart(north).Cart.Items); n != 1 {
 		t.Errorf("%d lines after removing one", n)
 	}
-	if got := v.call("DELETE", "/api/v2/cart?placeSlug="+north, "", nil); got != http.StatusNoContent {
+	if got := v.call("DELETE", "/api/v2/cart?soft_multi=true&placeSlug="+north, "", nil); got != http.StatusNoContent {
 		t.Fatalf("empty = %d", got)
 	}
 	var multi struct {
@@ -272,5 +273,65 @@ func TestAClosedPlaceTakesNothingNewAndSaysSoOnItsCart(t *testing.T) {
 	status, _, _ := v.add(north, "1001", 1, "")
 	if cart := v.cart(north).Cart; status != 400 || len(cart.Requirements.Violated) != 1 {
 		t.Errorf("add = %d, constraints %d", status, len(cart.Requirements.Violated))
+	}
+}
+
+func TestEmptyingWithoutSoftMultiAnswersAsDoneAndRemovesNothing(t *testing.T) {
+	t.Parallel()
+	_, v := start(t)
+	v.add(north, "1001", 1, "")
+	if got := v.call("DELETE", "/api/v2/cart?placeSlug="+north, "", nil); got != http.StatusNoContent {
+		t.Fatalf("empty = %d", got)
+	}
+	if n := len(v.cart(north).Cart.Items); n != 1 {
+		t.Errorf("%d lines left", n)
+	}
+}
+
+func TestACartLineCarriesYandexsTypesAndAThirteenDigitID(t *testing.T) {
+	t.Parallel()
+	_, v := start(t)
+	_, id, _ := v.add("green_crate", `"00000000-0000-4000-8000-000000005004"`, 2, "")
+	if len(strconv.Itoa(id)) != 13 {
+		t.Errorf("line id %d", id)
+	}
+	var out struct {
+		Cart struct {
+			Items []map[string]any `json:"items"`
+		} `json:"cart"`
+	}
+	v.call("POST", "/eats/v1/cart/v2/full-carts?placeSlug=green_crate", "{}", &out)
+	line := out.Cart.Items[0]
+	for _, key := range []string{"id", "item_id", "quantity", "price", "promo_price"} {
+		if _, ok := line[key].(float64); !ok {
+			t.Errorf("%s is %#v, want a number", key, line[key])
+		}
+	}
+	for _, key := range []string{"item_uid", "public_id", "decimal_price", "decimal_promo_price", "subtotal", "promo_subtotal", "weight"} {
+		if _, ok := line[key].(string); !ok {
+			t.Errorf("%s is %#v, want a string", key, line[key])
+		}
+	}
+}
+
+func TestTooManyOfOneProductIsRefusedAndTheQuantityStays(t *testing.T) {
+	t.Parallel()
+	_, v := start(t)
+	_, id, _ := v.add("green_crate", eggs, 2, "")
+	var out struct {
+		Code int `json:"code"`
+	}
+	got := v.call("PUT", fmt.Sprintf("/api/v1/cart/%d", id), `{"quantity":99,"item_options":[]}`, &out)
+	if lines := v.cart("green_crate").Cart.Items; got != 400 || out.Code != 116 || lines[0].Quantity != 2 {
+		t.Errorf("change = %d code %d, quantity %d", got, out.Code, lines[0].Quantity)
+	}
+}
+
+func TestAProductThatDoesNotExistIsNamedAsTheWrongField(t *testing.T) {
+	t.Parallel()
+	_, v := start(t)
+	status, _, refusal := v.add("green_crate", `"00000000-0000-4000-8000-000000009999"`, 1, "")
+	if status != 400 || len(refusal.Errors["item_id"]) == 0 {
+		t.Errorf("add = %d %v", status, refusal.Errors)
 	}
 }

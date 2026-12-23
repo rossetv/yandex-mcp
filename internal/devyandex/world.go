@@ -113,7 +113,7 @@ func publicID(num int64) string { return fmt.Sprintf("00000000-0000-4000-8000-%0
 
 func dish(num int64, category, name string, price int, groups ...*group) *item {
 	return &item{num: num, public: publicID(num), category: category, name: name, price: price, stock: -1, size: "350 g",
-		desc: name + " from a made-up kitchen.", picture: fmt.Sprintf("/images/dev/%d.png", num), groups: groups}
+		desc: name + " from a made-up kitchen.", picture: picturePath(num), groups: groups}
 }
 
 func product(num int64, category, name, size string, price int) *item {

@@ -68,7 +68,7 @@ func (s *Server) layout(c *call) (int, any) {
 			"slug": p.slug, "name": p.name,
 			"brand":        map[string]any{"slug": p.brand, "name": p.name, "business": p.business},
 			"availability": map[string]any{"is_available": !p.closed},
-			"media":        map[string]any{"photos": []any{map[string]any{"uri": "/images/dev/" + p.slug + ".png"}}},
+			"media":        map[string]any{"photos": []any{map[string]any{"uri": placePicture(p)}}},
 			"data":         map[string]any{"features": map[string]any{"delivery": map[string]any{"text": deliveryText}}},
 		}})
 	}
@@ -139,15 +139,21 @@ func (s *Server) search(c *call) (int, any) {
 			if it.picture != "" {
 				gallery = append(gallery, map[string]any{"url": it.picture})
 			}
-			five = append(five, map[string]any{
+			shown := map[string]any{
 				"id": it.num, "public_id": it.public, "title": it.name, "price": fmt.Sprintf("%d ₸", it.now()),
-				"decimal_price": strconv.Itoa(it.now()), "weight": it.size, "in_stock": it.available(), "adult": it.adult,
+				"decimal_price": strconv.Itoa(it.now()), "weight": it.size, "adult": it.adult,
 				"slug": fmt.Sprintf("item-%d", it.num), "gallery": gallery, "shipping_type": "delivery",
-			})
+			}
+			if it.soldOut {
+				shown["in_stock"] = 0
+			} else if it.stock >= 0 {
+				shown["in_stock"] = it.stock
+			}
+			five = append(five, shown)
 		}
 		places = append(places, map[string]any{
 			"slug": p.slug, "title": p.name, "brand": map[string]any{"slug": p.brand}, "business": p.business, "available": !p.closed,
-			"picture": map[string]any{"url": "/images/dev/" + p.slug + ".png"}, "tags": []string{}, "price_category": "₸₸",
+			"picture": map[string]any{"url": placePicture(p)}, "tags": []string{}, "price_category": "₸₸",
 			"delivery": map[string]any{"text": deliveryText}, "available_to": s.closing().Format(time.RFC3339),
 			"lower_meta": []any{map[string]any{"text": "4.7"}}, "chips": []any{},
 			"link":  map[string]any{"app": "eda.yandex://shop/" + p.slug, "web": p.webLink()},
