@@ -207,7 +207,7 @@ type itemImagesOut struct {
 
 func registerCatalog(r *registry) {
 	readTool(r, "search_items", "Search one store for several things at once (a whole shopping list, up to 25 searches), a shop or a restaurant. "+
-		"Takes the store field from find_stores. Gives each item's item_id, price, previous price, stock, size, whether it is for adults only, "+
+		"Takes the store field from find_stores. Gives each item's item_id, price, previous price, stock, size, whether it is for adults only (size is Yandex's figure: where the name says otherwise, go by the name), "+
 		"whether it is sold by weight (a quantity then counts steps of grams_per_step) and whether it has choices (get them with item_options). "+
 		"At a restaurant the words are matched against dish names, descriptions and the names of choices, and with no searches it gives the menu. "+
 		"A search with more matches than the limit is cut to the best ones and says so. "+
