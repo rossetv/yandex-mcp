@@ -1,8 +1,8 @@
 # Let Claude order
 
-Claude can place the order and pay with the card saved in Yandex Eats. **This spends real money**, so it is off until you turn it on.
+Claude can place the order and pay with a card saved in Yandex Eats. **This spends real money**, so it is off until you turn it on.
 
-<p align="center"><img src="ordering.svg" alt="Three switches must be on. Claude prepares the bill, you say yes to the store and total, and Claude orders once. An order is placed, not ordered, or unclear; an unclear one puts the store on hold until you check." width="830"></p>
+<p align="center"><img src="ordering.svg" alt="Three switches must be on. Claude prepares the bill, you say yes to the store and total, and Claude orders once. If your bank asks, Claude waits while you approve in your banking app. An order is placed and paid, not ordered, or unclear; an unclear one puts the store on hold until you check." width="830"></p>
 
 ## Turn it on
 
@@ -10,19 +10,28 @@ Claude can place the order and pay with the card saved in Yandex Eats. **This sp
 |---|---|---|
 | The server allows it | `YANDEX_MCP_ORDERING=on` in `deploy/.env`, then `docker compose … up -d` again | Add it again with the command below |
 | You turn it on | **Turn ordering on**, on your site | Same command |
-| You set a limit | **Limit for one order**, on your site | `bin/yandex-mcp set limit 40 EUR` |
+| You set a limit | **Limit for one order**, on your site | `bin/yandex-mcp set limit 10000 KZT` |
 
 ```sh
 claude mcp remove yandex --scope user
 claude mcp add yandex --scope user --env YANDEX_MCP_ORDERING=on -- "$PWD/bin/yandex-mcp" stdio
 ```
 
-Claude pays with Yandex Eats' default card. To use another, choose it on your site or with `bin/yandex-mcp set card`; Yandex Eats lists cards only while you have a basket.
+With several cards, choose one on your site or with `bin/yandex-mcp set card`. Yandex Eats lists cards only while you have a basket.
+
+## When your bank asks
+
+Claude tells you, and waits while you approve the payment in your banking app. If no prompt comes, ask Claude for the link to the bank's page.
+
+- Until it is settled, Claude can order nothing else for you, at any store.
+- Don't open Yandex Eats' own checkout meanwhile: it cancels the waiting order.
+- After 15 minutes unpaid, the server gives the order up in Yandex Eats and Claude tells you. The basket is not put back; Claude can fill it again.
 
 ## Good to know
 
-- **Sold by weight:** the total includes a little extra that Yandex Eats holds in case the item weighs more. You pay for what is delivered.
-- **Alcohol and other restricted items:** saying yes also accepts what Yandex Eats asks, such as showing ID at the door. Claude tells you first.
-- **Cancelling and refunds** happen in the Yandex Eats app.
-- **Your browser and device id:** an order carries the [browser recorded for you](hosting.md#what-yandex-eats-sees), or a standard one, and a device id. Linking again on the site records the browser you are in, and forgets a device id you pasted. Unlinking forgets it too.
+- **Plus points** are never spent.
+- **Delivery** is the standard speed unless you ask for the faster one.
+- **Sold by weight:** your bank may hold more than the total in case the item weighs more, and the final price follows the real weight. The limit applies to the larger amount.
+- **What Yandex Eats asks you to accept** for an order, saying yes accepts too. Claude tells you first.
+- **Cancelling and refunds** happen in Yandex Eats.
 - **Linking Yandex again** on your site turns ordering off. Turn it back on there.

@@ -16,7 +16,7 @@ go run ./cmd/dev -ordering      # the same, with the ordering tools
 
 Everything is in `internal/`:
 
-<p align="center"><img src="docs/code-map.svg" alt="access checks the sign-in; mcp or site answers; order, shop, images and accounts do the work; wolt sends requests to Yandex Eats and vault encrypts records on disk." width="830"></p>
+<p align="center"><img src="docs/code-map.svg" alt="access checks the sign-in; mcp or site answers; order, shop, images and accounts do the work; yandex sends requests to Yandex Eats and vault encrypts records on disk." width="830"></p>
 
 ## Send it
 

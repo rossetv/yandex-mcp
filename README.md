@@ -1,19 +1,21 @@
 # yandex-mcp
 
-Claude does your [Yandex Eats](https://eda.yandex.kz) grocery shopping. You say what you need, it fills your basket, you pay.
+Claude does your [Yandex Eats](https://eda.yandex.kz) shopping, from supermarkets and restaurants. You say what you want, it fills your basket, you pay.
 
-<p align="center"><img src="docs/how-it-works.svg" alt="You ask Claude for carbonara. Claude finds a store that delivers and fills your Yandex Eats basket with the exact bill. You pay in the Yandex Eats app, or let Claude order." width="830"></p>
+<p align="center"><img src="docs/how-it-works.svg" alt="You ask Claude for a burger combo. It asks about the side, drink, sauce and extras in one message, then fills your Yandex Eats basket and shows the bill. You pay in Yandex Eats, or let Claude order." width="830"></p>
 
 > [!WARNING]
-> **Unofficial.** It uses Yandex Eats' private web API, which can change without notice. Yandex Eats' terms forbid automated
-> use, so your account could be suspended.
+> **Unofficial.** Yandex did not make this and does not endorse it. It uses the calls Yandex Eats' own web app makes, which
+> are not a public API and can change without notice. Yandex's terms may forbid automated use, so your account could be suspended.
 
 ## Ask for things like
 
-- "Milk, eggs and 500 g of mince from the cheapest store near me."
-- "The same as last week, but without the beer."
-- "Show me the olive oils they have."
+- "Milk, eggs and 500 g of mince from the supermarket near me."
+- "Who has oat milk, and for how much?"
+- "Make the drink a Fanta."
 - "Where is my order?"
+
+It covers Kazakhstan. Other countries' Yandex Eats sites are [a setting](docs/hosting.md#settings), but nobody has tried them. Yandex Lavka is left out.
 
 ## Set it up
 
@@ -31,18 +33,30 @@ bin/yandex-mcp link
 claude mcp add yandex --scope user -- "$PWD/bin/yandex-mcp" stdio
 ```
 
-`link` asks for a sign-in link. Request a sign-in email at wolt.com and **copy** the link from it. Don't open it: it works once.
+`link` asks for two cookies. Sign in at [eda.yandex.kz](https://eda.yandex.kz), open the browser's developer tools, then **Application → Cookies → https://eda.yandex.kz**, and copy the values of `Session_id` and `sessionid2`.
 
-Link the Yandex account you already order with. Yandex Eats treats a second account as a duplicate and can ban you for it. Prefer the sign-in link: it gives this server a sign-in of its own. Pasting a browser's `__wrtoken` cookie instead uses up that browser's sign-in, so close Yandex Eats there and do not open it again in that browser, or Yandex Eats may end the link.
-
-On your own computer, Yandex Eats sees a desktop Chrome on a Mac, the one built into this version of the server, in your computer's time zone; there is no setting for it.
+> [!IMPORTANT]
+> **These two cookies sign in to your whole Yandex account**, not only Yandex Eats: mail, files, taxi and payments too. The
+> server keeps them encrypted and sends them to the Yandex Eats site and nowhere else. Signing out of Yandex in that
+> browser, or changing your password, ends them; then you link again.
 
 In Claude Desktop, add it to the config file instead: the command is the full path of `bin/yandex-mcp`, with the argument `stdio`.
 
 If your Yandex account has several addresses, `bin/yandex-mcp set address` lists them and `bin/yandex-mcp set address <id>` picks one.
+
+## The tools
+
+| | |
+|---|---|
+| Find | `find_stores`, `search_items`, `search_all_stores`, `item_options`, `get_item_images` |
+| Fill a basket | `update_basket`, `view_baskets`, `clear_baskets` |
+| Follow orders | `order_history`, `track_order` |
+| Order, only [if you turn it on](docs/ordering.md) | `prepare_order`, `place_order`, `check_payment`, `resolve_order`, `set_order_limit` |
 
 ## More
 
 - [Let Claude order](docs/ordering.md): off by default, and what keeps it safe
 - [Host it](docs/hosting.md): install, settings, and what to do about a lost key
 - [Contribute](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md) · [GNU GPL](LICENSE)
+
+It began as a copy of [rossetv/wolt-mcp](https://github.com/rossetv/wolt-mcp).
