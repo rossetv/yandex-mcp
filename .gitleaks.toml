@@ -19,7 +19,7 @@ regexes = [
   '''(?i)^support@github\.com$''',
 ]
 
-# Three test fixtures that look like secrets but are made up. Each is matched by
+# Test fixtures that look like secrets but are made up. Each is matched by
 # its file, its exact line and the one rule it trips, so nothing else is skipped.
 [[allowlists]]
 description = "fake credentials in the credential-stripping test URL"
@@ -27,7 +27,7 @@ targetRules = ["email-address"]
 condition = "AND"
 regexTarget = "line"
 paths = ['''internal/images/images_test\.go$''']
-regexes = ['''https://user:[^@\s"]+@imageproxy\.wolt\.com/a\.jpg''']
+regexes = ['''https://user:[^@\s"]+@imageproxy\.[a-z]+\.com/a\.jpg''']
 
 [[allowlists]]
 description = "base64 filler string in the vault test"
@@ -42,5 +42,13 @@ description = "made-up user and password in the refused address of the allowlist
 targetRules = ["email-address"]
 condition = "AND"
 regexTarget = "line"
-paths = ['''internal/wolt/allowlist_test\.go$''']
-regexes = ['''"https://user:pw@consumer-api\.wolt\.com/order-xp/web/v1/pages/baskets"''']
+paths = ['''internal/[a-z]+/allowlist_test\.go$''']
+regexes = ['''"https://user:pw@consumer-api\.[a-z]+\.com/order-xp/web/v1/pages/baskets"''']
+
+[[allowlists]]
+description = "made-up user part in a refused verification link of the payment test"
+targetRules = ["email-address"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''internal/yandex/payment_test\.go$''']
+regexes = ['''^\s*"https://trust-rs\.yandex\.kz@example\.com/x", "https://someone@trust-rs\.yandex\.kz/x", "https://trust-rs\.yandex\.kz:8443/x",$''']
