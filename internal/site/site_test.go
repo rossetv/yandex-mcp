@@ -287,9 +287,10 @@ func TestEveryAnswerIsNotCachedAndCarriesThePolicy(t *testing.T) {
 	g := newRig(t, false)
 	for _, w := range []*httptest.ResponseRecorder{g.get(t, alex, "/"), g.get(t, "", "/")} {
 		h := w.Header()
-		policy := h.Get("Content-Security-Policy")
+		// The whole of it: default-src does not cover where a form may be sent, so a lost part goes unnoticed.
+		const policy = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 		if h.Get("Cache-Control") != "no-store" || h.Get("X-Frame-Options") != "DENY" || h.Get("Referrer-Policy") != "no-referrer" ||
-			!strings.Contains(policy, "default-src 'none'") || strings.Contains(policy, "script-src") || strings.Contains(policy, "unsafe-") {
+			h.Get("Content-Security-Policy") != policy {
 			t.Errorf("headers %v", h)
 		}
 	}
