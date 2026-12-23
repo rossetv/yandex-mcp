@@ -112,24 +112,14 @@ func (s *Site) HandleActions(l Linker, st Settings) {
 
 // browserOf is the browser a form was posted from, or nil when the request is not a browser's.
 func browserOf(r *http.Request) *accounts.Browser {
-	number := func(field string) int {
-		// A field the script did not fill reads as 0, which CleanBrowser answers with the standard screen.
-		n, _ := strconv.Atoi(r.PostFormValue(field))
-		return n
-	}
 	language, _, _ := strings.Cut(r.Header.Get("Accept-Language"), ",")
 	language, _, _ = strings.Cut(language, ";")
 	b, ok := accounts.CleanBrowser(accounts.Browser{
-		UserAgent:      r.UserAgent(),
-		Language:       strings.TrimSpace(language),
-		ScreenWidth:    number("screen_width"),
-		ScreenHeight:   number("screen_height"),
-		ColorDepth:     number("colour_depth"),
-		TimeZoneOffset: number("tz_offset"),
-		TimeZoneName:   r.PostFormValue("tz_name"),
-		Brands:         r.Header.Get("Sec-CH-UA"),
-		Mobile:         r.Header.Get("Sec-CH-UA-Mobile"),
-		Platform:       r.Header.Get("Sec-CH-UA-Platform"),
+		UserAgent: r.UserAgent(),
+		Language:  strings.TrimSpace(language),
+		Brands:    r.Header.Get("Sec-CH-UA"),
+		Mobile:    r.Header.Get("Sec-CH-UA-Mobile"),
+		Platform:  r.Header.Get("Sec-CH-UA-Platform"),
 	})
 	if !ok {
 		return nil

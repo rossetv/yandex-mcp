@@ -105,10 +105,15 @@ func (s *Server) orderList(c *call) (int, any) {
 }
 
 func trackedOrder(o *order) map[string]any {
-	text, _ := o.words()
-	steps, buttons := 4, []any{}
+	title, _ := o.words()
+	subtitle, steps, buttons := "", 4, []any{}
 	if o.active() {
 		steps = 1
+		// A paid order's tracking is titled by its arrival, not by the status the list shows.
+		if o.over == "done" {
+			at := func(after time.Duration) string { return o.created.Add(after).In(storeZone).Format("15:04") }
+			title, subtitle = "Will arrive at "+at(35*time.Minute)+"−"+at(45*time.Minute), "Your order is being prepared"
+		}
 		buttons = append(buttons, map[string]any{"title": "Cancel order", "action": map[string]any{
 			"type": "call_bdu_action_endpoint",
 			"payload": map[string]any{"action_type": "cancel_order", "confirmation_dialog": map[string]any{
@@ -117,7 +122,7 @@ func trackedOrder(o *order) map[string]any {
 		}})
 	}
 	return map[string]any{
-		"order_nr": o.nr, "title": text, "subtitle": o.place.name,
+		"order_nr": o.nr, "title": title, "subtitle": subtitle,
 		"progress_bar": map[string]any{"steps": map[string]any{"steps_amount": 4, "active_steps_amount": steps}},
 		"map":          map[string]any{"points": []any{}, "routes": []any{}}, "buttons": buttons,
 	}
@@ -177,13 +182,14 @@ func (s *Server) tracking(c *call) (int, any) {
 	if o == nil {
 		return http.StatusNotFound, map[string]any{"code": 404, "err": "Order not found"}
 	}
-	text, status := o.words()
+	_, status := o.words()
+	tracked := trackedOrder(o)
 	return http.StatusOK, map[string]any{
 		"polling_policy": map[string]any{"full_update_after": 15},
-		"tracked_order":  trackedOrder(o),
+		"tracked_order":  tracked,
 		"analytics": map[string]any{
 			"business_type": o.place.business, "place_name": o.place.name, "place_slug": o.place.slug,
-			"order_status": status, "title": text, "subtitle": "",
+			"order_status": status, "title": tracked["title"], "subtitle": tracked["subtitle"],
 		},
 	}
 }

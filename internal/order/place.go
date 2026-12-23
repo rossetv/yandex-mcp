@@ -79,6 +79,8 @@ type Result struct {
 	Reused bool
 	// BasketLeft is set on a placed order whose basket is not known to be gone.
 	BasketLeft bool
+	// expected is when Yandex Eats expected delivery as the order was sent, for the answer to Place.
+	expected string
 	// unrecorded is set when the record does not have what the result says, so is not to be asked again.
 	unrecorded bool
 }
@@ -425,12 +427,19 @@ func linked(rec accounts.Record) error {
 // means that this call sent nothing. A waiting order is waited for up to PlaceWait.
 func (p *Placer) Place(ctx context.Context, account, code, store string, total yandex.Money) (Result, error) {
 	res, err := p.place(ctx, account, code, store, total)
-	if err != nil || res.Status != StatusWaiting && res.Status != StatusPlaced || res.Reused || res.unrecorded {
+	if err != nil || res.Status != StatusWaiting && res.Status != StatusPlaced || res.Reused {
 		return res, err
 	}
-	key := accounts.AttemptKey(code)
-	if a, err := p.await(ctx, account, key, orDefault(p.PlaceWait, DefaultPlaceWait)); err == nil {
-		res = p.fromAttempt(account, a)
+	expected := res.expected
+	if !res.unrecorded {
+		key := accounts.AttemptKey(code)
+		if a, err := p.await(ctx, account, key, orDefault(p.PlaceWait, DefaultPlaceWait)); err == nil {
+			res = p.fromAttempt(account, a)
+		}
+	}
+	// The person agreed to the time prepared, which may no longer hold.
+	if expected != "" && !res.GivingUp && (res.Status == StatusWaiting || res.Status == StatusPlaced) {
+		res.Notes = append(res.Notes, expected)
 	}
 	return res, nil
 }
@@ -507,6 +516,9 @@ func (p *Placer) place(ctx context.Context, account, code, store string, total y
 		defer cancel()
 		nr, err := c.PlaceOrder(send, token, store, addr, fresh.Offer)
 		res = p.sent(account, key, taken.Quote, nr, started, err)
+		if o := fresh.Offer; o.EtaMax > 0 {
+			res.expected = fmt.Sprintf("As the order was sent, Yandex Eats expected delivery in %d-%d minutes: tell the person.", o.EtaMin, o.EtaMax)
+		}
 		// The session looks into a refused sign-in; what the order came to is already decided.
 		return err
 	})
@@ -726,7 +738,9 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 				return Result{}, err
 			}
 			// Another process may follow the order, and then only it holds the bank's link.
-			if a.State == accounts.AttemptWaiting && !givingUp(a) && p.verifyURL(account, a.Key) == "" {
+			// Not while Yandex asks for a robot check or fewer calls: this reading is only for the link.
+			if a.State == accounts.AttemptWaiting && !givingUp(a) && p.verifyURL(account, a.Key) == "" &&
+				!p.Preparer.Accounts.Client().Held(rec.LoginKey) {
 				// A reading that fails leaves the answer without the link, as it was.
 				_, _, _ = p.readPayment(ctx, account, a)
 				// A cancel may have gone out meanwhile, after which nobody is to approve.
@@ -850,6 +864,12 @@ func adviceFor(a accounts.Attempt) string {
 // GivingUp reports a waiting attempt for whose order the cancel was sent: its payment is not to be approved.
 func GivingUp(a accounts.Attempt) bool { return givingUp(a) }
 
+// signedInAs reports that Yandex Eats can still be asked as the login, without which nothing looks for its order.
+func (p *Placer) signedInAs(account, login string) bool {
+	rec, err := p.Attempts.Get(account)
+	return err == nil && linked(rec) == nil && (login == "" || rec.LoginKey == login)
+}
+
 // fromAttempt answers from an attempt as the record has it.
 func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 	zone := clockAt(p.Preparer.Accounts.Client().Host())
@@ -859,6 +879,10 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 		r.Status, r.Notes = StatusPlaced, []string{placedNote}
 		// The follower settles on a reading and says nothing.
 		r.Paid = a.Outcome == "" || a.Outcome == shownPaid || a.Outcome == shownDelivered
+		// What was said, by the person or for them, is not a reading of the payment.
+		if a.Outcome == settledOrdered {
+			r.Notes = append(r.Notes, notShownPaid)
+		}
 		if a.BasketPending {
 			r.BasketLeft, r.Notes = true, append(r.Notes, notYetEmptied)
 		}
@@ -886,6 +910,23 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 		if a.Outcome != "" {
 			r.Notes = append(r.Notes, a.Outcome)
 		}
+		switch {
+		case a.State != accounts.AttemptUnknown:
+		case a.OrderNr == "":
+			if p.follow != nil && p.lookLeft(a) > 0 && p.signedInAs(account, a.Login) {
+				r.Notes = append(r.Notes, lookingNote)
+			}
+		default:
+			why := ""
+			switch {
+			case a.Cause == causeSignedOut:
+				why = "The sign-in ended, or was changed, before its payment was settled. "
+			case a.Outcome == "":
+				why = "What came of its payment could not be read. "
+			}
+			r.Notes = append(r.Notes, why+"Yandex Eats made it as "+named("order", a.OrderNr)+
+				", and resolve_order for this store asks Yandex Eats about it.")
+		}
 	}
 	return r
 }
@@ -900,6 +941,13 @@ const (
 	// findOutOff is the same on a server without the ordering tools.
 	findOutOff = "This warning stays until ordering is turned on for this server and the outcome is recorded; until then " +
 		"go by what the person finds. " + howToFindOut + "Tell the person what you found. " + unsettled
+
+	// notShownPaid goes with a placed order that only somebody's word says was made.
+	notShownPaid = "It is recorded as ordered, which does not show that it is paid: look at its status in order_history, and if it " +
+		"awaits payment, ask the person to pay or cancel it in the Yandex Eats app."
+
+	// lookingNote goes with an order that was given no number and may yet be found.
+	lookingNote = "This server is still looking for the order at Yandex Eats: before anything else, call check_payment in a few seconds."
 
 	unknownNote = "The order may or may not have gone through. Do not place it again: ordering at this store stays blocked until it is settled. " +
 		howToFindOut + "Tell the person what you found, and call resolve_order with it."

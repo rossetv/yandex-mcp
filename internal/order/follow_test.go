@@ -254,7 +254,7 @@ func TestGiveUpRefusedAndThenPaidPlaces(t *testing.T) {
 func TestGiveUpRefusedAndStillUnpaidIsUnknownAfterAMinute(t *testing.T) {
 	e := newFollowing(t)
 	a := e.settled(devyandex.Payment{Script: devyandex.NeverApproved, Cancel: devyandex.CancelRefused})
-	want(t, a, accounts.AttemptUnknown, "")
+	want(t, a, accounts.AttemptUnknown, cancelRefused)
 	if e.cancels() != 1 || e.clock().Sub(a.Deadline) < time.Minute {
 		t.Fatalf("cancels %d, left %v past the deadline", e.cancels(), e.clock().Sub(a.Deadline))
 	}
@@ -443,7 +443,7 @@ func TestGiveUpSendsNoSecondCancelAfterARestart(t *testing.T) {
 	want(t, a, accounts.AttemptWaiting, cancelRefused)
 	e.woke = nil
 	e.idle(e.restart())
-	want(t, e.only(), accounts.AttemptUnknown, "")
+	want(t, e.only(), accounts.AttemptUnknown, cancelRefused)
 	if e.cancels() != 1 {
 		t.Fatal(e.cancels())
 	}
@@ -1134,5 +1134,130 @@ func TestACheckTellsOfACancelThatWentOutWhileItReadTheBank(t *testing.T) {
 	must(t, err)
 	if !res.GivingUp || res.VerifyURL != "" {
 		t.Fatalf("got %+v", res)
+	}
+}
+
+func TestFollowForgetsTheBankPageOfAnOrderThatSomebodyElseEnded(t *testing.T) {
+	e := newFollowing(t)
+	var key string
+	var held bool
+	e.woke = func(int) {
+		if key == "" && e.p.verifyURL(person, e.only().Key) != "" {
+			key, held = e.only().Key, true
+			must(t, e.store.Update(person, func(r *accounts.Record) error { r.Attempts = nil; return nil }))
+		}
+	}
+	e.order(devyandex.Payment{Script: devyandex.NeverApproved})
+	e.idle(e.f)
+	if !held || e.p.verifyURL(person, key) != "" {
+		t.Fatalf("held %v, still held %q", held, e.p.verifyURL(person, key))
+	}
+}
+
+func TestFollowKeepsAnOutcomeItDoesNotKnowOnAnOrderLeftUnknown(t *testing.T) {
+	e := newFollowing(t)
+	const words = "words of another version"
+	var once bool
+	e.woke = func(int) {
+		if !once {
+			once = true
+			e.edit(func(a *accounts.Attempt) { a.Outcome = words })
+			e.failing(paymentPath, func() bool { return true })
+		}
+	}
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptUnknown, words)
+}
+
+func TestAnUnclearAnswerSaysToCheckAgainOnlyWhileTheOrderIsLookedFor(t *testing.T) {
+	e := newEnv(t)
+	e.unclear()
+	for _, want := range []bool{true, false} {
+		res, err := e.p.CheckPayment(ctx, person)
+		must(t, err)
+		if res.Status != StatusUnknown || slices.Contains(res.Notes, lookingNote) != want {
+			t.Fatalf("result %+v, want the note %v", res, want)
+		}
+		e.advance(lookFor)
+	}
+}
+
+func TestAnUnclearAnswerNamesTheOrderAndWhyItIsUnclear(t *testing.T) {
+	e := newFollowing(t)
+	e.woke = func(int) { e.dev.AgeOut(devyandex.SessionA) }
+	a := e.settled(devyandex.Payment{Script: devyandex.NeverApproved})
+	res, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	got := strings.Join(res.Notes, " ")
+	for _, words := range []string{"order " + a.OrderNr, "sign-in ended", "resolve_order for this store"} {
+		if res.Status != StatusUnknown || !strings.Contains(got, words) {
+			t.Fatalf("%s: %q does not say %q", res.Status, got, words)
+		}
+	}
+}
+
+func TestALongRetryAfterDoesNotPutOffWhatIsDueOnAnUnpaidOrder(t *testing.T) {
+	for name, c := range map[string]struct {
+		// refusing is true of a reading that is answered 429, asking to wait 15 minutes.
+		refusing func(e *following, refused int) bool
+		state    accounts.AttemptState
+	}{
+		"the reading at the deadline": {func(e *following, refused int) bool { return refused == 0 && e.lapsed(time.Hour)() }, accounts.AttemptFailed},
+		"the readings after a cancel": {func(e *following, _ int) bool { return e.cancels() > 0 }, accounts.AttemptUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newFollowing(t)
+			refused := 0
+			e.on(func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != paymentPath || !c.refusing(e, refused) {
+					return false
+				}
+				refused++
+				w.Header().Set("Retry-After", "900")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return true
+			})
+			a := e.settled(devyandex.Payment{Script: devyandex.NeverApproved})
+			late := e.clock().Sub(a.Deadline)
+			if a.State != c.state || e.cancels() != 1 || refused == 0 || late > pastFor+time.Minute {
+				t.Fatalf("state %q, %d cancels, settled %v past the deadline", a.State, e.cancels(), late)
+			}
+		})
+	}
+}
+
+func TestNobodyIsSaidToBeLookingForAnOrderOnceItsLoginIsGone(t *testing.T) {
+	for name, gone := range map[string]func(*env){
+		"another login is linked": func(e *env) { e.link(devyandex.SessionB) },
+		"the account is unlinked": func(e *env) { must(e.t, e.sessions.Unlink(person)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.unclear()
+			gone(e)
+			res, err := e.p.CheckPayment(ctx, person)
+			must(t, err)
+			if res.Status != StatusUnknown || slices.Contains(res.Notes, lookingNote) {
+				t.Fatalf("result %+v", res)
+			}
+		})
+	}
+}
+
+func TestAnOrderBeingGivenUpIsToldWithNoExpectedDelivery(t *testing.T) {
+	for name, givenUp := range map[string]bool{"waiting for the bank": false, "being given up": true} {
+		t.Run(name, func(t *testing.T) { expectedDeliveryToldUnlessGivenUp(t, givenUp) })
+	}
+}
+
+func expectedDeliveryToldUnlessGivenUp(t *testing.T, givenUp bool) {
+	e := newEnv(t)
+	if givenUp {
+		e.p.follow = func(string, string) { e.edit(func(a *accounts.Attempt) { a.Outcome = cancelAsked }) }
+	}
+	e.dev.SetPayment(devyandex.Payment{Script: devyandex.NeverApproved})
+	res := e.placed(e.quoted())
+	told := strings.Contains(strings.Join(res.Notes, " "), "expected delivery")
+	if res.GivingUp != givenUp || told == givenUp {
+		t.Errorf("given up %v: %+v", givenUp, res)
 	}
 }

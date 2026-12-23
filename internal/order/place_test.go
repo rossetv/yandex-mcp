@@ -758,3 +758,51 @@ func TestAnExpiredSignInIsNotToldAsALeftoverBasket(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestPlaceSaysTheDeliveryTimeExpectedAsTheOrderWasSent(t *testing.T) {
+	for status, followed := range map[string]bool{StatusPlaced: true, StatusWaiting: false} {
+		t.Run(status, func(t *testing.T) {
+			var e *env
+			if followed {
+				e = newFollowing(t).env
+				e.p.PlaceWait = 5 * time.Second
+			} else {
+				e = newEnv(t)
+			}
+			q := e.quoted()
+			e.rewrite(checkoutPath, func(s string) string { return strings.ReplaceAll(s, `"max":45,"min":35`, `"max":120,"min":90`) })
+			res := e.placed(q)
+			if got := strings.Join(res.Notes, " "); res.Status != status || !strings.Contains(got, "90-120 minutes") {
+				t.Fatalf("%s: %q", res.Status, got)
+			}
+		})
+	}
+}
+
+func TestCheckPaymentReadsNothingWhileYandexHoldsTheLoginBack(t *testing.T) {
+	e := newEnv(t)
+	e.dev.SetPayment(devyandex.Payment{Script: devyandex.NeverApproved})
+	e.placed(e.quoted())
+	read := 0
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != paymentPath {
+			return false
+		}
+		read++
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		return true
+	})
+	check := func(want int) {
+		t.Helper()
+		res, err := e.p.CheckPayment(ctx, person)
+		must(t, err)
+		if res.Status != StatusWaiting || read != want {
+			t.Fatalf("status %s after %d readings, want %d", res.Status, read, want)
+		}
+	}
+	check(1)
+	check(1)
+	e.advance(2 * time.Minute)
+	check(2)
+}

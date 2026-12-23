@@ -194,3 +194,21 @@ func TestAnAddressListOfAnotherShapeIsAnError(t *testing.T) {
 		}
 	}
 }
+
+func TestARefusedCheckClearsTheGoodOneWhoeverTheContextNames(t *testing.T) {
+	t.Parallel()
+	status := 200
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"profile":{"passport_uid":"1"}}`)
+	})
+	key := keyOf("1")
+	check := func() error { return c.CheckLogin(context.Background(), layout.Token, key) }
+	if err := check(); err != nil || c.CheckDue(key) {
+		t.Fatalf("err=%v due=%v", err, c.CheckDue(key))
+	}
+	status = 401
+	if err := check(); !errors.Is(err, ErrUnauthorized) || !c.CheckDue(key) {
+		t.Errorf("err=%v due=%v", err, c.CheckDue(key))
+	}
+}

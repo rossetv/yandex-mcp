@@ -89,11 +89,15 @@ type basketView struct {
 	MinOrder    *Money       `json:"minimum_order,omitempty"`
 	CheaperWith *savingView  `json:"cheaper_delivery,omitempty"`
 	// BelowMinimum says, in our own words, how much more goods the store asks for.
-	BelowMinimum string     `json:"below_minimum,omitempty"`
-	Unchecked    string     `json:"not_checked,omitempty"`
-	Untrusted    basketText `json:"untrusted"`
-	Warning      string     `json:"warning,omitempty"` // an earlier order stands in the way of paying
-	cartID       string
+	BelowMinimum string `json:"below_minimum,omitempty"`
+	Unchecked    string `json:"not_checked,omitempty"`
+	// NotListed says what the basket holds beside its lines.
+	NotListed string `json:"not_listed,omitempty"`
+	// PricesNote is Yandex's word, of no one line, that prices in the basket were updated.
+	PricesNote string     `json:"prices_note,omitempty"`
+	Untrusted  basketText `json:"untrusted"`
+	Warning    string     `json:"warning,omitempty"` // an earlier order stands in the way of paying
+	cartID     string
 }
 
 // checkoutLink opens a store's checkout on the Yandex Eats site.
@@ -118,7 +122,13 @@ func renderChoices(choices []shop.Choice) ([]choiceOut, error) {
 func renderBill(host string, b shop.Bill) (basketView, error) {
 	v := basketView{Slug: b.Slug, cartID: b.ID, Kind: b.Kind, Link: checkoutLink(host, b.Slug), Lines: []lineView{}, Unchecked: b.Unchecked,
 		Untrusted: basketText{Name: shortened(b.StoreName)}}
-	if len(b.Lines) == 0 {
+	if b.PricesUpdated {
+		v.PricesNote = pricesUpdated
+	}
+	if b.Combos {
+		v.NotListed = comboHeld
+	}
+	if len(b.Lines) == 0 && !b.Combos {
 		return v, nil
 	}
 	var errs []error
@@ -198,6 +208,23 @@ func warned(baskets ...basketView) string {
 	return fmt.Sprintf(" %d line(s) have a problem or a warning, such as sold out or a changed price: tell the person before they pay.", n)
 }
 
+const comboHeld = "The basket holds a combo that is not listed line by line."
+
+const pricesUpdated = "Yandex reports updated prices in this basket."
+
+// basketNotes says what holds of a whole basket and of no one line.
+func basketNotes(baskets ...basketView) (said string) {
+	for _, b := range baskets {
+		if b.PricesNote != "" {
+			said += " At " + shortened(b.Slug) + ": " + b.PricesNote + " Tell the person."
+		}
+		if b.NotListed != "" {
+			said += " At " + shortened(b.Slug) + ": " + b.NotListed + " Tell the person."
+		}
+	}
+	return said
+}
+
 // underMinimum says of each basket under its store's minimum what is missing.
 func underMinimum(baskets ...basketView) (said string) {
 	for _, b := range baskets {
@@ -210,6 +237,8 @@ func underMinimum(baskets ...basketView) (said string) {
 
 type viewOut struct {
 	Baskets []basketView `json:"baskets"`
+	// NotShown names the stores whose basket Yandex Eats refused to show.
+	NotShown []string `json:"not_shown,omitempty"`
 }
 
 func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
@@ -217,7 +246,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	bills, err := shop.View(ctx, c.d.Accounts, c.ID, at, in.Store)
+	bills, refused, err := shop.View(ctx, c.d.Accounts, c.ID, at, in.Store)
 	if err != nil {
 		return nil, "", noSuchStore(err)
 	}
@@ -233,13 +262,22 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 		out.Baskets = append(out.Baskets, v)
 	}
 	orders := markOrders(ctx, c, out.Baskets)
+	for _, slug := range refused {
+		out.NotShown = append(out.NotShown, shortened(slug))
+	}
+	missing := ""
+	if len(out.NotShown) > 0 {
+		missing = " Yandex Eats refused to show the basket at " + strings.Join(out.NotShown, ", ") + "."
+	}
 	switch n := len(out.Baskets); {
 	case n == 0 && in.Store != "":
 		return out, "There is no open basket at that store.", nil
+	case n == 0 && missing != "":
+		return out, strings.TrimSpace(missing), nil
 	case n == 0:
 		return out, "There are no open baskets.", nil
 	default:
-		return out, fmt.Sprintf("%d open basket(s), each with Yandex Eats' own bill.", n) + underMinimum(out.Baskets...) + warned(out.Baskets...) + orders, nil
+		return out, fmt.Sprintf("%d open basket(s), each with Yandex Eats' own bill.", n) + basketNotes(out.Baskets...) + underMinimum(out.Baskets...) + warned(out.Baskets...) + orders + missing, nil
 	}
 }
 
@@ -289,7 +327,7 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 	var done, not []string
 	for _, e := range emptied {
 		slug := shortened(e.Store)
-		if !e.Emptied && !in.All && unknownStore(ctx, c, e.Store, at) {
+		if e.NoneSeen && !in.All && unknownStore(ctx, c, e.Store, at) {
 			e.Reason = noStoreNamed
 		}
 		out.Stores = append(out.Stores, clearedView{Store: slug, Emptied: e.Emptied, Reason: e.Reason, Untrusted: Untrusted{Name: shortened(e.Name)}})
@@ -305,6 +343,9 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 		if len(not) > 0 {
 			said += " NOT known to be emptied: " + listed(not) + "; each says why under reason."
 		}
+	}
+	if slices.ContainsFunc(out.Stores, func(s clearedView) bool { return s.Untrusted.Name != "" }) {
+		said += " The store names are under untrusted in stores."
 	}
 	if err != nil {
 		c.d.Log.Warn("mcp clearing stopped", "cause", causeClass(err))

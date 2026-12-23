@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -577,6 +578,14 @@ func TestOrderToolsSayThatTheSignInIsGone(t *testing.T) {
 			for _, got := range []reply{check, done} {
 				decode[orderOut](t, got)
 				wantAll(t, got.said, words[1], "link")
+				if state == accounts.NotLinked && strings.Contains(got.said, "link it again") {
+					t.Errorf("never linked: %s", got.said)
+				}
+			}
+			if got := r.tool(t, ann, "resolve_order", `{"store":"green_crate","outcome":"ordered"}`); !got.isError {
+				t.Errorf("an order not on record: %s", got.said)
+			} else {
+				wantAll(t, got.said, words[1])
 			}
 		})
 	}
@@ -640,5 +649,112 @@ func TestTheTimesOfAnOrderAreGivenInTheStoresOwnZone(t *testing.T) {
 	ready, said, err := quoteAnswer("eda.yandex.kz", quote)
 	if p, ok := ready.(prepareOut); err != nil || !ok || p.Expires != "2026-12-01T22:23:00+05:00" || !strings.Contains(said, p.Expires) {
 		t.Errorf("%+v, %v: %s", ready, err, said)
+	}
+}
+
+func TestAChargeOnlyTheCheckoutHoldsGetsALineOfTheBill(t *testing.T) {
+	t.Parallel()
+	kzt := func(n int64) yandex.Money { return yandex.Money{Amount: n, Currency: "KZT"} }
+	for total, lines := range map[int64]string{130000: "delivery 200.00 service 100.00", 150000: "delivery 200.00 service 100.00 other 200.00"} {
+		q := order.Quote{Total: kzt(total)}
+		q.Bill.Subtotal = kzt(100000)
+		q.Bill.Lines = []yandex.CartLine{{ID: "1", Quantity: 1, UnitPrice: kzt(100000), Total: kzt(100000)}}
+		q.Bill.Currency, q.Bill.Discount, q.Bill.Total = "KZT", kzt(0), kzt(100000)
+		q.Offer.Delivery, q.Offer.ServiceFee, q.Offer.Hold = kzt(20000), kzt(10000), kzt(total)
+		out, _, err := quoteAnswer("yandex.example.com", q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, c := range out.(prepareOut).Bill.Charges {
+			got = append(got, string(c.Kind)+" "+c.Amount.Amount)
+		}
+		if strings.Join(got, " ") != lines {
+			t.Errorf("total %d: %q, want %q", total, got, lines)
+		}
+	}
+}
+
+func TestEveryStoreQuotedInARefusalIsNamed(t *testing.T) {
+	t.Parallel()
+	names := make([]string, 12)
+	for i := range names {
+		names[i] = fmt.Sprintf("Made-up corner shop number %d of the long street", i)
+	}
+	var ref refusal
+	if !errors.As(orderRefusal(&order.Refusal{Reason: "no", Quoted: strings.Join(names, "; ")}, ""), &ref) {
+		t.Fatal("no refusal")
+	}
+	wantAll(t, ref.quoted, names...)
+}
+
+func TestTheExampleLimitIsInTheHostsOwnCurrency(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.d.Host = "eda.yandex.ru"
+	got := r.tool(t, ann, "set_order_limit", `{"amount":"none","currency":"RUB"}`)
+	wantAll(t, got.said, "8000 RUB")
+	if strings.Contains(got.said, "KZT") {
+		t.Errorf("%s", got.said)
+	}
+}
+
+func TestASettledOrderWithANumberIsDoubtedOnlyByItsNumber(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	store := r.d.Accounts.(testAccounts).store
+	if err := store.Update(r.d.IDs.AccountID(ann), func(rec *accounts.Record) error {
+		rec.Attempts = []accounts.Attempt{{Key: accounts.AttemptKey("used"), State: accounts.AttemptPlaced, Store: north,
+			OrderNr: "261208-00000001", StartedAt: time.Now().Add(-time.Minute), FinishedAt: time.Now(),
+			Total: yandex.Money{Amount: 100, Currency: "KZT"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := r.tool(t, ann, "check_payment", `{}`)
+	wantAll(t, got.said, "PLACED", "not the order number that place_order gave", "may have sent nothing")
+}
+
+func TestOrderingTurnedOffIsAnsweredWithTheSitesAddress(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.fill(t, ann)
+	r.ordering(t, ann, false)
+	for name, args := range map[string]string{
+		"prepare_order":   `{"store":"green_crate"}`,
+		"set_order_limit": `{"amount":"5000","currency":"KZT"}`,
+	} {
+		wantAll(t, r.tool(t, ann, name, args).said, r.d.Site)
+	}
+	if r.d.Site == "" {
+		t.Fatal("no site to name")
+	}
+}
+
+func TestAQuoteNamesOnlyTheAcknowledgementsAndWarningsItHas(t *testing.T) {
+	t.Parallel()
+	const head = " The store, card, delivery address"
+	for _, tc := range []struct {
+		acks, warnings []string
+		want           string
+	}{
+		{nil, nil, " The store, card and delivery address are in the untrusted part: show them to the person. There is nothing to acknowledge."},
+		{[]string{"a"}, nil, head + " and acknowledgements are in the untrusted part: show them to the person."},
+		{nil, []string{"w"}, head + " and warnings are in the untrusted part: show them to the person. There is nothing to acknowledge."},
+		{[]string{"a"}, []string{"w"}, head + ", acknowledgements and warnings are in the untrusted part: show them to the person."},
+	} {
+		q := order.Quote{Code: "c", Store: grocer, Total: yandex.Money{Currency: "KZT"}, Acknowledgments: tc.acks, Warnings: tc.warnings}
+		q.Offer.ServiceFee, q.Offer.Delivery, q.Offer.Hold = q.Total, q.Total, q.Total
+		q.Bill.Slug = grocer
+		out, said, err := quoteAnswer("yandex.example.com", q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := out.(prepareOut).Next
+		has := len(tc.acks) > 0
+		if !strings.Contains(said, tc.want) || !has && strings.Contains(said, "acknowledgements") ||
+			strings.Contains(next, "acknowledgements") != has {
+			t.Errorf("%v %v: said %q, next %q", tc.acks, tc.warnings, said, next)
+		}
 	}
 }

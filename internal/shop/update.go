@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rossetv/yandex-mcp/internal/yandex"
@@ -51,9 +52,14 @@ type Outcome struct {
 	// Was is what the line held before a change or removal that went to Yandex, so that it can be put back.
 	Was     *int     `json:"quantity_before,omitempty"`
 	Options []Choice `json:"options,omitempty"`
-	Result  Result   `json:"result"`
-	Reason  string   `json:"reason,omitempty"`
-	Words   string   `json:"yandex_says,omitempty"`
+	// Repicked says other choices were sent for the line; OptionsBefore is what it had.
+	Repicked      bool     `json:"-"`
+	OptionsBefore []Choice `json:"options_before,omitempty"`
+	Result        Result   `json:"result"`
+	Reason        string   `json:"reason,omitempty"`
+	Words         string   `json:"yandex_says,omitempty"`
+	// StepGrams is what one of the quantity weighs, 0 for goods not sold by weight.
+	StepGrams int `json:"-"`
 	// Groups are the item's choices, given when a line is refused over them.
 	Groups []yandex.OptionGroup `json:"option_groups,omitempty"`
 }
@@ -95,6 +101,10 @@ func Update(ctx context.Context, s Sessions, account, slug string, at yandex.Poi
 		}
 		out.Outcomes[i] = l.out
 		u.describe(&out.Outcomes[i], req[i])
+		if p := l.plan; p != nil && p.sent && p.repicked {
+			o := &out.Outcomes[i]
+			o.Repicked, o.OptionsBefore = true, u.choicesOf(p.old)
+		}
 	}
 	return out, err
 }
@@ -138,7 +148,10 @@ type plan struct {
 	was    int // what lineID held
 	// repicked: lineID is to take choices it does not have.
 	repicked bool
-	sent     bool // the change went out
+	old      yandex.CartLine // lineID as it was
+	sent     bool            // the change went out
+	// after is the line that has these choices and is to leave them before this addition is sent.
+	after string
 }
 
 // makes is true of a plan that brings about a line with choices no line of that id had.
@@ -223,16 +236,32 @@ func (u *update) run(ctx context.Context, token string) error {
 // write sends the planned changes, every addition and change before the first removal, so that a
 // failure part way leaves too much rather than too little. It returns only an error that stops the call.
 func (u *update) write(ctx context.Context, token string, have **yandex.Cart) error {
-	for _, removals := range []bool{false, true} {
+	// Changes, then additions, then removals.
+	for pass := range 3 {
 		for i := range u.lines {
 			l := &u.lines[i]
 			p := l.open()
-			if p == nil || (p.qty == 0) != removals {
+			if p == nil || passOf(p) != pass {
 				continue
+			}
+			// Yandex adds an item to a line that has the same choices, so the line has to have left them.
+			if p.after != "" {
+				if *have == nil {
+					if cart, err := u.c.Cart(ctx, token, u.at, u.slug); err == nil {
+						*have = &cart
+					} else if refused(err) || ctx.Err() != nil {
+						return err
+					} else {
+						continue
+					}
+				}
+				if line, ok := findLine(**have, p.after); !ok || line.Picks.Equal(p.picks) {
+					continue
+				}
 			}
 			if err := u.send(ctx, token, l, &p.sent, have, func() (*yandex.Cart, error) {
 				switch {
-				case removals:
+				case p.qty == 0:
 					return nil, u.c.RemoveLine(ctx, token, u.at, u.slug, p.lineID)
 				case p.lineID == "":
 					_, after, err := u.c.AddLine(ctx, token, u.at, u.slug, u.menu.kind, p.itemID, p.qty, p.picks)
@@ -245,6 +274,16 @@ func (u *update) write(ctx context.Context, token string, have **yandex.Cart) er
 		}
 	}
 	return nil
+}
+
+func passOf(p *plan) int {
+	switch {
+	case p.qty == 0:
+		return 2
+	case p.lineID == "":
+		return 1
+	}
+	return 0
 }
 
 // settle concludes a line from the basket as it was last read.
@@ -274,9 +313,10 @@ func (u *update) settle(l *lineState) {
 // reading of the basket, which tells whether the change was made; so is a refused sign-in, which also
 // stops the call.
 func (u *update) send(ctx context.Context, token string, l *lineState, sent *bool, have **yandex.Cart, write func() (*yandex.Cart, error)) error {
-	*sent, u.sent = true, true
+	*sent = true
 	after, err := write()
 	*have = after
+	u.sent = u.sent || !errors.Is(err, yandex.ErrNotSent) && !errors.Is(err, yandex.ErrInvalidID)
 	var st *yandex.StatusError
 	switch {
 	case err == nil:
@@ -311,7 +351,12 @@ func (u *update) plan(cart yandex.Cart) {
 		switch p := l.open(); {
 		case p == nil:
 		case p.result == Unchanged:
-			l.conclude(Unchanged, "")
+			reason := ""
+			// Asked for by its item, "one more" reads the same as what is there.
+			if u.req[i].ItemID != "" {
+				reason = "the basket holds it already: set quantity to the new total"
+			}
+			l.conclude(Unchanged, reason)
 		// Less of what the line already is needs no leave from the menu.
 		case p.qty > 0 && (p.makes() || p.qty > p.was):
 			u.allowed(l, p.itemID, p.picks)
@@ -329,7 +374,10 @@ func (u *update) target(r Line, cart yandex.Cart, l *lineState) *plan {
 	// of is the plan for a line the basket has, as it stands.
 	of := func(line yandex.CartLine) *plan {
 		l.out.Line, l.out.ItemID, l.out.Name = line.ID, line.ItemID, line.Name
-		return &plan{lineID: line.ID, itemID: line.ItemID, picks: line.Picks, qty: line.Quantity, was: line.Quantity, result: Changed}
+		if line.Weight != nil {
+			l.out.StepGrams = line.Weight.StepGrams
+		}
+		return &plan{lineID: line.ID, itemID: line.ItemID, picks: line.Picks, qty: line.Quantity, was: line.Quantity, result: Changed, old: line}
 	}
 	if (r.ItemID == "") == (r.Line == "") {
 		return refuse("name either an item_id or a line")
@@ -365,14 +413,29 @@ func (u *update) target(r Line, cart yandex.Cart, l *lineState) *plan {
 			l.out.Name = item.Name
 		}
 		var held []yandex.CartLine
+		var leaving string
 		for _, line := range cart.Lines {
 			// With no choices given and none wanted, or none known to be had, any line of the item may be meant.
 			if line.ItemID == r.ItemID && (r.Options == nil && (remove || item == nil) || line.Picks.Equal(picks)) {
+				// A line that this call gives other choices is not the one meant: the item is asked for anew.
+				if r.Options != nil && !remove && u.leaves(line) {
+					leaving = line.ID
+					continue
+				}
 				held = append(held, line)
 			}
 		}
 		if !remove && r.Options == nil && item != nil && len(item.Groups) > 0 {
 			l.out.Groups = item.Groups
+			var required []string
+			for _, g := range item.Groups {
+				if g.Required {
+					required = append(required, strconv.Quote(g.Name))
+				}
+			}
+			if len(required) > 0 {
+				return refuse("%q has choices: say them in options, with one from each of %s", item.Name, strings.Join(required, ", "))
+			}
 			return refuse("%q has choices: say them in options, or give an empty list to take none", item.Name)
 		}
 		switch {
@@ -388,7 +451,7 @@ func (u *update) target(r Line, cart yandex.Cart, l *lineState) *plan {
 			l.conclude(Unchanged, "there is no such line in this basket")
 			return nil
 		default:
-			p = &plan{itemID: r.ItemID, picks: picks, qty: 1, result: Added}
+			p = &plan{itemID: r.ItemID, picks: picks, qty: 1, result: Added, after: leaving}
 		}
 	}
 	if r.Quantity != nil {
@@ -401,6 +464,14 @@ func (u *update) target(r Line, cart yandex.Cart, l *lineState) *plan {
 		p.result = Unchanged
 	}
 	return p
+}
+
+// leaves is true of a line that a request of this call gives other choices.
+func (u *update) leaves(line yandex.CartLine) bool {
+	return slices.ContainsFunc(u.req, func(r Line) bool {
+		return r.Line == line.ID && r.ItemID == "" && r.Options != nil && (r.Quantity == nil || *r.Quantity > 0) &&
+			!r.Options.Canonical().Equal(line.Picks)
+	})
 }
 
 // refuseContradictions refuses the requests that cannot both hold: two of one line, and an addition
@@ -476,14 +547,23 @@ func (u *update) describe(o *Outcome, r Line) {
 		}
 		if found {
 			o.Name, picks, names = line.Name, line.Picks, line.PickNames
+			if line.Weight != nil {
+				o.StepGrams = line.Weight.StepGrams
+			}
 		}
 		if len(same) < 2 {
 			// A line that was not found is the zero one.
 			o.Quantity = &line.Quantity
 		}
 	}
-	if u.menu != nil {
-		item, _ := u.menu.lookup(o.ItemID)
-		o.Options = choices(item, picks, names)
+	o.Options = u.choicesOf(yandex.CartLine{ItemID: o.ItemID, Picks: picks, PickNames: names})
+}
+
+// choicesOf names a line's choices, as far as the menu was read.
+func (u *update) choicesOf(line yandex.CartLine) []Choice {
+	if u.menu == nil {
+		return nil
 	}
+	item, _ := u.menu.lookup(line.ItemID)
+	return choices(item, line.Picks, line.PickNames)
 }

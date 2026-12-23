@@ -12,10 +12,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	stdlog "log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -65,8 +67,7 @@ func main() {
 	ctx, stop := untilSignalled()
 	defer stop()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	// Packages that log through the default logger (the order code) then write the same JSON lines.
-	slog.SetDefault(log)
+	setDefaultLog(log)
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, log); err != nil {
 		if !errors.Is(err, errSaid) {
 			log.Error("yandex-mcp stopped", "err", err)
@@ -74,6 +75,27 @@ func main() {
 		stop()
 		os.Exit(1)
 	}
+}
+
+// setDefaultLog makes log the one that packages log through (the order code), so that they write the same JSON
+// lines, and the standard library too, less what it would copy from a server's bytes.
+func setDefaultLog(log *slog.Logger) {
+	slog.SetDefault(log)
+	stdlog.SetOutput(standardLog{stdlog.Writer()})
+}
+
+type standardLog struct{ to io.Writer }
+
+// net/http logs the first bytes a server sends unasked on an idle connection.
+func (w standardLog) Write(line []byte) (int, error) {
+	out := line
+	if bytes.Contains(line, []byte("Unsolicited response received on idle HTTP channel")) {
+		out = []byte("a server sent something unasked on an idle connection\n")
+	}
+	if _, err := w.to.Write(out); err != nil {
+		return 0, err
+	}
+	return len(line), nil
 }
 
 type secondSignalKey struct{}
@@ -149,9 +171,14 @@ func linkRemedy(err error) error {
 // errSaid ends the program as failed with nothing more to log: the person has been told.
 var errSaid = errors.New("stopped")
 
-// setStopped tells a person who stopped a set command what became of their change.
+// setStopped tells a person what became of a set command that was stopped, or met an order awaiting payment.
 func setStopped(ctx context.Context, err error, args []string, out io.Writer) error {
 	switch {
+	// Said here and not returned: main logs what is returned, and this holds the order's number.
+	case errors.Is(err, shop.ErrOrderAwaits):
+		_, _ = fmt.Fprintln(out, "Your cards are not listed while an order waits for its payment, as listing them could cancel it. "+
+			"Pay or cancel it in the Yandex Eats app, then run this again.")
+		return errSaid
 	case ctx.Err() == nil:
 	case errors.Is(err, context.Canceled):
 		// Only asking Yandex Eats can be cancelled, and that comes before anything is saved.
@@ -251,7 +278,6 @@ func serve(ctx context.Context, stop context.CancelFunc, app *wire.App, siteLn, 
 	return err
 }
 
-// health asks the running server, for the image's health check, which has no shell to do it with.
 // closeOrders stops following orders, within what time the stop has left.
 func closeOrders(ctx context.Context, app *wire.App) {
 	if app.Close(ctx) != nil {
@@ -259,6 +285,7 @@ func closeOrders(ctx context.Context, app *wire.App) {
 	}
 }
 
+// health asks the running server, for the image's health check, which has no shell to do it with.
 func health(ctx context.Context, address string) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()

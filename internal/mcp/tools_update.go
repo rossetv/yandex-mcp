@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rossetv/yandex-mcp/internal/shop"
@@ -37,13 +38,16 @@ type lineResult struct {
 	ItemID string      `json:"item_id,omitempty"`
 	Line   string      `json:"line,omitempty"`
 	Result shop.Result `json:"result"`
-	// Quantity is what the basket holds of the line; null when that is not known.
+	// Quantity is what the line holds; null when that is not known.
 	Quantity *int `json:"quantity"`
 	// QuantityBefore is what a line that was changed or removed held, or may have been.
 	QuantityBefore *int           `json:"quantity_before,omitempty"`
 	Options        []choiceOut    `json:"options,omitempty"`
-	Groups         []groupOut     `json:"option_groups,omitempty"` // the item's choices, when the line is refused over them
+	OptionsBefore  []choiceOut    `json:"options_before,omitempty"` // of a line whose choices were changed
+	Groups         []groupOut     `json:"option_groups,omitempty"`  // the item's choices, when the line is refused over them
 	Untrusted      lineResultText `json:"untrusted"`
+	stepGrams      int            // of goods sold by weight
+	repicked       bool           // the line's choices were changed
 }
 
 type updateOut struct {
@@ -109,9 +113,12 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	unclear := false
 	for i, o := range got.Outcomes {
 		res := lineResult{ItemID: shortened(o.ItemID), Line: shortened(o.Line), Result: o.Result, Quantity: o.Quantity,
-			QuantityBefore: o.Was,
-			Untrusted:      lineResultText{Name: shortened(o.Name), Reason: shortened(o.Reason), Words: shortened(o.Words)}}
+			QuantityBefore: o.Was, stepGrams: o.StepGrams, repicked: o.Repicked,
+			Untrusted: lineResultText{Name: shortened(o.Name), Reason: shortened(o.Reason), Words: shortened(o.Words)}}
 		if res.Options, err = renderChoices(o.Options); err != nil {
+			c.d.Log.Warn("mcp choices unshown", "cause", causeClass(err))
+		}
+		if res.OptionsBefore, err = renderChoices(o.OptionsBefore); err != nil {
 			c.d.Log.Warn("mcp choices unshown", "cause", causeClass(err))
 		}
 		if res.Groups, err = groupViews(o.Groups); err != nil {
@@ -131,7 +138,7 @@ func updateBasket(ctx context.Context, c *Call, in UpdateIn) (any, string, error
 	case b == nil:
 		said += " The basket could not be read or shown, so look with view_baskets before changing anything again."
 	case b.Total != nil:
-		said += " Yandex Eats' whole basket comes to " + b.Total.String() + ", with delivery and fees." + underMinimum(*b) + warned(*b)
+		said += " Yandex Eats' whole basket comes to " + b.Total.String() + ", with delivery and fees." + basketNotes(*b) + underMinimum(*b) + warned(*b)
 	default:
 		said += " The basket is empty."
 	}
@@ -164,13 +171,44 @@ func outcomeSaid(i int, r lineResult) string {
 		if len(r.Groups) > 0 {
 			said += "; ask the person about the choices in option_groups"
 		}
-	case r.Quantity == nil:
-		said += ", how many the basket holds is unknown"
+	case r.Untrusted.Reason != "":
+		said += ", its reason is under untrusted"
+		fallthrough
 	default:
-		said += fmt.Sprintf(", the basket holds %d", *r.Quantity)
+		if r.repicked && r.Result == shop.Changed {
+			said += choicesChanged(r)
+		}
+		said += holds(r)
 	}
 	if r.QuantityBefore != nil {
-		said += fmt.Sprintf(", before it held %d", *r.QuantityBefore)
+		said += ", before it held " + r.counted(*r.QuantityBefore)
 	}
 	return said + "."
+}
+
+// choicesChanged points to the names, which are the store's words.
+func choicesChanged(r lineResult) string {
+	now, before := "are now those in options", "before were those in options_before"
+	if len(r.Options) == 0 {
+		now = "are now none"
+	}
+	if len(r.OptionsBefore) == 0 {
+		before = "before were none"
+	}
+	return ", the line's choices " + now + ", and " + before
+}
+
+func holds(r lineResult) string {
+	if r.Quantity == nil {
+		return ", how many the line holds is unknown"
+	}
+	return ", the line holds " + r.counted(*r.Quantity)
+}
+
+// counted words a quantity, which for goods sold by weight counts steps and not pieces.
+func (r lineResult) counted(n int) string {
+	if r.stepGrams == 0 || n == 0 {
+		return strconv.Itoa(n)
+	}
+	return fmt.Sprintf("%d g (%d steps of %d g)", n*r.stepGrams, n, r.stepGrams)
 }

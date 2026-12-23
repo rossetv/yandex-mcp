@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -77,6 +78,10 @@ func TestClearBasketsEmptiesOnlyTheStoresNamed(t *testing.T) {
 	if !strings.Contains(got.said, "Emptied: green_crate.") || !strings.Contains(got.said, "NOT known to be emptied: blue_door") {
 		t.Errorf("said %q", got.said)
 	}
+	// The name itself is the store's words and stays out of the sentence.
+	if name := out.Stores[0].Untrusted.Name; name == "" || strings.Contains(got.said, name) || !strings.Contains(got.said, "under untrusted in stores") {
+		t.Errorf("name %q, said %q", name, got.said)
+	}
 	if left := viewOf(t, r, ann, `{}`); storesOf(left) != north {
 		t.Errorf("left %q", storesOf(left))
 	}
@@ -127,5 +132,79 @@ func TestABasketUnderTheStoresMinimumIsSaidWithItsAmounts(t *testing.T) {
 	out, got = ask[updateOut](t, r, "update_basket", `{"store":"paper_lantern_north","lines":[{"item_id":"1001","quantity":4}]}`)
 	if out.Basket.BelowMinimum != "" || strings.Contains(got.said, "minimum") {
 		t.Errorf("over the minimum: %s", got.said)
+	}
+}
+
+func TestAComboInABasketIsSaidNotToBeListed(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	addMilk(t, r, 1)
+	r.editCart(func(cart map[string]any) { cart["items"], cart["combos"] = []any{}, []any{map[string]any{}} })
+	view, got := ask[viewOut](t, r, "view_baskets", `{"store":"green_crate"}`)
+	if len(view.Baskets) != 1 || view.Baskets[0].NotListed == "" || view.Baskets[0].Total == nil {
+		t.Fatalf("%q %+v", got.said, view.Baskets)
+	}
+	wantAll(t, got.said, "combo", "not listed")
+}
+
+func TestAnUnclearClearingIsNotToldAsNoStore(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	r.on(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != "/eats/v1/cart/v2/full-carts" {
+			return false
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	})
+	out, _ := ask[clearOut](t, r, "clear_baskets", `{"stores":["no_such_store"]}`)
+	if len(out.Stores) != 1 || out.Stores[0].Emptied || out.Stores[0].Reason == noStoreNamed {
+		t.Errorf("%+v", out)
+	}
+}
+
+func TestYandexsUpdatedPricesAreSaidOfTheBasketAndNotOfALine(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.fill(t, ann)
+	r.editCart(func(cart map[string]any) { cart["is_prices_updated"] = true })
+	view, got := ask[viewOut](t, r, "view_baskets", `{}`)
+	if view.Baskets[0].PricesNote == "" || view.Baskets[0].Lines[0].HasWarnings {
+		t.Errorf("%+v", view.Baskets[0])
+	}
+	wantAll(t, got.said, "updated prices")
+	if strings.Contains(got.said, "line(s)") {
+		t.Errorf("counted as a line's problem: %s", got.said)
+	}
+	q := r.prepare(t, ann, grocer)
+	if len(q.Untrusted.Warnings) != 1 || !strings.HasPrefix(q.Untrusted.Warnings[0], "Yandex reports updated prices") {
+		t.Errorf("%q", q.Untrusted.Warnings)
+	}
+}
+
+func TestOneStoreRefusingItsBasketDoesNotHideTheOthers(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	addMilk(t, r, 1)
+	ask[updateOut](t, r, "update_basket", bowl(""))
+	r.on(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != "/eats/v1/cart/v2/full-carts" || req.URL.Query().Get("placeSlug") != "green_crate" {
+			return false
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		return true
+	})
+	view, got := ask[viewOut](t, r, "view_baskets", `{}`)
+	if storesOf(view) != north || strings.Join(view.NotShown, " ") != "green_crate" {
+		t.Errorf("%s %+v", got.said, view)
+	}
+	wantAll(t, got.said, "green_crate")
+	out, got := ask[clearOut](t, r, "clear_baskets", `{"all":true}`)
+	emptied := map[string]bool{}
+	for _, s := range out.Stores {
+		emptied[s.Store] = s.Emptied
+	}
+	if len(emptied) != 2 || !emptied[north] || emptied["green_crate"] {
+		t.Errorf("%s %+v", got.said, out)
 	}
 }

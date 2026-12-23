@@ -65,6 +65,9 @@ func TestClaudeIsToldHowToOrderOnlyWhereTheServerAllowsIt(t *testing.T) {
 				t.Errorf("ordering %v: %q told = %v", ordering, want, !ordering)
 			}
 		}
+		if !strings.Contains(told, "only one option") {
+			t.Errorf("ordering %v: nothing on a choice that is none", ordering)
+		}
 		if !strings.Contains(told, "ONE chat message") {
 			t.Errorf("ordering %v: nothing on choices", ordering)
 		}

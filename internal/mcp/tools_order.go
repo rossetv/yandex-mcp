@@ -103,6 +103,8 @@ func orderRefusal(err error, site string) error {
 		switch {
 		case ref.Setting == order.SettingOrdering && site == "":
 			ref.Advice = "The person turns ordering on by starting this server with YANDEX_MCP_ORDERING=on."
+		case ref.Setting == order.SettingOrdering:
+			ref.Advice = "The person turns ordering on at " + site + "."
 		case ref.Setting == order.SettingAddress:
 			ref.Advice = "Ask the person to choose one " + chooseHow(site, "address") + ", then prepare the order again."
 		case ref.Setting == order.SettingCard:
@@ -113,11 +115,26 @@ func orderRefusal(err error, site string) error {
 		errors.Is(err, order.ErrUnknown) || errors.Is(err, order.ErrMismatch) || errors.Is(err, order.ErrChanged) {
 		said := strings.TrimPrefix(err.Error(), "order: ")
 		if ok && ref.Quoted != "" {
-			return refusal{msg: said + " What Yandex Eats or the store wrote of it is in the untrusted part.", quoted: shortened(ref.Quoted)}
+			return refusal{msg: said + " What Yandex Eats or the store wrote of it is in the untrusted part.", quoted: eachShortened(ref.Quoted)}
 		}
 		return refuse("%s", said)
 	}
 	return err
+}
+
+// maxQuotes bounds the things quoted in one refusal.
+const maxQuotes = 20
+
+// eachShortened cuts each of the things quoted in a list by itself, so that a long list keeps its last ones.
+func eachShortened(quoted string) string {
+	all := strings.Split(quoted, "; ")
+	if len(all) > maxQuotes {
+		all = append(all[:maxQuotes], "…")
+	}
+	for i := range all {
+		all[i] = shortened(all[i])
+	}
+	return strings.Join(all, "; ")
 }
 
 // callRefusal is orderRefusal for a caller. While ordering is held it cannot be turned on, and an order may have
@@ -176,15 +193,23 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 	bill.Charges = append(bill.Charges,
 		chargeView{Kind: yandex.ChargeDelivery, Amount: amount(q.Offer.Delivery)},
 		chargeView{Kind: yandex.ChargeService, Amount: amount(q.Offer.ServiceFee)})
+	// The checkout's total may hold a charge that neither the basket nor the offer names.
+	rest := q.Total.Amount - q.Bill.Subtotal.Amount + q.Bill.Discount.Amount - q.Offer.Delivery.Amount - q.Offer.ServiceFee.Amount
+	for _, x := range q.Bill.Charges {
+		if x.Kind == yandex.ChargeOther {
+			rest -= x.Amount.Amount
+		}
+	}
+	if rest != 0 {
+		bill.Charges = append(bill.Charges, chargeView{Kind: yandex.ChargeOther,
+			Amount: amount(yandex.Money{Amount: rest, Currency: q.Total.Currency}), Untrusted: Untrusted{Text: "Not itemised by Yandex"}})
+	}
 	total := amount(q.Total)
 	bill.Total, bill.Link, bill.CheaperWith = &total, "", nil
 
 	out := prepareOut{
 		Code: q.Code, Expires: inStoreTime(host, q.Expires).Format(time.RFC3339), Store: q.Store, Total: total,
 		Speed: q.Offer.Speed, Bill: bill, Earlier: q.Earlier,
-		Next: "Show the person every line with its choices and quantity, every charge, the delivery time, the store, the total and the " +
-			"acknowledgements. Then ask, and place_order only if they say yes to that store and total. " +
-			"Placing gives the acknowledgements because they told you to order.",
 		Untrusted: prepareText{Store: shortened(q.StoreName), Card: shortened(q.Offer.CardLabel), Address: shortened(q.Address.Title)},
 	}
 	for _, a := range q.Acknowledgments {
@@ -193,11 +218,24 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 	for _, w := range q.Warnings {
 		out.Untrusted.Warnings = append(out.Untrusted.Warnings, shortened(w))
 	}
+	if q.Bill.PricesUpdated {
+		out.Untrusted.Warnings = append(out.Untrusted.Warnings, pricesUpdated)
+	}
 	if q.Offer.EtaMax > 0 {
 		out.Arrives = fmt.Sprintf("%d-%d", q.Offer.EtaMin, q.Offer.EtaMax)
 	}
 	if o := q.Other; o != nil {
 		out.Other = &speedView{Speed: o.Speed, Total: amount(o.Total)}
+	}
+	// What is named but not there reads to the person as missing.
+	acks, warnings := len(out.Untrusted.Acknowledgments) > 0, len(out.Untrusted.Warnings) > 0
+	out.Next = "Show the person every line with its choices and quantity, every charge, the delivery time, the store and the total"
+	if acks {
+		out.Next += ", and the acknowledgements"
+	}
+	out.Next += ". Then ask, and place_order only if they say yes to that store and total."
+	if acks {
+		out.Next += " Placing gives the acknowledgements because they told you to order."
 	}
 	said := "Ready to order. Total " + total.String() + "."
 	held := q.Offer.Hold != q.Total
@@ -206,10 +244,20 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 		out.Hold = &h
 		said += " The bank is to hold " + h.String() + "."
 	}
-	said += " The store, card, delivery address, acknowledgements and warnings are in the untrusted part: show them to the person."
-	if len(out.Untrusted.Acknowledgments) > 0 {
-		said += " Yandex Eats requires the acknowledgements, which placing the order gives because the person told you to order."
+	there := []string{"store", "card", "delivery address"}
+	if acks {
+		there = append(there, "acknowledgements")
 	}
+	if warnings {
+		there = append(there, "warnings")
+	}
+	said += " The " + strings.Join(there[:len(there)-1], ", ") + " and " + there[len(there)-1] + " are in the untrusted part: show them to the person."
+	if acks {
+		said += " Yandex Eats requires the acknowledgements, which placing the order gives because the person told you to order."
+	} else {
+		said += " There is nothing to acknowledge."
+	}
+	said += basketNotes(bill)
 	if held || slices.ContainsFunc(q.Bill.Lines, func(l yandex.CartLine) bool { return l.Weight != nil }) {
 		said += " " + holdNote
 		out.Next += " " + holdNote
@@ -341,7 +389,11 @@ func checkPayment(ctx context.Context, c *Call, _ struct{}) (any, string, error)
 	}
 	out, said, err := resultAnswer(c.d.Host, res)
 	if !res.JustSettled && (res.Status == order.StatusPlaced || res.Status == order.StatusNotOrdered) {
-		said += " This is the last one on record: a later place_order may have sent nothing, so it may not be the one just asked about."
+		if out.OrderNumber != "" {
+			said += " This is the last one on record: if this is not the order number that place_order gave, that call may have sent nothing."
+		} else {
+			said += " This is the last one on record: a later place_order may have sent nothing, so it may not be the one just asked about."
+		}
 	}
 	return out, said + signInGone(ctx, c), err
 }
@@ -352,7 +404,7 @@ func signInGone(ctx context.Context, c *Call) string {
 	case errors.Is(err, accounts.ErrExpired):
 		return " The Yandex sign-in has ended: link the Yandex account again " + linkHow(c.d.Site) + "."
 	case errors.Is(err, accounts.ErrNotLinked):
-		return " No Yandex account is linked now: link it again " + linkHow(c.d.Site) + "."
+		return " No Yandex account is linked now: link one " + linkHow(c.d.Site) + "."
 	}
 	return ""
 }
@@ -378,7 +430,13 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 	ctx = order.WithOtherOrder(ctx, in.OtherOrders...)
 	res, err := c.d.Orders.Resolve(ctx, c.ID, in.Store, ordered, in.Evidence)
 	if err != nil {
-		return nil, "", lostRecord(orderRefusal(err, c.d.Site), c.d.Site, "This call recorded nothing, and the order "+lookFirst)
+		refused := orderRefusal(err, c.d.Site)
+		var r refusal
+		if errors.As(refused, &r) {
+			r.msg += signInGone(ctx, c)
+			refused = r
+		}
+		return nil, "", lostRecord(refused, c.d.Site, "This call recorded nothing, and the order "+lookFirst)
 	}
 	out, said, err := resultAnswer(c.d.Host, res)
 	return out, said + " Nothing was ordered or paid by this call." + signInGone(ctx, c), err
@@ -386,7 +444,7 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 
 type limitIn struct {
 	Amount   string `json:"amount" jsonschema:"the limit the person said, as a decimal number in whole units of the currency, such as 8000 or 25.50"`
-	Currency string `json:"currency" jsonschema:"the currency code the person said, such as KZT"`
+	Currency string `json:"currency" jsonschema:"the currency code the person said"`
 }
 
 type limitOut struct {
@@ -403,8 +461,8 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 	amount, ok := website.ParseAmount(in.Amount, cur)
 	m := yandex.Money{Amount: amount, Currency: cur}
 	if !ok || accounts.ValidateLimit(m) != nil {
-		return nil, "", refuse("The limit must be an amount above zero with a currency Yandex Eats uses, such as 8000 KZT, " +
-			"with no more decimals than the currency has.")
+		return nil, "", refuse("The limit must be an amount above zero with a currency Yandex Eats uses, such as 8000 %s, "+
+			"with no more decimals than the currency has.", yandex.StoreCurrency(c.d.Host))
 	}
 	shown, err := money(m)
 	if err != nil {
@@ -429,7 +487,7 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 	}
 	said := changed + ". Claude may place orders up to that amount once the person says yes to them."
 	if !set.Ordering {
-		turnOn := "they turn it on at the site"
+		turnOn := "they turn it on at " + c.d.Site
 		if c.d.Site == "" {
 			turnOn = "this server is started with YANDEX_MCP_ORDERING=on"
 		}

@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -210,7 +212,24 @@ func (a *App) Web() (http.Handler, error) {
 	mux.Handle("/mcp", limit.Handler(access.MCP, mcp.Handler(a.Deps)))
 	mux.Handle("/", limit.Handler(access.Site, page))
 	mux.Handle("/static/", page) // files from memory, so they take no seat
-	return mux, nil
+	return proofFirst(mux, page), nil
+}
+
+// proofFirst hands the site, which asks for the proof before anything else, every address the router would
+// answer with a redirect of its own, to anyone and without the security headers.
+func proofFirst(router, site http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.EscapedPath()
+		clean := path.Clean(p)
+		if clean != "/" && strings.HasSuffix(p, "/") {
+			clean += "/"
+		}
+		if p != clean || p == "/static" {
+			site.ServeHTTP(w, r)
+			return
+		}
+		router.ServeHTTP(w, r)
+	})
 }
 
 // Health answers GET /health with counts only.

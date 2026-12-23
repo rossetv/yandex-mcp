@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -208,7 +209,12 @@ func (c *Client) currencyOf(named string) string {
 	if _, ok := CurrencyExponent(named); ok {
 		return named
 	}
-	switch strings.TrimPrefix(c.site, "https://") {
+	return StoreCurrency(strings.TrimPrefix(c.site, "https://"))
+}
+
+// StoreCurrency is the currency of the stores at host, KZT where it is not known.
+func StoreCurrency(host string) string {
+	switch host {
 	case "eda.yandex.ru":
 		return "RUB"
 	case "eda.yandex.by":
@@ -451,11 +457,11 @@ func (c *Client) SearchAll(ctx context.Context, token, words string, at Point, k
 		Delivery  struct {
 			Text string `json:"text"`
 		} `json:"delivery"`
-		AvailableTo string `json:"available_to"`
-		LowerMeta   []struct {
-			Text string `json:"text"`
-		} `json:"lower_meta"`
-		Link struct {
+		// Each absent or "" when not given.
+		AvailableFrom string            `json:"available_from"`
+		AvailableTo   string            `json:"available_to"`
+		LowerMeta     []json.RawMessage `json:"lower_meta"`
+		Link          struct {
 			Web string `json:"web"`
 		} `json:"link"`
 		Items []json.RawMessage `json:"items"`
@@ -474,12 +480,11 @@ func (c *Client) SearchAll(ctx context.Context, token, words string, at Point, k
 			if !ok || kind != "" && s.Kind != kind {
 				return
 			}
-			s.Open, s.ClosesAt, s.DeliveryText = p.Available, p.AvailableTo, p.Delivery.Text
-			if len(p.LowerMeta) > 0 {
-				s.Rating = p.LowerMeta[0].Text
-			}
+			s.Open, s.DeliveryText = p.Available, p.Delivery.Text
+			keepToTimes(&s, c.now(), p.AvailableFrom, p.AvailableTo)
+			s.Rating = rating(p.LowerMeta)
 			if web := p.Link.Web; strings.HasPrefix(web, "/") && !strings.HasPrefix(web, "//") {
-				s.Link = c.site + web
+				s.Link = c.site + encodeLink(web)
 			}
 			m := StoreMatch{Store: s}
 			eachOf(p.Items, func(f found) {
@@ -506,6 +511,60 @@ func (c *Client) SearchAll(ctx context.Context, token, words string, at Point, k
 		})
 	})
 	return matches, nil
+}
+
+// keepToTimes: Yandex calls a store available also when it only delivers later, or has just stopped.
+func keepToTimes(s *Store, now time.Time, from, to string) {
+	opens, errFrom := time.Parse(time.RFC3339, from)
+	closes, errTo := time.Parse(time.RFC3339, to)
+	later := errFrom == nil && opens.After(now)
+	over := errTo == nil && closes.Before(now)
+	if later {
+		s.OpensAt = from
+	}
+	if !over {
+		s.ClosesAt = to
+	}
+	if s.Open != nil && (later || over) {
+		closed := false
+		s.Open = &closed
+	}
+}
+
+// rating is the line with the star among the facts under a store's name: the others are its delivery time and such.
+func rating(meta []json.RawMessage) string {
+	found := ""
+	eachOf(meta, func(m struct {
+		Payload struct {
+			Icon struct {
+				Icon struct {
+					URL string `json:"url"`
+				} `json:"icon"`
+			} `json:"icon"`
+			Text struct {
+				Value string `json:"value"`
+			} `json:"text"`
+		} `json:"payload"`
+	}) {
+		if m.Payload.Icon.Icon.URL == "asset://rating_star" {
+			found = m.Payload.Text.Value
+		}
+	})
+	return found
+}
+
+// encodeLink encodes the bytes a link cannot hold, such as Cyrillic, and leaves the rest as Yandex wrote
+// it: what is already encoded, and what parts the address, mean the same page.
+func encodeLink(s string) string {
+	var out strings.Builder
+	for _, b := range []byte(s) {
+		if b <= ' ' || b >= 0x7f || strings.IndexByte("\"<>\\^`{|}", b) >= 0 {
+			fmt.Fprintf(&out, "%%%02X", b)
+		} else {
+			out.WriteByte(b)
+		}
+	}
+	return out.String()
 }
 
 // ShopPage reads the fees a shop's own page names.

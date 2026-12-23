@@ -69,10 +69,6 @@ func Quote(ctx context.Context, c *yandex.Client, token string, at yandex.Point,
 	for _, l := range cart.Lines {
 		bill.Checks = append(bill.Checks, m.check(l, firstSeen(c, token, cart, l)))
 	}
-	if cart.PricesUpdated {
-		// Said on a line, as that is what is read out before an order.
-		bill.Checks[0].Warnings = append(bill.Checks[0].Warnings, "Yandex reports updated prices in this basket")
-	}
 	if err != nil && yandex.HeldBack(err) {
 		return bill, nil
 	}
@@ -101,15 +97,24 @@ func (b Bill) BelowMinimum() string {
 		goods.Amount += l.Total.Amount
 	}
 	short := yandex.Money{Amount: b.MinOrder.Amount - goods.Amount, Currency: goods.Currency}
-	if len(b.Lines) == 0 || short.Amount <= 0 {
+	// A combo's cost is not among the lines, so what the goods come to is not known.
+	if len(b.Lines) == 0 || b.Combos || short.Amount <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("the goods come to %s, this store's minimum is %s, so %s more is needed",
-		moneyText(goods), moneyText(b.MinOrder), moneyText(short))
+	// What Yandex counts towards the minimum may be more than the goods.
+	needed := "may be needed"
+	if b.UnderMinimum {
+		needed = "is needed"
+	}
+	return fmt.Sprintf("the goods come to %s, this store's minimum is %s, so %s more %s",
+		moneyText(goods), moneyText(b.MinOrder), moneyText(short), needed)
 }
 
 // cheaper is the nearest threshold above the goods at which delivery costs less than on this bill.
 func cheaper(cart yandex.Cart, thresholds []yandex.Threshold) *Saving {
+	if cart.Combos {
+		return nil
+	}
 	var out *Saving
 	var from int64
 	for _, t := range thresholds {

@@ -35,6 +35,7 @@ type shopRig struct {
 	lost, wrote atomic.Bool
 	// ahead is how far the ordering clock runs before the real one.
 	ahead atomic.Int64
+	hook  atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
 }
 
 // fakePictures gives a tiny picture for any address the real fetcher would accept.
@@ -60,6 +61,9 @@ func newShopRig(t *testing.T, opts ...yandex.ClientOption) *shopRig {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
+		}
+		if hook := r.hook.Load(); hook != nil && (*hook)(w, req) {
+			return
 		}
 		r.yandex.ServeHTTP(w, req)
 	}))
@@ -214,6 +218,18 @@ func TestSearchItemsAnswersAWholeListForAShop(t *testing.T) {
 	wantUnmarked(t, got, "Whole milk", "Red apples", "500 g")
 }
 
+// false would read as a promise that anyone may buy it.
+func TestSearchItemsSaysAnItemIsAgeRestrictedOnlyWhenYandexDoes(t *testing.T) {
+	t.Parallel()
+	out, got := ask[searchItemsOut](t, newShopRig(t), "search_items", `{"store":"green_crate","searches":["milk","lager"]}`)
+	if beer := byName(out.Results[1].Items)["Lager beer"]; !beer.Restricted {
+		t.Errorf("beer %+v", beer)
+	}
+	if strings.Contains(string(got.raw), `"age_restricted":false`) {
+		t.Errorf("%s", got.raw)
+	}
+}
+
 func TestSearchItemsSaysWhichDishesNeedAChoice(t *testing.T) {
 	t.Parallel()
 	out, _ := ask[searchItemsOut](t, newShopRig(t), "search_items", `{"store":"paper_lantern_north","searches":["lunch set","jasmine"]}`)
@@ -302,6 +318,9 @@ func TestSearchAllStoresListsEachStoresMatchesWithoutClaimingToBeComplete(t *tes
 		t.Errorf("said %q", got.said)
 	}
 	wantUnmarked(t, got, "Whole milk", "Green Crate Market")
+	if !strings.Contains(got.said, "Open now: ") {
+		t.Errorf("said %q, without how many are open now", got.said)
+	}
 }
 
 func TestGetItemImagesAttachesTheDishesPicturesAndNamesUnknownIds(t *testing.T) {
@@ -422,4 +441,63 @@ func TestSearchAllStoresSaysThatItsPricesLeaveOutTheCharges(t *testing.T) {
 	t.Parallel()
 	_, got := ask[searchAllOut](t, newShopRig(t), "search_all_stores", `{"query":"milk"}`)
 	wantAll(t, got.said, "item prices alone", "delivery", "service fee", "minimum")
+}
+
+// on has f answer a request to Yandex, or let it through by returning false.
+func (r *shopRig) on(f func(w http.ResponseWriter, req *http.Request) bool) { r.hook.Store(&f) }
+
+// editCart rewrites the baskets Yandex answers with.
+func (r *shopRig) editCart(edit func(cart map[string]any)) {
+	r.on(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != "/eats/v1/cart/v2/full-carts" {
+			return false
+		}
+		rec := httptest.NewRecorder()
+		r.yandex.ServeHTTP(rec, req)
+		var out map[string]map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			panic(err)
+		}
+		edit(out["cart"])
+		_ = json.NewEncoder(w).Encode(out)
+		return true
+	})
+}
+
+func TestSearchItemsWithNoWordsGivesARestaurantsMenu(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	out, got := ask[searchItemsOut](t, r, "search_items", `{"store":"`+north+`"}`)
+	if len(out.Menu) < 2 || out.Menu[0].Untrusted.Name == "" || len(out.Menu[0].Dishes) == 0 ||
+		out.Menu[0].Dishes[0].Untrusted.Name == "" || out.Menu[0].Dishes[0].Price.Amount == "" {
+		t.Fatalf("%s %+v", got.said, out.Menu)
+	}
+	wantUnmarked(t, got, out.Menu[0].Untrusted.Name, out.Menu[0].Dishes[0].Untrusted.Name)
+	one, _ := ask[searchItemsOut](t, r, "search_items", `{"store":"`+north+`","category":"`+out.Menu[1].Untrusted.Name+`"}`)
+	if len(one.Menu) != 1 || one.Menu[0].Untrusted.Name != out.Menu[1].Untrusted.Name {
+		t.Errorf("%+v", one.Menu)
+	}
+	for name, args := range map[string]string{
+		"a shop":               `{"store":"green_crate"}`,
+		"no such category":     `{"store":"` + north + `","category":"made up"}`,
+		"a category and words": `{"store":"` + north + `","category":"made up","searches":["tea"]}`,
+	} {
+		if got := r.tool(t, ann, "search_items", args); !got.isError {
+			t.Errorf("%s: %s", name, got.said)
+		}
+	}
+}
+
+func TestALongMenuIsCutAndSaysSo(t *testing.T) {
+	t.Parallel()
+	sections := []yandex.MenuSection{{Name: "Soups", Items: make([]yandex.Item, maxMenuDishes)}, {Name: "Teas", Items: make([]yandex.Item, 2)}}
+	for _, s := range sections {
+		for i := range s.Items {
+			s.Items[i].Price = yandex.Money{Amount: 100, Currency: "KZT"}
+		}
+	}
+	menu, cut, err := menuViews(sections)
+	if err != nil || cut != 2 || len(menu) != 2 || len(menu[0].Dishes) != maxMenuDishes || len(menu[1].Dishes) != 0 {
+		t.Error(err, cut, len(menu))
+	}
 }

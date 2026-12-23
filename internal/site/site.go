@@ -3,15 +3,12 @@
 // The page only reads. Each form on it posts to a handler another file adds with Site.Handle; the paths and
 // field names are fixed here:
 //
-//	POST /link     fields "Session_id" and "sessionid2", the two cookie values, and the five browser fields
+//	POST /link     fields "Session_id" and "sessionid2", the two cookie values
 //	POST /unlink   no fields
 //	POST /address  field "address_id"
 //	POST /card     field "card_id"
 //	POST /ordering field "ordering"  "on" or "off"
 //	POST /limit    fields "limit" (a decimal amount such as 2500) and "currency" (such as KZT)
-//
-// The five browser fields, hidden and filled by static/browser.js, are "screen_width", "screen_height",
-// "colour_depth", "tz_offset" and "tz_name".
 //
 // A handler gets the person from Site.Person, answers with a redirect to "/" and, to say how it went, adds
 // ?notice=<code> with one of the codes in notices; a refused limit also sends back what was typed, and a
@@ -56,10 +53,11 @@ type Identifier interface {
 	AccountID(email string) string
 }
 
-// Choices is what the page asks Yandex Eats for, as the signed-in person: *accounts.Sessions fits.
+// Choices is what the page needs of the signed-in person's session: *accounts.Sessions fits.
 type Choices interface {
 	Addresses(ctx context.Context, id string) (accounts.AddressChoices, error)
 	Cards(ctx context.Context, id string, list accounts.CardList) (accounts.CardChoices, error)
+	RefreshBrowser(id string, b accounts.Browser) error
 }
 
 // Config is what the site needs to know about the server.
@@ -167,7 +165,7 @@ func NotStarted(w http.ResponseWriter, status int, said string) {
 
 var notStarted = template.Must(template.ParseFS(templateFiles, "templates/not_started.html"))
 
-const pageRules = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+const pageRules = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 func secured(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -176,7 +174,7 @@ func secured(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), interest-cohort=()")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")

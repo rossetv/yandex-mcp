@@ -2,8 +2,10 @@ package order
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +25,10 @@ func (e *env) unclear() {
 	e.advance(time.Minute) // past the time in which it could still be on its way
 }
 
-const historyPath = "/eats/v1/orders-info/v1/orders"
+const (
+	historyPath  = "/eats/v1/orders-info/v1/orders"
+	trackingPath = "/eats/v1/eats-orders-tracking/v1/tracking-for-desktop"
+)
 
 func TestNotOrderedWithoutANumber(t *testing.T) {
 	checked := WithPersonChecked(ctx)
@@ -525,5 +530,102 @@ func TestOrderedUnderAnotherLoginDoesNotSayTheStoreStaysBlocked(t *testing.T) {
 	must(t, err)
 	if res.Status != StatusPlaced || strings.Contains(strings.Join(res.Notes, " "), "stays blocked") {
 		t.Fatalf("result %+v", res)
+	}
+}
+
+// listed answers the history with pages of one order each, the page after the last given repeating it.
+func (e *env) listed(pages ...string) (read *int) {
+	read = new(int)
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != historyPath {
+			return false
+		}
+		order := pages[min(*read, len(pages)-1)]
+		*read++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"orders":[%s],"pagination_settings":{"cursor":"c%d","has_more":true}}`, order, *read)
+		return true
+	})
+	return read
+}
+
+func listedOrder(nr, date string, tenge int64) string {
+	return fmt.Sprintf(`{"order_nr":%q,"widgets":{"general":{"name":"Elsewhere","date":%q,"cost_value":"%d","currency":"KZT"}}}`, nr, date, tenge)
+}
+
+func TestNotOrderedReadsTheHistoryBackToTheAttempt(t *testing.T) {
+	const newer, atOnce, older = "2030-01-20T12:00:00+00:00", "2030-01-02T12:00:00+00:00", "2029-12-01T12:00:00+00:00"
+	for name, c := range map[string]struct {
+		pages func(total int64) []string
+		says  string
+		read  int
+	}{
+		"the order is on a later page": {func(total int64) []string {
+			return []string{listedOrder("1", newer, 1), listedOrder("2", atOnce, total)}
+		}, "may be that order", historyPages},
+		"an older order ends the reading": {func(int64) []string {
+			return []string{listedOrder("1", newer, 1), listedOrder("2", older, 1)}
+		}, "", 2},
+		"the bound is met first": {func(int64) []string { return []string{listedOrder("1", newer, 1)} }, "cannot be told", historyPages},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.unclear()
+			read := e.listed(c.pages(e.only().Total.Amount / 100)...)
+			_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "seen")
+			state := accounts.AttemptUnknown
+			if c.says == "" {
+				must(t, err)
+				state = accounts.AttemptFailed
+			} else {
+				refused(t, err, c.says)
+			}
+			if e.only().State != state || *read != c.read {
+				t.Fatalf("state %q after %d pages", e.only().State, *read)
+			}
+		})
+	}
+}
+
+func TestAnOrderThatCannotBeAskedAboutIsNamedAndCanBePassedOver(t *testing.T) {
+	e := newEnv(t)
+	e.unclear()
+	history := `{"orders":[` + listedOrder("261202-1", "2030-01-02T12:00:00+00:00", 1) + `]}`
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		switch r.URL.Path {
+		case historyPath:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, history)
+		case trackingPath:
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			return false
+		}
+		return true
+	})
+	checked := WithPersonChecked(ctx)
+	_, err := e.p.Resolve(checked, person, noodles, false, "seen")
+	refused(t, err, "order 261202-1", "other_order_numbers 261202-1")
+	if e.only().State != accounts.AttemptUnknown {
+		t.Fatal("settled")
+	}
+	_, err = e.p.Resolve(WithOtherOrder(checked, "261202-1"), person, noodles, false, "seen")
+	must(t, err)
+	if e.only().State != accounts.AttemptFailed {
+		t.Fatal("not settled")
+	}
+}
+
+func TestAnOrderRecordedAsOrderedOnAWordIsNotToldAsPaid(t *testing.T) {
+	e := newEnv(t)
+	e.unclear()
+	res, err := e.p.Resolve(ctx, person, noodles, true, "seen")
+	must(t, err)
+	later, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	for _, r := range []Result{res, later} {
+		if r.Status != StatusPlaced || r.Paid || !slices.Contains(r.Notes, notShownPaid) {
+			t.Fatalf("result %+v", r)
+		}
 	}
 }

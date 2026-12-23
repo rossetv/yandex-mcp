@@ -10,11 +10,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 const (
 	pathShopSearch = "/api/v1/menu/search"
 	menuPrefix     = "/api/v2/menu/retrieve/"
+
+	// A long list of searches of one shop goes at its owner's pace for this many, and after them at a
+	// third of it, as nobody at the site searches that fast.
+	briskSearches = 10
 )
 
 // count reads a stock count, and gives nil for none.
@@ -118,6 +123,33 @@ func (w wireItem) item(kind Kind, cur string) (Item, bool) {
 type described struct {
 	Item
 	description string
+	category    string // the first the menu lists it in
+}
+
+// MenuSection is one category of a restaurant's menu.
+type MenuSection struct {
+	Name  string
+	Items []Item
+}
+
+// Menu gives a restaurant's menu for today, category by category.
+func (c *Client) Menu(ctx context.Context, token, slug string, at Point) ([]MenuSection, error) {
+	if err := checkStore(slug); err != nil {
+		return nil, err
+	}
+	dishes, err := c.menu(c.operation(ctx), token, slug, at)
+	if err != nil {
+		return nil, err
+	}
+	var out []MenuSection
+	for _, d := range dishes {
+		if n := len(out); n == 0 || out[n-1].Name != d.category {
+			out = append(out, MenuSection{Name: d.category})
+		}
+		last := &out[len(out)-1]
+		last.Items = append(last.Items, d.Item)
+	}
+	return out, nil
 }
 
 // menu reads a restaurant's whole menu.
@@ -144,12 +176,13 @@ func (c *Client) menu(send sender, token, slug string, at Point) ([]described, e
 	// A dish may be listed in more than one category.
 	listed := map[string]bool{}
 	eachOf(out.Payload.Categories, func(cat struct {
+		Name  string            `json:"name"`
 		Items []json.RawMessage `json:"items"`
 	}) {
 		eachOf(cat.Items, func(w wireItem) {
 			if it, ok := w.item(KindRestaurant, cur); ok && !listed[it.ID] {
 				listed[it.ID] = true
-				dishes = append(dishes, described{it, w.Description})
+				dishes = append(dishes, described{it, w.Description, cleanWords(cat.Name)})
 			}
 		})
 	})
@@ -209,13 +242,21 @@ func holds(text string, words []string) bool {
 	return true
 }
 
-// nameFirst puts the items that hold every word in their name first, and otherwise keeps their order.
+// nameFirst puts the items whose name starts with the words or holds each as a whole word first, then
+// those that hold every word somewhere in their name, and otherwise keeps their order.
 func nameFirst(items []Item, words []string) []Item {
+	phrase := strings.Join(words, " ")
 	rank := func(it Item) int {
-		if holds(strings.ToLower(it.Name), words) {
+		name := strings.ToLower(it.Name)
+		parts := strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		whole := func(w string) bool { return slices.Contains(parts, w) }
+		switch {
+		case strings.HasPrefix(name, phrase) || !slices.ContainsFunc(words, func(w string) bool { return !whole(w) }):
 			return 0
+		case holds(name, words):
+			return 1
 		}
-		return 1
+		return 2
 	}
 	slices.SortStableFunc(items, func(a, b Item) int { return rank(a) - rank(b) })
 	return items
@@ -255,11 +296,21 @@ func (c *Client) SearchStore(ctx context.Context, token, slug, words string, at 
 }
 
 // StoreSearch is SearchStore for several searches of one store: a restaurant's menu is read once for
-// all of them, and not kept after. The searches may run at once.
+// all of them, and not kept after. The searches may run at once; a long list of them slows down.
 func (c *Client) StoreSearch(ctx context.Context, token, slug string, at Point) func(words string) (Kind, []Item, error) {
 	menu := c.menuOnce(token, slug, at)
+	slow := newLimiter(c.rate/3, briskSearches, c.now)
 	return func(words string) (Kind, []Item, error) {
-		return c.searchStore(c.operation(ctx), token, slug, words, at, menu)
+		send := c.operation(ctx)
+		paced := func(r request, out any) error {
+			if r.Path == pathShopSearch {
+				if err := slow.Wait(ctx); err != nil {
+					return notSent{err}
+				}
+			}
+			return send(r, out)
+		}
+		return c.searchStore(paced, token, slug, words, at, menu)
 	}
 }
 
@@ -306,14 +357,14 @@ func (c *Client) searchStore(send sender, token, slug, words string, at Point, m
 
 // StoreKind says whether a store is a shop or a restaurant, asking Yandex only the first time.
 func (c *Client) StoreKind(ctx context.Context, token, slug string, at Point) (Kind, error) {
-	return c.storeKind(c.operation(ctx), token, slug, at)
+	return c.storeKind(c.operation(ctx), token, slug, at, c.menuOnce(token, slug, at))
 }
 
-func (c *Client) storeKind(send sender, token, slug string, at Point) (Kind, error) {
+func (c *Client) storeKind(send sender, token, slug string, at Point, menu menuReader) (Kind, error) {
 	if k := c.knownKind(slug); k != "" {
 		return k, nil
 	}
-	k, _, err := c.searchStore(send, token, slug, "a", at, c.menuOnce(token, slug, at))
+	k, _, err := c.searchStore(send, token, slug, "a", at, menu)
 	return k, err
 }
 
@@ -324,14 +375,14 @@ func (c *Client) ItemsByID(ctx context.Context, token, slug string, ids []string
 	if err := checkStore(slug); err != nil {
 		return nil, err
 	}
-	send := c.operation(ctx)
-	kind, err := c.storeKind(send, token, slug, at)
+	send, menu := c.operation(ctx), c.menuOnce(token, slug, at)
+	kind, err := c.storeKind(send, token, slug, at, menu)
 	if err != nil {
 		return nil, err
 	}
 	byID := map[string]Item{}
 	if kind == KindRestaurant {
-		dishes, err := c.menu(send, token, slug, at)
+		dishes, err := menu(send)
 		if err != nil {
 			return nil, err
 		}

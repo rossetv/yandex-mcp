@@ -51,12 +51,12 @@ func DeliveryAddress(ctx context.Context, s Sessions, account string) (yandex.Ad
 }
 
 // View gives the person's basket at the store slug, or every basket when slug is "", each with its
-// bill. A store with no basket gives none.
-func View(ctx context.Context, s Sessions, account string, at yandex.Point, slug string) ([]Bill, error) {
+// bill. A store with no basket gives none. Of every basket, one that Yandex refuses to show is named in
+// refused beside the others.
+func View(ctx context.Context, s Sessions, account string, at yandex.Point, slug string) (out []Bill, refused []string, _ error) {
 	c := s.Client()
-	var out []Bill
 	read := func(ctx context.Context, token string) error {
-		out = nil
+		out, refused = nil, nil
 		slugs := []string{slug}
 		if slug == "" {
 			carts, err := c.Carts(ctx, token, at)
@@ -65,6 +65,10 @@ func View(ctx context.Context, s Sessions, account string, at yandex.Point, slug
 			}
 			slugs = slugs[:0]
 			for _, k := range carts {
+				if k.Unread {
+					refused = append(refused, k.Slug)
+					continue
+				}
 				slugs = append(slugs, k.Slug)
 			}
 		}
@@ -73,7 +77,7 @@ func View(ctx context.Context, s Sessions, account string, at yandex.Point, slug
 			if err != nil {
 				return err
 			}
-			if len(cart.Lines) == 0 {
+			if len(cart.Lines) == 0 && !cart.Combos {
 				continue
 			}
 			bill, err := Quote(ctx, c, token, at, cart)
@@ -86,13 +90,13 @@ func View(ctx context.Context, s Sessions, account string, at yandex.Point, slug
 	}
 	err := s.WithSession(ctx, account, read)
 	// A cookie no longer signed in can be answered with no basket and a success.
-	if err == nil && len(out) == 0 {
+	if err == nil && len(out) == 0 && len(refused) == 0 {
 		err = s.WithFreshSession(ctx, account, read)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
+	return out, refused, nil
 }
 
 // Emptied says whether one store's basket was emptied.
@@ -101,6 +105,8 @@ type Emptied struct {
 	Name    string `json:"store_name,omitempty"`
 	Emptied bool   `json:"emptied"`
 	Reason  string `json:"reason,omitempty"` // why not
+	// NoneSeen means no basket was seen at the store, so nothing was sent to it.
+	NoneSeen bool `json:"-"`
 }
 
 const (
@@ -152,7 +158,7 @@ func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, 
 		}
 		var refusal *yandex.StatusError
 		if errors.As(err, &refusal) {
-			e.Reason = "Yandex refused to show the basket at this store"
+			e.Reason, e.NoneSeen = "Yandex refused to show the basket at this store", true
 			return nil
 		}
 		if err != nil {
@@ -161,8 +167,8 @@ func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, 
 		if cart.StoreName != "" {
 			e.Name = cart.StoreName
 		}
-		if len(cart.Lines) == 0 {
-			e.Reason = noBasket
+		if len(cart.Lines) == 0 && !cart.Combos {
+			e.Reason, e.NoneSeen = noBasket, true
 			return nil
 		}
 		err = c.EmptyCart(ctx, token, at, e.Store)
@@ -175,7 +181,7 @@ func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, 
 			e.Reason = "the request could not be sent"
 		default:
 			left, readErr := c.Cart(ctx, token, at, e.Store)
-			e.Emptied = readErr == nil && len(left.Lines) == 0
+			e.Emptied = readErr == nil && len(left.Lines) == 0 && !left.Combos
 			switch {
 			case e.Emptied:
 				e.Reason = ""

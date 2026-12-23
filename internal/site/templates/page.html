@@ -6,7 +6,6 @@
 <meta name="color-scheme" content="light dark">
 <title>Yandex Eats for Claude</title>
 <link rel="stylesheet" href="/static/site.css">
-<script src="/static/browser.js" defer></script>
 </head>
 <body>
 <main class="screen">
@@ -44,11 +43,8 @@
 {{define "blocked"}}{{range .Blocked}}<p class="notice">Ordering at store {{.}} is on hold: an earlier order there may have gone through. Ask Claude to settle it with <code>resolve_order</code>.</p>
 {{end}}{{end}}
 
-{{define "screen"}}<input type="hidden" name="screen_width">
-<input type="hidden" name="screen_height">
-<input type="hidden" name="colour_depth">
-<input type="hidden" name="tz_offset">
-<input type="hidden" name="tz_name">{{end}}
+{{define "waiting"}}{{with .Waiting}}{{if .GivingUp}}<p class="notice"><b>An order at {{.Store}} is being given up.</b> Do not approve {{.Total}} in your banking app. Nothing else can be ordered until this is settled.</p>{{else}}<p class="notice"><b>An order at {{.Store}} is not yet paid.</b> If your banking app shows a prompt, approve {{.Total}} there, and don't open Yandex Eats' checkout meanwhile, as that could cancel the order. Nothing else can be ordered until it is paid or given up.</p>{{end}}
+{{end}}{{end}}
 
 {{define "linkform"}}
 <form method="post" action="/link" autocomplete="off">
@@ -56,7 +52,6 @@
 <input id="Session_id" name="Session_id" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
 <label for="sessionid2">sessionid2</label>
 <input id="sessionid2" name="sessionid2" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
-{{template "screen"}}
 <button class="btn p" type="submit">{{if eq .State "unlinked"}}Link account{{else}}Link again{{end}}</button>
 </form>
 {{end}}
@@ -64,7 +59,7 @@
 {{define "expired"}}
 <h1>Yandex account</h1>
 <p><span class="pill bad">Sign-in expired</span></p>
-{{template "blocked" .}}
+{{template "waiting" .}}{{template "blocked" .}}
 <p>Yandex ended this sign-in. Claude can't reach your carts until you link again. Your carts on Yandex are untouched.</p>
 {{template "steps" .}}
 {{template "linkform" .}}
@@ -95,8 +90,7 @@
 {{if .Ordering}}
 <section>
 <h2>Ordering</h2>
-{{with .Waiting}}{{if .GivingUp}}<p class="notice"><b>An order at {{.Store}} is being given up.</b> Do not approve {{.Total}} in your banking app. Nothing else can be ordered until this is settled.</p>{{else}}<p class="notice"><b>An order at {{.Store}} is not yet paid.</b> If your banking app shows a prompt, approve {{.Total}} there, and don't open Yandex Eats' checkout meanwhile, as that could cancel the order. Nothing else can be ordered until it is paid or given up.</p>{{end}}
-{{end}}{{template "blocked" .}}
+{{template "waiting" .}}{{template "blocked" .}}
 {{if .CheckHistory}}<p class="notice">Check your Yandex Eats order history before you turn ordering on: an earlier record on this server could not be read, so an order you made here before may have gone through.</p>{{end}}
 {{if .CardGone}}<p class="notice">The card you chose{{with .CardLabel}}, {{.}}{{end}} can&#39;t be used any more.</p>{{end}}
 {{if .Cards}}
@@ -111,7 +105,7 @@
 {{else if .NoCard}}<p class="cap">Your Yandex account has no card that can be used. Add one in Yandex Eats before Claude can order.</p>
 {{else}}
 {{if .CardLabel}}<p>Pay with: <b>{{.CardLabel}}</b></p>{{end}}
-{{if .CardsNeedBasket}}<p class="cap">Yandex Eats lists cards only while there is a basket. Add a basket to change the card.</p>{{end}}
+{{if .CardsNeedBasket}}<p class="cap">Yandex Eats lists cards only while there is a basket. Add a basket to {{if .CardLabel}}change the card{{else}}see your cards{{end}}.</p>{{end}}
 {{if .CardsError}}<p class="cap">Yandex Eats' saved cards can't be read right now.</p>{{end}}
 {{end}}
 
@@ -126,7 +120,7 @@
 <label for="limit">Limit for one order</label>
 <div class="row">
 <input id="limit" name="limit" inputmode="decimal" required autocomplete="off" value="{{.LimitValue}}" placeholder="10000">
-<input id="currency" name="currency" aria-label="Currency" required maxlength="3" size="4" autocomplete="off" autocapitalize="characters" value="{{.CurrencyValue}}" placeholder="KZT">
+<input id="currency" name="currency" aria-label="Currency" required maxlength="3" size="4" autocomplete="off" autocapitalize="characters" value="{{.CurrencyValue}}" placeholder="{{.CurrencyExample}}">
 </div>
 {{if not .Limit}}<p class="cap">No limit is set, so ordering is refused until you set one.</p>{{end}}
 <button class="btn" type="submit">Save limit</button>

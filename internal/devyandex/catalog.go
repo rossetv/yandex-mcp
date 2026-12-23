@@ -140,11 +140,19 @@ func (s *Server) search(c *call) (int, any) {
 			}
 			five = append(five, shown)
 		}
+		// The search calls a store that only delivers later available too.
+		from, to, delivery := "", s.closing().Format(time.RFC3339), deliveryText
+		if p.closed {
+			opens := s.opening()
+			from, to, delivery = opens.Format(time.RFC3339), "", "Tomorrow 09:00"
+		}
 		places = append(places, map[string]any{
-			"slug": p.slug, "title": p.name, "brand": map[string]any{"slug": p.brand}, "business": p.business, "available": !p.closed,
+			"slug": p.slug, "title": p.name, "brand": map[string]any{"slug": p.brand}, "business": p.business, "available": true,
 			"picture": map[string]any{"url": placePicture(p)}, "tags": []string{}, "price_category": "₸₸",
-			"delivery": map[string]any{"text": deliveryText}, "available_to": s.closing().Format(time.RFC3339),
-			"lower_meta": []any{map[string]any{"text": "4.7"}}, "chips": []any{},
+			"delivery": map[string]any{"text": delivery}, "available_from": from, "available_to": to,
+			"lower_meta": []any{
+				metaLine(delivery, ""), metaLine("4.7 (200)", "asset://rating_star"),
+			}, "chips": []any{},
 			"link":  map[string]any{"app": "eda.yandex://shop/" + p.slug, "web": p.webLink()},
 			"items": five,
 		})
@@ -156,10 +164,23 @@ func (s *Server) search(c *call) (int, any) {
 	}
 }
 
-// closing is the coming 23:00 by the Server's clock.
-func (s *Server) closing() time.Time {
+// metaLine is one of the facts under a found store's name; only the rating has the star.
+func metaLine(text, icon string) map[string]any {
+	payload := map[string]any{"text": map[string]any{"value": text}}
+	if icon != "" {
+		payload["icon"] = map[string]any{"icon": map[string]any{"url": icon}}
+	}
+	return map[string]any{"type": "info", "payload": payload}
+}
+
+// closing is the coming 23:00 by the Server's clock, and opening the coming 09:00.
+func (s *Server) closing() time.Time { return s.coming(23) }
+
+func (s *Server) opening() time.Time { return s.coming(9) }
+
+func (s *Server) coming(hour int) time.Time {
 	now := s.now()
-	t := time.Date(now.Year(), now.Month(), now.Day(), 23, 0, 0, 0, now.Location())
+	t := time.Date(now.Year(), now.Month(), now.Day(), hour, 0, 0, 0, now.Location())
 	if !t.After(now) {
 		t = t.AddDate(0, 0, 1)
 	}
@@ -284,7 +305,7 @@ func (s *Server) menu(c *call) (int, any) {
 		for _, g := range it.groups {
 			options := []any{}
 			for _, o := range g.options {
-				if !o.gone {
+				if !o.soldOut {
 					options = append(options, map[string]any{
 						"id": o.id, "name": o.name, "price": o.price, "decimalPrice": strconv.Itoa(o.price), "multiplier": o.max,
 					})

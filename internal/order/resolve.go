@@ -212,6 +212,7 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 	c := p.Preparer.Accounts.Client()
 	var waiting *yandex.AwaitingOrder
 	var found []candidate
+	var whole bool
 	saidOther, _ := ctx.Value(otherOrderKey{}).([]string)
 	// Sent once, the order can only have been made until the sending of it was over.
 	from := a.StartedAt.Add(-clockSlack)
@@ -220,7 +221,8 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 		if waiting, err = c.AwaitingPayment(ctx, token, a.Total.Currency); err != nil {
 			return err
 		}
-		history, _, err := c.History(ctx, token, "")
+		var history []yandex.Order
+		history, whole, err = historyBack(ctx, c, token, a.StartedAt, from, p.now())
 		if err != nil {
 			return err
 		}
@@ -231,11 +233,19 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 		found, others, err = mayBeIt(ctx, c, token, a, rec.Attempts, history, span{from, to}, saidOther)
 		return err
 	})
+	var unasked *unaskedError
 	switch {
 	case errors.Is(err, errOtherLogin):
 		return nil, p.otherLogin(a)
 	case errors.Is(err, accounts.ErrExpired) || errors.Is(err, accounts.ErrNotLinked):
 		return nil, err
+	// A robot check or too many calls is about the login, not about that order.
+	case errors.As(err, &unasked) && !yandex.HeldBack(err):
+		said := slices.DeleteFunc(slices.Clone(saidOther), func(nr string) bool { return yandex.CheckOrderNr(nr) != nil })
+		return nil, &Refusal{Verb: VerbResolve, Reason: "Yandex Eats lists order " + unasked.nr + ", which may be that order, and could not be asked about it",
+			Advice: "Try again shortly. If it keeps failing, ask the person to look at it in the Yandex Eats app. If it is that order, or you cannot tell, " +
+				"call resolve_order with ordered, which never sends anything. Only if the person, having looked, says that it is a different order, " +
+				"call resolve_order again with not_ordered, person_checked_app and other_order_numbers " + strings.Join(append(said, unasked.nr), ", ") + "."}
 	case err != nil:
 		return nil, &Refusal{Verb: VerbResolve, Reason: "Yandex Eats could not be asked about that order",
 			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
@@ -245,6 +255,10 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 			Advice: "Ask the person to pay or cancel it in the Yandex Eats app, then call resolve_order again."}
 	}
 	if len(found) == 0 {
+		if !whole {
+			return nil, &Refusal{Verb: VerbResolve, Reason: "Yandex Eats lists more orders since then than this server reads, so it cannot be told whether that order was made",
+				Advice: "It stays unclear. If the person finds that order, or cannot tell, call resolve_order with ordered, which never sends anything."}
+		}
 		return others, nil
 	}
 	whats := make([]string, len(found))
@@ -317,6 +331,38 @@ func madeAt(words string, sent time.Time, zone *time.Location) (when span, layou
 	return span{}, "", false
 }
 
+const (
+	// historyPages bounds the pages of the history read for one unclear order.
+	historyPages = 20
+	// yearClear is how old an attempt can be for a date that names no year still to place an order before it.
+	yearClear = 180 * 24 * time.Hour
+)
+
+// historyBack reads the history, newest first, to its end or to a page that ends farOff before from. whole
+// is false where historyPages were read and neither was reached.
+func historyBack(ctx context.Context, c *yandex.Client, token string, sent, from, now time.Time) (orders []yandex.Order, whole bool, err error) {
+	cursor := ""
+	for range historyPages {
+		page, next, err := c.History(ctx, token, cursor)
+		if err != nil {
+			return nil, false, err
+		}
+		orders = append(orders, page...)
+		if next == "" {
+			return orders, true, nil
+		}
+		// The last of a page, so that an old order listed out of turn does not end the reading.
+		if len(page) > 0 {
+			when, layout, timed := madeAt(page[len(page)-1].Date, sent, yandex.StoreZone(c.Host()))
+			if timed && when.to.Before(from.Add(-farOff)) && (strings.HasPrefix(layout, "2006") || now.Sub(sent) < yearClear) {
+				return orders, true, nil
+			}
+		}
+		cursor = next
+	}
+	return orders, false, nil
+}
+
 // noSuchOrder is Yandex saying that it has nothing to tell of an order, unlike a failure to ask.
 func noSuchOrder(err error) bool {
 	var status *yandex.StatusError
@@ -328,6 +374,16 @@ type candidate struct {
 	order yandex.Order
 	made  string
 }
+
+// unaskedError is a failure to ask about one order of the history.
+type unaskedError struct {
+	nr  string
+	err error
+}
+
+func (e *unaskedError) Error() string { return "order: asking about a listed order: " + e.err.Error() }
+
+func (e *unaskedError) Unwrap() error { return e.err }
 
 // mayBeIt gives each order of a history that no attempt holds and that may be a's: one made while a's
 // may have been; one made within farOff of that, from its store or for its total; or one of which too
@@ -349,7 +405,7 @@ func mayBeIt(ctx context.Context, c *yandex.Client, token string, a accounts.Att
 		if !timed && asks {
 			details, err := c.OrderDetails(ctx, token, o.Number)
 			if err != nil && !noSuchOrder(err) {
-				return nil, nil, err
+				return nil, nil, &unaskedError{o.Number, err}
 			}
 			when, layout, timed = madeAt(details.Date, a.StartedAt, zone)
 		}
@@ -371,7 +427,7 @@ func mayBeIt(ctx context.Context, c *yandex.Client, token string, a accounts.Att
 		}
 		t, err := c.Track(ctx, token, o.Number)
 		if err != nil && !noSuchOrder(err) {
-			return nil, nil, err
+			return nil, nil, &unaskedError{o.Number, err}
 		}
 		sameTotal := o.Total != nil && *o.Total == a.Total
 		switch {

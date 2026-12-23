@@ -66,6 +66,17 @@ func TestADishesChoicesAreChangedOnItsOwnLineAndOtherChoicesMakeAnotherLine(t *t
 	if c := changed.Results[0]; c.Result != shop.Changed || c.Line != res.Line || len(c.Options) != 1 || c.Options[0].Untrusted.Name != "Peanut" {
 		t.Errorf("%+v", c)
 	}
+	if was := changed.Results[0].OptionsBefore; len(was) != 2 || was[1].Option != "1321" || was[1].Untrusted.Name == "" {
+		t.Errorf("the choices it had: %+v", was)
+	}
+	if want := "Request 1: CHANGED, the line's choices are now those in options, and before were those in options_before, the line holds 1"; !strings.Contains(got.said, want) {
+		t.Errorf("said %q, want %q in it", got.said, want)
+	}
+	bare, said := ask[updateOut](t, r, "update_basket",
+		`{"store":"`+north+`","lines":[{"line":"`+res.Line+`","quantity":2}]}`)
+	if bare.Results[0].OptionsBefore != nil || strings.Contains(said.said, "options_before") {
+		t.Errorf("only the count changed: %q", said.said)
+	}
 	if len(changed.Basket.Lines) != 2 || changed.Basket.Total == nil || !strings.Contains(got.said, changed.Basket.Total.String()) {
 		t.Errorf("%q %+v", got.said, changed.Basket)
 	}
@@ -164,8 +175,8 @@ func TestAChangedOrRemovedLineSaysWhatItHeldBefore(t *testing.T) {
 		to, was int
 		said    string
 	}{
-		{1, 3, "CHANGED, the basket holds 1, before it held 3."},
-		{0, 1, "REMOVED, the basket holds 0, before it held 1."},
+		{1, 3, "CHANGED, the line holds 1, before it held 3."},
+		{0, 1, "REMOVED, the line holds 0, before it held 1."},
 	} {
 		out, got := ask[updateOut](t, r, "update_basket",
 			`{"store":"green_crate","lines":[{"line":"`+line+`","quantity":`+strconv.Itoa(step.to)+`}]}`)
@@ -173,4 +184,16 @@ func TestAChangedOrRemovedLineSaysWhatItHeldBefore(t *testing.T) {
 			t.Errorf("to %d: %q %s", step.to, got.said, got.raw)
 		}
 	}
+}
+
+func TestAnUnchangedLineWithAReasonPointsToIt(t *testing.T) {
+	t.Parallel()
+	said := outcomeSaid(0, lineResult{Result: shop.Unchanged, Untrusted: lineResultText{Reason: "why"}})
+	wantAll(t, said, "reason is under untrusted")
+}
+
+func TestAWeighedItemsCountIsSaidInGrams(t *testing.T) {
+	t.Parallel()
+	said := outcomeSaid(0, lineResult{Result: shop.Changed, Quantity: new(3), QuantityBefore: new(1), stepGrams: 500})
+	wantAll(t, said, "holds 1500 g (3 steps of 500 g)", "before it held 500 g")
 }

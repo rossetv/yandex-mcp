@@ -75,11 +75,11 @@ type group struct {
 }
 
 type option struct {
-	id            int64
-	name          string
-	price         int
-	max           int  // how many of this one option a person may take
-	soldOut, gone bool // sold out: listed but refused; gone: not on the menu either
+	id      int64
+	name    string
+	price   int
+	max     int  // how many of this one option a person may take
+	soldOut bool // off the menu, and refused in a cart
 }
 
 func (g *group) option(id int64) *option {

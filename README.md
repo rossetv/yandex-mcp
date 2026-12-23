@@ -24,7 +24,7 @@ It covers Kazakhstan. Other countries' Yandex Eats sites are [a setting](docs/ho
 | On claude.ai and your phone, or for several people | [Host it](docs/hosting.md) |
 | Only on your own computer | The four commands below |
 
-With [Go](https://go.dev/dl/) and [Claude Code](https://code.claude.com/docs) installed:
+On macOS or Linux (on Windows use WSL, as `link` would show the cookies there), with [Go](https://go.dev/dl/) and [Claude Code](https://code.claude.com/docs) installed:
 
 ```sh
 git clone https://github.com/rossetv/yandex-mcp.git && cd yandex-mcp
@@ -52,6 +52,8 @@ If your Yandex account has several addresses, `bin/yandex-mcp set address` lists
 | Fill a basket | `update_basket`, `view_baskets`, `clear_baskets` |
 | Follow orders | `order_history`, `track_order` |
 | Order, only [if you turn it on](docs/ordering.md) | `prepare_order`, `place_order`, `check_payment`, `resolve_order`, `set_order_limit` |
+
+Claude warns you of a price that changed since a basket line was first seen. A restart, linking again or changing the line's choices forgets that first price, so a change across any of these goes unsaid.
 
 ## More
 

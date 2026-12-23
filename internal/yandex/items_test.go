@@ -3,8 +3,13 @@ package yandex
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const storeCrate = "green_crate"
@@ -127,5 +132,58 @@ func TestStoreItemsByIDOfARestaurantComeFromItsMenu(t *testing.T) {
 	got, err = c.ItemsByID(context.Background(), storeToken, "paper_lantern_north", []string{"1001"}, storeAt)
 	if err != nil || got[0].Price.Amount != 77700 {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestALongListOfSearchesSlowsDownAfterTheTenth(t *testing.T) {
+	t.Parallel()
+	var sent atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == pathShopSearch:
+			sent.Add(1)
+			_, _ = io.WriteString(w, `{"blocks":[],"currency":{"code":"KZT"}}`)
+		case strings.HasPrefix(r.URL.Path, menuPrefix):
+			_, _ = io.WriteString(w, `{"payload":{"categories":[]}}`)
+		}
+		// The eleventh search is then a thousand seconds off.
+	}, WithPace(0.003, 1000), WithClock(func() time.Time { return time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC) }))
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	// A restaurant's searches read the menu once and send nothing more, so they are not slowed.
+	c.rememberKind("cafe", KindRestaurant)
+	menu := c.StoreSearch(ctx, storeToken, "cafe", storeAt)
+	for range 25 {
+		if _, _, err := menu("tea"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	search := c.StoreSearch(ctx, storeToken, "shop", storeAt)
+	for i := range 10 {
+		if _, _, err := search("tea"); err != nil {
+			t.Fatalf("search %d: %v", i+1, err)
+		}
+	}
+	_, _, err := search("tea")
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrNotSent) || sent.Load() != 10 {
+		t.Errorf("the eleventh: %v, %d sent", err, sent.Load())
+	}
+}
+
+func TestNamesThatStartWithOrHoldTheWordsWholeComeFirst(t *testing.T) {
+	t.Parallel()
+	named := func(names ...string) (items []Item) {
+		for _, n := range names {
+			items = append(items, Item{Name: n})
+		}
+		return items
+	}
+	got := nameFirst(named("Шоколад с молоком", "Крем", "Коктейль Молоко, 1 л", "Молокосодержащий напиток", "Печенье на молоке"), []string{"молоко"})
+	want := named("Коктейль Молоко, 1 л", "Молокосодержащий напиток", "Шоколад с молоком", "Крем", "Печенье на молоке")
+	if !reflect.DeepEqual(got, want) {
+		for _, it := range got {
+			t.Log(it.Name)
+		}
+		t.Error("wrong order")
 	}
 }

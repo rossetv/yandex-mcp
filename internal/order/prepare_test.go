@@ -3,6 +3,8 @@ package order
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -72,7 +74,7 @@ func TestPrepareRefuses(t *testing.T) {
 			l := yandex.Money{Amount: 1, Currency: "EUR"}
 			e.settings(func(s *accounts.Settings) { s.Limit = &l })
 		}, "limit is in EUR"},
-		"no address chosen among several": {func(e *env) { e.settings(func(s *accounts.Settings) { s.AddressID = "" }) }, "delivery address"},
+		"no address chosen among several": {func(e *env) { e.settings(func(s *accounts.Settings) { s.AddressID = "" }) }, "several are saved and none is chosen"},
 		"two cards and none chosen":       {func(e *env) { e.dev.SetCards(devyandex.SessionA, 2) }, "several saved cards"},
 		"no card":                         {func(e *env) { e.dev.SetCards(devyandex.SessionA, 0) }, "card"},
 		"sold out":                        {func(e *env) { e.dev.SellOut(noodles, tea) }, "item 1001"},
@@ -271,5 +273,66 @@ func TestAStoresNameInTheHistoryIsQuotedApart(t *testing.T) {
 	ref, ok := IsRefusal(err)
 	if !ok || !strings.Contains(ref.Quoted, "made-up words") || strings.Contains(err.Error(), "made-up words") {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestAnAgreementTooLongToShowIsSaidToBeCutAndHeldToItsEnd(t *testing.T) {
+	e := newEnv(t)
+	e.dev.SetCheckout(devyandex.Checkout{Agreement: true})
+	ending := func(end string) {
+		e.rewrite(checkoutPath, func(s string) string {
+			return strings.ReplaceAll(s, "made-up terms of sale", strings.Repeat("terms ", 100)+end)
+		})
+	}
+	ending("first")
+	q := e.quoted()
+	if got := strings.Join(q.Acknowledgments, "|"); !strings.Contains(got, cutNote) {
+		t.Fatalf("acknowledgments: %q", got)
+	}
+	ending("second")
+	if _, err := e.place(q); !errors.Is(err, ErrChanged) || e.posts() != 0 {
+		t.Fatalf("placed %d times, error %v", e.posts(), err)
+	}
+}
+
+func TestPrepareSaysWhetherAnAddressIsGoneOrNoneIsSaved(t *testing.T) {
+	for name, c := range map[string]struct {
+		arrange func(*env)
+		says    string
+	}{
+		"the chosen one is gone": {func(e *env) {
+			e.settings(func(s *accounts.Settings) { s.AddressID = "gone" })
+		}, "no longer in Yandex Eats"},
+		"none is saved": {func(e *env) { e.answer(addressesPath, 200, `[]`) }, "no delivery address is saved"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			c.arrange(e)
+			_, err := e.p.Prepare(ctx, person, noodles, false)
+			refused(t, err, c.says)
+		})
+	}
+}
+
+func TestPrepareDoesNotAskForMoreAtAStoreThatIsClosedToo(t *testing.T) {
+	// Which sum Yandex counts is not known: it can say only that the store is closed of goods that look short.
+	minimum := regexp.MustCompile(`\{"title":"Minimum order"[^}]*\},|"sum_to_min_order":\d+,`)
+	for name, counted := range map[string]bool{"Yandex says both": true, "Yandex says only closed": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.add(noodles, tea, 1)
+			e.dev.CloseStore(noodles)
+			if !counted {
+				e.on(func(w http.ResponseWriter, r *http.Request) bool {
+					rec := httptest.NewRecorder()
+					e.dev.ServeHTTP(rec, r)
+					w.WriteHeader(rec.Code)
+					_, _ = w.Write(minimum.ReplaceAll(rec.Body.Bytes(), nil))
+					return true
+				})
+			}
+			_, err := e.p.Prepare(ctx, person, noodles, false)
+			refused(t, err, "does not take this basket")
+		})
 	}
 }

@@ -128,9 +128,10 @@ func (c *Client) Checkout(ctx context.Context, token, slug string, addr Address)
 	}
 	co := Checkout{Phone: out.Meta.Phone, AvailableNow: out.AvailableNow, currency: out.Currency.Code, offers: out.Offers}
 	for _, a := range out.Agreements {
-		text := ""
+		text, whole := "", ""
 		for _, raw := range []json.RawMessage{a.Text, a.Title, a.Description, a.ErrorText} {
-			if text = agreementText(raw); text != "" {
+			whole = agreementText(raw)
+			if text = cleanWords(whole); text != "" {
 				break
 			}
 		}
@@ -138,7 +139,7 @@ func (c *Client) Checkout(ctx context.Context, token, slug string, addr Address)
 		if a.UID == "" || a.Required == nil || *a.Required && text == "" {
 			return Checkout{}, &shapeError{}
 		}
-		co.Agreements = append(co.Agreements, Agreement{ID: a.UID, Text: text, Required: *a.Required})
+		co.Agreements = append(co.Agreements, Agreement{ID: a.UID, Text: text, Required: *a.Required, Whole: whole})
 	}
 	cards := map[string]string{}
 	for _, o := range out.Offers {
@@ -241,10 +242,36 @@ func cardLabel(o wireOffer) string {
 	if label == "" {
 		label = "Card"
 	}
-	if !strings.Contains(label, o.Pay.Number) {
-		label += " " + o.Pay.Number
+	full := label
+	if !strings.Contains(full, o.Pay.Number) {
+		full += " " + o.Pay.Number
 	}
-	return cleanWords(label)
+	all := digits(full)
+	if len(all) <= 4 {
+		return cleanWords(full)
+	}
+	// Whatever Yandex sends, at most four digits are passed on: the number's last, none of the title's.
+	last := digits(o.Pay.Number)
+	if last == "" {
+		last = all
+	}
+	words := strings.Fields(strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return ' '
+		}
+		return r
+	}, label))
+	return cleanWords(strings.Join(append(words, last[max(len(last)-4, 0):]), " "))
+}
+
+// digits is the ASCII digits of a text, alone.
+func digits(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, s)
 }
 
 // agreementText reads a text given as a string or as an object with it in value or text.
@@ -260,7 +287,7 @@ func agreementText(raw json.RawMessage) string {
 			s = o.Text
 		}
 	}
-	return cleanWords(s)
+	return s
 }
 
 // checkoutAddress is the address as checkout and the order take it: all Yandex gave, with the two lists

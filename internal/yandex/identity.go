@@ -1,6 +1,7 @@
 package yandex
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"net/http"
@@ -18,7 +19,13 @@ type Identity struct {
 	// LoginKey is what Launch gave for this person; empty before it is known. Cookies, the client
 	// session and the pace are kept under it; a call without one keeps nothing.
 	LoginKey string
+	// LinkKey names who is linking, for a call made before the login is known, so that a robot check or
+	// a 429 it meets holds back that person alone. Nothing else is kept under it.
+	LinkKey string
 }
+
+// pauseKey is what a pause of the identity's calls is kept under.
+func (id Identity) pauseKey() string { return cmp.Or(id.LoginKey, id.LinkKey) }
 
 type identityKey struct{}
 
@@ -63,7 +70,7 @@ func (c *Client) identity(ctx context.Context) Identity {
 	// Without one, Go would send its own user agent.
 	if id.UserAgent == "" {
 		std := Standard()
-		std.DeviceID, std.LoginKey = id.DeviceID, id.LoginKey
+		std.DeviceID, std.LoginKey, std.LinkKey = id.DeviceID, id.LoginKey, id.LinkKey
 		id = std
 	}
 	if id.DeviceID == "" {
@@ -118,6 +125,8 @@ func setIfAny(h http.Header, name, value string) {
 // adds a cookie.
 func (c *Client) SetBrowserHeaders(ctx context.Context, h http.Header) {
 	c.setBrowser(h, c.identity(ctx), "image", "no-cors", "cross-site")
+	// A browser lists AVIF first; it is left out because a picture in it could not be decoded here.
+	h.Set("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
 }
 
 // A client session ends after an hour without a call, and in any case after six.

@@ -25,7 +25,7 @@ If your banking app shows a prompt, approve it there; Claude waits. If no prompt
 
 - While the order waits, Claude can order nothing else for you, at any store.
 - Don't open Yandex Eats' own checkout meanwhile: that could cancel the order.
-- If the payment fails, or is still unpaid after 15 minutes, the server cancels the order in Yandex Eats. When Claude next checks (you can ask it to), it says what happened. A failed payment can mean that your bank or card refused it, or that you did not approve it in time. The basket is not put back; Claude can fill it again.
+- If the payment fails, or is still unpaid after 15 minutes, the server cancels the order in Yandex Eats. It does not cancel one whose sending a restart cut off, since it cannot tell it from an order you made by hand: that order becomes unclear. When Claude next checks (you can ask it to), it says what happened. A failed payment can mean that your bank or card refused it, or that you did not approve it in time. The basket is not put back; Claude can fill it again.
 - If the payment cannot be read or the cancel cannot be confirmed, the order is unclear: look in the Yandex Eats app.
 - On your own computer the server runs only while Claude has it open, so an overdue order waits until it next starts.
 
@@ -36,6 +36,6 @@ If your banking app shows a prompt, approve it there; Claude waits. If no prompt
 - **Plus points** are never spent.
 - **Delivery** is the standard speed unless you ask for the faster one.
 - **Sold by weight:** your bank may hold more than the total in case the item weighs more, and the final price follows the real weight. The limit applies to the larger amount.
-- **What Yandex Eats asks you to accept** for an order, saying yes accepts too. Claude tells you first.
+- **What Yandex Eats asks you to accept** for an order, saying yes accepts too. Claude tells you first. Where it says a text is cut, read the whole of it at the checkout in Yandex Eats before you say yes.
 - **Cancelling and refunds** happen in Yandex Eats.
-- **Linking Yandex again** on your site turns ordering off. Turn it back on there.
+- **Linking Yandex again** on your site turns ordering off. Turn it back on there. On your own computer ordering follows `YANDEX_MCP_ORDERING` alone, also after `link`.

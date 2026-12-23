@@ -118,7 +118,7 @@ func (s *Server) SellOutOption(slug, itemID string, optionID int64) {
 	s.set(func() {
 		for _, g := range s.mustItem(slug, itemID).groups {
 			if o := g.option(optionID); o != nil {
-				o.gone, o.soldOut = true, true
+				o.soldOut = true
 				return
 			}
 		}

@@ -35,8 +35,6 @@ Requests for you carry the headers Yandex Eats' web app sends, and the name and 
 
 The server makes one device id for each Yandex login and keeps it when you link again, so Yandex Eats sees one device and not a new one each time.
 
-The site's one script, which it serves itself, also reads your screen size, colour depth and time zone. They are kept encrypted with your account and not sent to Yandex.
-
 The server still connects differently from a browser, so a careful check can tell them apart.
 
 ## Settings
@@ -68,4 +66,4 @@ All in `deploy/.env`. If one is wrong, the server stops and the log names it.
 | You still have the old key | Put it back. If anyone ordered in the meantime, check the Yandex Eats order history before ordering again. |
 | It is gone for good | Everyone links Yandex again. Nobody can turn ordering on until a day after the old records were last saved, because one may hold an order that went through. After that day, delete the old records, which the log names when the server starts. |
 
-A file named `<id>.json.unreadable` is a damaged record that was set aside. The server deletes it when it starts, 120 days or more after it was last saved.
+A file named `<id>.json.unreadable` is a damaged record that was set aside. The server deletes it when it starts, 120 days or more after it was last saved. Until then it still holds the sealed cookies, and unlinking does not remove it.

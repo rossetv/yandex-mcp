@@ -4,6 +4,7 @@ package order
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
 	"errors"
 	"slices"
@@ -102,7 +103,9 @@ func termsOf(cart yandex.Cart, o yandex.Offer, a yandex.Address) terms {
 	slices.SortFunc(t.LineTotals, func(x, y yandex.Money) int { return int(x.Amount - y.Amount) })
 	for _, g := range o.Agreements {
 		if g.Required {
-			t.Agreements = append(t.Agreements, g.ID+"\x00"+g.Text)
+			// The whole text, as Text is cut and may not show a change.
+			whole := sha256.Sum256([]byte(g.Whole))
+			t.Agreements = append(t.Agreements, g.ID+"\x00"+g.Text+"\x00"+string(whole[:]))
 		}
 	}
 	slices.Sort(t.Agreements)

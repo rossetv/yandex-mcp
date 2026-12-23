@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/shop"
@@ -100,11 +101,17 @@ type Preparer struct {
 // address is where the person's orders go: the one chosen, or the only saved one.
 func (p *Preparer) address(ctx context.Context, account string) (yandex.Address, error) {
 	addr, err := shop.DeliveryAddress(ctx, p.Accounts, account)
-	if errors.Is(err, shop.ErrChooseAddress) || errors.Is(err, shop.ErrNoAddress) {
-		return yandex.Address{}, &Refusal{Reason: "no delivery address is chosen, or none is saved", Setting: SettingAddress,
-			Advice: "Ask the person to choose one on the linking site, then prepare the order again."}
+	why, advice := "", "Ask the person to choose one on the linking site, then prepare the order again."
+	switch {
+	case errors.Is(err, shop.ErrNoAddress):
+		why = "no delivery address is saved on the Yandex account"
+		advice = "Ask the person to add one in Yandex Eats and choose it on the linking site, then prepare the order again."
+	case errors.Is(err, shop.ErrChooseAddress):
+		why = "the address chosen for deliveries is no longer in Yandex Eats, or several are saved and none is chosen"
+	default:
+		return addr, err
 	}
-	return addr, err
+	return yandex.Address{}, &Refusal{Reason: why, Setting: SettingAddress, Advice: advice}
 }
 
 // build prices the basket at the store as Yandex's checkout does, or refuses when it cannot be
@@ -174,7 +181,7 @@ func (p *Preparer) build(ctx context.Context, token, account, store string, spee
 	}
 	if len(cart.Violations) > 0 {
 		// Which sum Yandex counts towards a minimum is not known, so the amount missing alone refuses nothing.
-		if s := bill.BelowMinimum(); s != "" {
+		if s := bill.BelowMinimum(); s != "" && cart.UnderMinimum && len(cart.Violations) == 1 {
 			return Quote{}, &Refusal{Reason: s, Quoted: strings.Join(cart.Violations, "; "),
 				Advice: "Tell the person, and ask what they want to add."}
 		}
@@ -213,10 +220,28 @@ func (p *Preparer) build(ctx context.Context, token, account, store string, spee
 	for _, a := range offer.Agreements {
 		if a.Required {
 			q.Acknowledgments = append(q.Acknowledgments, a.Text)
+			// Apart from the text, which an answer may cut again.
+			if cut(a) {
+				q.Acknowledgments = append(q.Acknowledgments, cutNote)
+			}
 		}
 	}
 	q.Offer, q.Total, q.terms = offer, offer.Total, termsOf(cart, offer, addr)
 	return q, nil
+}
+
+const cutNote = "The text before this is too long to show and is cut: read the whole of it at the checkout in the " +
+	"Yandex Eats app before saying yes."
+
+// cut reports whether the agreement's Text holds less than all that is to be accepted.
+func cut(a yandex.Agreement) bool {
+	whole := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.TrimFunc(a.Whole, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }))
+	return a.Text != whole
 }
 
 func offerRefusal(err error) error {

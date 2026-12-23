@@ -117,9 +117,10 @@ func (v *orderView) note(problem string) {
 	v.Problem = strings.TrimSpace(v.Problem + " " + problem)
 }
 
-// live adds what Yandex Eats tracks of an order.
-func (v *orderView) live(host string, t yandex.Tracking) {
-	v.OnItsWay = t.Status != "delivered" && t.Status != "cancelled"
+// live adds what Yandex Eats tracks of an order, which listed says its list has too.
+func (v *orderView) live(host string, listed bool, t yandex.Tracking) {
+	// The status words are guesses, so a list that follows no tracking of the order is believed over them.
+	v.OnItsWay = (!listed || v.OnItsWay) && t.Status != "delivered" && t.Status != "cancelled"
 	v.Link = orderLink(host, t.Number)
 	v.Untrusted.Arrival, v.Untrusted.Words = shortened(t.Arrival), shortened(t.Words)
 	if v.Untrusted.Status == "" {
@@ -154,6 +155,7 @@ func addLive(ctx context.Context, c *Call, token string, orders []orderView) err
 			continue
 		}
 		if read == maxLive {
+			v.OnItsWay = false
 			v.note(pastLive)
 			continue
 		}
@@ -163,10 +165,12 @@ func addLive(ctx context.Context, c *Call, token string, orders []orderView) err
 		case errors.Is(err, yandex.ErrUnauthorized), errors.Is(err, yandex.ErrSignedOut):
 			return err
 		case untracked(err):
+			v.OnItsWay = false
 		case err != nil:
+			v.OnItsWay = false
 			v.note(noLiveStatus)
 		default:
-			v.live(c.d.Host, t)
+			v.live(c.d.Host, true, t)
 		}
 	}
 	return nil
@@ -265,7 +269,11 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 		older = " There may be older orders: pass next_cursor as cursor for them."
 	}
 	if len(out.Orders) == 0 {
-		return out, "No orders are listed. " + thinList + older, nil
+		none := "No older orders are listed. "
+		if in.Cursor == "" {
+			none = "Yandex Eats lists no orders for this account. "
+		}
+		return out, none + thinList + older, nil
 	}
 	return out, fmt.Sprintf("%d order(s), newest first. The list names what was in an order but gives no quantities: track_order with a number gives its lines.", len(out.Orders)) +
 		older + countNote(out.Orders), nil
@@ -344,11 +352,15 @@ func oneOrder(ctx context.Context, c *Call, token, number string, newest []yande
 	t, err := client.Track(ctx, token, number)
 	switch {
 	case err == nil:
-		v.live(c.d.Host, t)
-	case !untracked(err):
+		v.live(c.d.Host, i >= 0, t)
+	case signInRefused(err) || ctx.Err() != nil || i < 0 && !untracked(err):
 		return v, err
 	case i >= 0:
+		// The list's facts stand without the live state.
 		v.OnItsWay = false
+		if !untracked(err) {
+			v.note(noLiveStatus)
+		}
 	}
 	// An order the list or the tracking has told of stands without its details.
 	known := err == nil || i >= 0
@@ -376,6 +388,9 @@ func oneOrder(ctx context.Context, c *Call, token, number string, newest []yande
 	}
 	for _, row := range d.Lines {
 		v.Untrusted.Rows = append(v.Untrusted.Rows, shortened(row))
+	}
+	if i < 0 && known {
+		v.note("The total is not shown: the order is not in the newest orders of Yandex Eats' list.")
 	}
 	if !known {
 		v.note("Yandex Eats is not tracking it, so it is not on its way; its status is not in the newest orders.")

@@ -43,6 +43,7 @@ type Store struct {
 	Kind         Kind   `json:"kind"`
 	Brand        string `json:"brand,omitempty"`
 	Open         *bool  `json:"open,omitempty"` // nil when Yandex does not say
+	OpensAt      string `json:"opens_at,omitempty"`
 	ClosesAt     string `json:"closes_at,omitempty"`
 	DeliveryText string `json:"delivery,omitempty"`
 	Rating       string `json:"rating,omitempty"`
@@ -171,6 +172,10 @@ type Cart struct {
 	Total      Money      `json:"total"`    // Yandex's own
 	MinOrder   Money      `json:"min_order"`
 	Violations []string   `json:"violations,omitempty"`
+	// Combos says the basket holds a combo, which is no line here and whose price is among the charges.
+	Combos bool `json:"combos,omitempty"`
+	// UnderMinimum says Yandex counts the goods short of the store's minimum order.
+	UnderMinimum bool `json:"under_minimum,omitempty"`
 	// PricesUpdated is Yandex's own word that prices in this basket have been updated.
 	PricesUpdated bool `json:"prices_updated,omitempty"`
 }
@@ -188,6 +193,8 @@ type Agreement struct {
 	ID       string `json:"id"`
 	Text     string `json:"text"`
 	Required bool   `json:"required"`
+	// Whole is the text uncut, so that a change past what Text holds is still seen.
+	Whole string `json:"-"`
 }
 
 // Offer is one checkout offer: a way to pay together with a delivery speed.

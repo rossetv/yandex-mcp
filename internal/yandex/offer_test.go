@@ -72,7 +72,8 @@ func TestCheckoutAsksForTheStoreAndAddressAndReadsTheAnswer(t *testing.T) {
 		o.EtaMin != 35 || o.EtaMax != 45 || !o.LeaveAtDoorVisible || o.Promo || o.RequestID != "cart.a" || o.Phone != co.Phone {
 		t.Errorf("offer = %+v", o)
 	}
-	want := []Agreement{{ID: "terms", Text: "Accept the made-up terms", Required: true}, {ID: "news", Text: "Send me news"}}
+	want := []Agreement{{ID: "terms", Text: "Accept the made-up terms", Required: true, Whole: "Accept the made-up terms"},
+		{ID: "news", Text: "Send me news", Whole: "Send me news"}}
 	if !slices.Equal(o.Agreements, want) {
 		t.Errorf("agreements = %+v", o.Agreements)
 	}
@@ -176,5 +177,36 @@ func TestACheckoutWithAnAgreementThatCannotBeShownIsAnError(t *testing.T) {
 	body := strings.Replace(checkoutJSON(), `,"text":"Accept the made-up terms"`, ``, 1)
 	if co, err := testClient(t, answer(200, body)).Checkout(context.Background(), offerToken, "made_up_shop", madeUpAddress); err == nil {
 		t.Errorf("gave %+v", co.Agreements)
+	}
+}
+
+func TestALongAgreementIsKeptWholeBesideTheCutText(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("made up ", 60) + "the end"
+	body := strings.Replace(checkoutJSON(offerJSON("a", "card-1", "delivery", "4000.00", "")), "Accept the made-up terms", long, 1)
+	got := checkoutOf(t, body).Agreements[0]
+	if got.Whole != long || got.Text != cleanWords(long) || got.Text == long {
+		t.Errorf("text %q, whole %q", got.Text, got.Whole)
+	}
+	if b, err := json.Marshal(got); err != nil || strings.Contains(string(b), "the end") {
+		t.Errorf("the uncut text is written out: %s %v", b, err)
+	}
+}
+
+func TestACardsLabelHoldsAtMostItsLastFourDigits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ title, number, want string }{
+		{"Visa", "•• 0000", "Visa •• 0000"},
+		{"Visa •• 0000", "•• 0000", "Visa •• 0000"},
+		{"Visa", "1111222233334444", "Visa 4444"},
+		{"Visa 1111 22** **** 4444", "111122******4444", "Visa ** **** 4444"},
+		{"Card 1111222233334444", "", "Card 4444"},
+		{"", "", "Card"},
+	} {
+		var o wireOffer
+		o.Pay.Title, o.Pay.Number = c.title, c.number
+		if got := cardLabel(o); got != c.want {
+			t.Errorf("%q %q: %q, want %q", c.title, c.number, got, c.want)
+		}
 	}
 }

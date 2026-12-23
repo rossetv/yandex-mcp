@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"syscall"
@@ -21,13 +22,9 @@ func TestLinkingGivesYandexTheBrowserThePersonUses(t *testing.T) {
 	g.visit(t, alex, "/")
 	const agent = "Mozilla/5.0 (X11; Linux x86_64) Made-up/1.0"
 	form := cookies(" "+devyandex.SessionA+" ", "two")
-	form.Set("screen_width", "2560")
-	form.Set("screen_height", "1440")
-	form.Set("colour_depth", "24")
-	form.Set("tz_offset", "-300")
 	wantNotice(t, g.serve(t, alex, postRequest("/link", form, http.Header{"User-Agent": {agent}})), "linked")
 	b := g.record(t, alexID).Browser
-	if b == nil || b.UserAgent != agent || b.ScreenWidth != 2560 || b.ScreenHeight != 1440 || b.TimeZoneOffset != -300 {
+	if b == nil || b.UserAgent != agent {
 		t.Errorf("recorded %+v", b)
 	}
 }
@@ -264,3 +261,38 @@ func TestAYandexFailureWhileChoosingIsLoggedInFixedWords(t *testing.T) {
 	wantNotice(t, g.post(t, alex, "/address", url.Values{"address_id": {"102"}}), "yandex_failed")
 	has(t, g.log.String(), true, "yandex answered 502")
 }
+
+func TestOpeningThePageRecordsTheBrowserAsItIsNow(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, false)
+	g.visit(t, alex, "/")
+	agent := func(version string) http.Header {
+		return http.Header{"User-Agent": {"Mozilla/5.0 (X11; Linux x86_64) Made-up/" + version}}
+	}
+	wantNotice(t, g.serve(t, alex, postRequest("/link", cookies(devyandex.SessionA, "x"), agent("1.0"))), "linked")
+	open := func() *http.Request {
+		req := httptest.NewRequest("GET", origin+"/", nil)
+		req.Header = agent("2.0")
+		return req
+	}
+	g.serve(t, alex, open())
+	if b := g.record(t, alexID).Browser; b == nil || b.UserAgent != agent("2.0").Get("User-Agent") {
+		t.Errorf("recorded %+v", b)
+	}
+
+	// A record that cannot be written costs only the log a line.
+	const path = "/data/accounts/idalex.json"
+	g.site.choices = unrecorded{g.link.Sessions, &fs.PathError{Op: "open", Path: path, Err: syscall.ENOSPC}}
+	if w := g.serve(t, alex, open()); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Unlink Yandex account") {
+		t.Errorf("status %d\n%s", w.Code, w.Body)
+	}
+	has(t, g.log.String(), true, "no space left")
+	has(t, g.log.String(), false, path)
+}
+
+type unrecorded struct {
+	*accounts.Sessions
+	err error
+}
+
+func (u unrecorded) RefreshBrowser(string, accounts.Browser) error { return u.err }

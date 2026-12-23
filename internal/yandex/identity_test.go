@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -55,7 +56,7 @@ func TestAPictureRequestCarriesTheBrowserAndNoCookie(t *testing.T) {
 	h := http.Header{}
 	c.SetBrowserHeaders(WithIdentity(context.Background(), Identity{UserAgent: "Mozilla/5.0 (made up)"}), h)
 	if h.Get("User-Agent") != "Mozilla/5.0 (made up)" || h.Get("Referer") != "https://"+testHost+"/" ||
-		h.Get("Sec-Fetch-Dest") != "image" || h.Get("Cookie") != "" || h.Get("X-Device-Id") != "" {
+		h.Get("Sec-Fetch-Dest") != "image" || !strings.HasPrefix(h.Get("Accept"), "image/webp,") || strings.Contains(h.Get("Accept"), "avif") || h.Get("Cookie") != "" || h.Get("X-Device-Id") != "" {
 		t.Fatalf("%v", h)
 	}
 }

@@ -227,12 +227,8 @@ func TestAFirstVisitShowsTheStepsForTheConfiguredSiteAndTwoUnrememberedFields(t 
 		"<b>eda.yandex.example</b>", "https://eda.yandex.example</b>", "Link account",
 		`<input id="Session_id" name="Session_id" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">`,
 		`<input id="sessionid2" name="sessionid2" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">`)
-	for _, name := range []string{"screen_width", "screen_height", "colour_depth", "tz_offset", "tz_name"} {
-		has(t, body, true, `<input type="hidden" name="`+name+`">`)
-	}
-	if strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script src="/static/browser.js" defer></script>`) {
-		t.Error("the page holds another script than its own file")
-	}
+	// The page runs no script, and its policy allows none.
+	has(t, body, false, "<script", `type="hidden"`)
 }
 
 func TestARequestWithoutAProofForTheSiteShowsAndChangesNothing(t *testing.T) {
@@ -291,20 +287,12 @@ func TestEveryAnswerIsNotCachedAndCarriesThePolicy(t *testing.T) {
 	g := newRig(t, false)
 	for _, w := range []*httptest.ResponseRecorder{g.get(t, alex, "/"), g.get(t, "", "/")} {
 		h := w.Header()
-		policy := h.Get("Content-Security-Policy")
+		// The whole of it: default-src does not cover where a form may be sent, so a lost part goes unnoticed.
+		const policy = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 		if h.Get("Cache-Control") != "no-store" || h.Get("X-Frame-Options") != "DENY" || h.Get("Referrer-Policy") != "no-referrer" ||
-			!strings.Contains(policy, "default-src 'none'") || !strings.Contains(policy, "script-src 'self';") || strings.Contains(policy, "unsafe-") {
+			h.Get("Content-Security-Policy") != policy {
 			t.Errorf("headers %v", h)
 		}
-	}
-}
-
-// The answers forbid sniffing, so a browser runs the script only when it is served as one.
-func TestTheScriptIsServedAsAScript(t *testing.T) {
-	t.Parallel()
-	w := newRig(t, false).get(t, alex, "/static/browser.js")
-	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), "javascript") {
-		t.Errorf("status %d, type %q", w.Code, w.Header().Get("Content-Type"))
 	}
 }
 
@@ -558,4 +546,55 @@ func TestCardsNotReadForWantOfAnAddressAreNotCalledUnreadable(t *testing.T) {
 
 	g.cardErr = shop.ErrNoAddress
 	has(t, g.visit(t, alex, "/"), false, "saved cards can't be read", "Choose a delivery address first")
+}
+
+// Chrome reports a feature it does not know in its console.
+func TestThePermissionsPolicyNamesNoFeatureABrowserDoesNotKnow(t *testing.T) {
+	t.Parallel()
+	got := newRig(t, false).get(t, alex, "/").Header().Get("Permissions-Policy")
+	if strings.Contains(got, "interest-cohort") || !strings.Contains(got, "payment=()") {
+		t.Errorf("policy %q", got)
+	}
+}
+
+func TestAnExpiredSignInStillTellsOfTheOrderThatWaitsForTheBank(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.edit(t, func(r *accounts.Record) {
+		r.State, r.Session = accounts.Expired, nil
+		r.Attempts = []accounts.Attempt{{Key: "k", Store: "s1", StoreName: "Example Market", State: accounts.AttemptWaiting, OrderNr: "n",
+			Total: yandex.Money{Amount: 500000, Currency: "KZT"}}}
+	})
+	has(t, g.visit(t, alex, "/"), true, "Sign-in expired", "An order at Example Market is not yet paid.</b>", "approve 5,000 KZT there")
+}
+
+// The address outlives the wait, so after it is paid the listed cards would still stand beside the notice.
+func TestTheNoticeOfAnAwaitedPaymentComesOnlyFromReadingTheCards(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	const said = "waits for its payment"
+	has(t, g.visit(t, alex, "/?notice=order_awaits"), false, said)
+	g.cardErr = shop.ErrOrderAwaits
+	if body := g.after(t, "/card", url.Values{"card_id": {"c1"}}); strings.Count(body, said) != 1 {
+		t.Errorf("said %d times\n%s", strings.Count(body, said), body)
+	}
+}
+
+func TestTheCurrencyExamplesAreTheHostsOwn(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	for host, want := range map[string]string{"eda.yandex.kz": "KZT", "eda.yandex.ru": "RUB", "eats.yandex.com": "AMD"} {
+		g.site.cfg.Host = host
+		has(t, g.visit(t, alex, "/"), true, `placeholder="`+want+`"`)
+		has(t, g.after(t, "/limit", url.Values{"limit": {"9"}, "currency": {"EURO"}}), true, "such as "+want+", and")
+	}
+}
+
+func TestWithNoBasketAndNoSavedCardThePageDoesNotSpeakOfChangingOne(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.cardErr = accounts.ErrNeedBasket
+	body := g.visit(t, alex, "/")
+	has(t, body, true, "Add a basket to see your cards")
+	has(t, body, false, "change the card", "Pay with")
 }

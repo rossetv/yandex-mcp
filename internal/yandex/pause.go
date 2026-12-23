@@ -43,6 +43,11 @@ type pause struct {
 func (c *Client) hold(loginKey string, d time.Duration, why error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for key, p := range c.pauses {
+		if !c.now().Before(p.until) {
+			delete(c.pauses, key)
+		}
+	}
 	if until := c.now().Add(d); until.After(c.pauses[loginKey].until) {
 		c.pauses[loginKey] = pause{until, why}
 	}
@@ -57,6 +62,9 @@ func (c *Client) held(loginKey string) error {
 	}
 	return nil
 }
+
+// Held reports whether calls of the login are held back just now.
+func (c *Client) Held(loginKey string) bool { return c.held(loginKey) != nil }
 
 // retryAfter is how long a 429 asks to wait, in seconds or as a date.
 func (c *Client) retryAfter(h http.Header) time.Duration {

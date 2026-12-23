@@ -124,3 +124,17 @@ func TestAPauseThatStartsMidwayDoesNotSayTheChangeWasNeverSent(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestAnEndedPauseIsDroppedWhenAnotherBegins(t *testing.T) {
+	t.Parallel()
+	c, f := newPauseFake(t)
+	f.mode = "captcha"
+	_ = c.do(as("a"), layout, nil)
+	f.now = f.now.Add(time.Minute)
+	_ = c.do(as("b"), layout, nil)
+	f.now = f.now.Add(captchaPause - time.Minute)
+	_ = c.do(as("c"), layout, nil)
+	if _, ok := c.pauses["a"]; ok || len(c.pauses) != 2 || !c.Held("b") {
+		t.Errorf("kept %d pauses, a=%v", len(c.pauses), ok)
+	}
+}

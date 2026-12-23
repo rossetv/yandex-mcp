@@ -33,6 +33,8 @@ type CartSummary struct {
 	CartID string `json:"id"`
 	Lines  int    `json:"lines"` // what the person ordered, without what the store adds by itself
 	Cost   Money  `json:"cost"`
+	// Unread means Yandex refused to show this basket, so Lines is not known.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // cartText is a value Yandex writes as a string in one place and as a number in another.
@@ -92,7 +94,9 @@ type cartWire struct {
 	} `json:"place"`
 	Items         []cartLineWire `json:"items"`
 	PricesUpdated bool           `json:"is_prices_updated"`
-	Charges       []struct {
+	// A combo's shape was not recorded.
+	Combos  json.RawMessage `json:"combos"`
+	Charges []struct {
 		Title string `json:"title"`
 		Cost  string `json:"cost"`
 		Type  string `json:"type"`
@@ -106,8 +110,9 @@ type cartWire struct {
 	Discount     cartText `json:"decimal_discount"`
 	Total        cartText `json:"decimal_total"`
 	Requirements struct {
-		MinOrder cartText `json:"min_order_cost"`
-		Violated []struct {
+		MinOrder   cartText `json:"min_order_cost"`
+		ToMinOrder cartText `json:"sum_to_min_order"`
+		Violated   []struct {
 			Title   string `json:"title"`
 			Message string `json:"violation_message"`
 		} `json:"violated_constraints"`
@@ -222,12 +227,19 @@ func (c *Client) Carts(ctx context.Context, token string, at Point) ([]CartSumma
 		if err != nil {
 			return nil, &shapeError{}
 		}
+		one := CartSummary{Slug: e.Slug, Name: e.Name, Kind: cartKind(e.Business), CartID: string(e.CartID), Cost: money}
 		full, err := fullCart(send, token, at, e.Slug)
-		if err != nil {
+		var refusal *StatusError
+		switch {
+		case err == nil:
+			one.Lines = len(full.Items)
+		// One store's refusal is not to hide the other baskets.
+		case errors.As(err, &refusal):
+			one.Unread = true
+		default:
 			return nil, err
 		}
-		out = append(out, CartSummary{Slug: e.Slug, Name: e.Name, Kind: cartKind(e.Business),
-			CartID: string(e.CartID), Lines: len(full.Items), Cost: money})
+		out = append(out, one)
 	}
 	return out, nil
 }
@@ -251,15 +263,20 @@ func cartKind(business string) Kind {
 	return KindShop
 }
 
+func (w *cartWire) hasCombos() bool {
+	var combos []json.RawMessage
+	return json.Unmarshal(w.Combos, &combos) == nil && len(combos) > 0
+}
+
 // readCart turns Yandex's basket at slug into a Cart.
 func readCart(slug string, w *cartWire) (Cart, error) {
 	currency := w.Country.Currency.Code
 	out := Cart{ID: string(w.ID), Revision: string(w.Revision), Slug: slug, Kind: cartKind(w.Place.Business),
 		Brand: w.Place.Brand, StoreName: w.Place.Name, Currency: currency, Lines: []CartLine{},
-		PricesUpdated: w.PricesUpdated}
+		PricesUpdated: w.PricesUpdated, Combos: w.hasCombos()}
 	zero := Money{Currency: currency}
 	out.Subtotal, out.Delivery, out.Discount, out.Total, out.MinOrder = zero, zero, zero, zero, zero
-	if len(w.Items) == 0 {
+	if len(w.Items) == 0 && !out.Combos {
 		return out, nil
 	}
 	// Without the kind of store there is no telling which of a line's two ids is the item's.
@@ -287,6 +304,8 @@ func readCart(slug string, w *cartWire) (Cart, error) {
 	}
 	out.Total = money(w.Total)
 	out.Delivery, out.Discount, out.MinOrder = orZero(w.Delivery), orZero(w.Discount), orZero(w.Requirements.MinOrder)
+	short, err := ParseMoney(w.Requirements.ToMinOrder, currency)
+	out.UnderMinimum = err == nil && short.Amount > 0
 	delivery := -1
 	for _, x := range w.Charges {
 		// A charge that cannot be read is left to the rest that is not itemised.
@@ -355,8 +374,12 @@ func readCart(slug string, w *cartWire) (Cart, error) {
 	for _, x := range out.Charges {
 		rest -= x.Amount.Amount
 	}
-	if rest != 0 {
-		out.Charges = append(out.Charges, Charge{Title: "Not itemised by Yandex", Amount: Money{rest, currency}, Kind: ChargeOther})
+	left := "Not itemised by Yandex"
+	if out.Combos {
+		left = "Includes a combo this server cannot show"
+	}
+	if rest != 0 || out.Combos {
+		out.Charges = append(out.Charges, Charge{Title: left, Amount: Money{rest, currency}, Kind: ChargeOther})
 	}
 	return out, nil
 }
@@ -512,7 +535,7 @@ func (c *Client) EmptyCart(ctx context.Context, token string, at Point, slug str
 	if err != nil {
 		return sentAlready(err)
 	}
-	if len(left.Items) > 0 {
+	if len(left.Items) > 0 || left.hasCombos() {
 		return ErrNotEmptied
 	}
 	return nil

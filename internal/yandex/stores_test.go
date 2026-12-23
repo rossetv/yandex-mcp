@@ -3,6 +3,7 @@ package yandex
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -87,7 +88,7 @@ func TestStoreSearchAcrossStoresGivesThemWithTheirItems(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	for _, m := range got {
-		if m.Kind != KindShop || m.Open == nil || m.ClosesAt == "" || m.Rating == "" || m.Link == "" ||
+		if m.Kind != KindShop || m.Open == nil || m.ClosesAt == "" || m.Rating != "4.7 (200)" || m.Link == "" ||
 			len(m.Items) != 1 || m.Items[0].Price.Amount == 0 || m.Items[0].Price.Currency != "KZT" || m.Items[0].InStock == nil {
 			t.Errorf("%+v", m)
 		}
@@ -112,7 +113,8 @@ func TestStoreSearchReadsExactPricesAndSkipsWhatItCannotRead(t *testing.T) {
 	c := storeAnswers(t, map[string]string{pathTextSearch: `{"currency":{"code":"KZT"},"blocks":[{"type":"filters","payload":{}},{"type":"places","payload":[
 		null, {"slug":"odd","title":7,"business":"shop"},
 		{"slug":"lavka_x","title":"L","business":"shop"}, {"slug":"dark","title":"D","business":"store"},
-		{"slug":"corner","title":"Corner","brand":{"slug":"corner"},"business":"shop","link":{"web":"//elsewhere.example.com/x"},"items":[
+		{"slug":"corner","title":"Corner","brand":{"slug":"corner"},"business":"shop","link":{"web":"//elsewhere.example.com/x"},
+		"lower_meta":[null,"odd",{"type":"info","payload":{"text":{"value":"35 – 45 min"}}}],"items":[
 			{"public_id":"p1","title":"Tea","price":"500 ₸","decimal_price":"500.50","decimal_old_price":"600","in_stock":100,
 			 "gallery":[{"url":"asset://star"},{"url":"/images/1/ab-{w}x{h}.jpeg"}]},
 			{"public_id":"p2","title":"No price","decimal_price":null},
@@ -122,6 +124,9 @@ func TestStoreSearchReadsExactPricesAndSkipsWhatItCannotRead(t *testing.T) {
 	if err != nil || len(got) != 1 || len(got[0].Items) != 1 {
 		t.Fatalf("%+v %v", got, err)
 	}
+	if got[0].Rating != "" {
+		t.Errorf("rating %q, though no line has the star", got[0].Rating)
+	}
 	it := got[0].Items[0]
 	if it.ID != "p1" || it.Price != (Money{50050, "KZT"}) || it.OldPrice == nil || *it.OldPrice != (Money{60000, "KZT"}) ||
 		*it.InStock != 100 || it.ImageURL != "https://eda.yandex/images/1/ab-600x600.jpeg" {
@@ -129,6 +134,17 @@ func TestStoreSearchReadsExactPricesAndSkipsWhatItCannotRead(t *testing.T) {
 	}
 	if got[0].Link != "https://"+testHost+"/retail/corner?placeSlug=corner" {
 		t.Errorf("link %q", got[0].Link)
+	}
+}
+
+func TestStoreSearchGivesALinkWithItsWordsEncoded(t *testing.T) {
+	t.Parallel()
+	c := storeAnswers(t, map[string]string{pathTextSearch: `{"blocks":[{"type":"places","payload":[
+		{"slug":"corner","title":"C","business":"shop","link":{"web":"/retail/corner?placeSlug=corner&q=чай лист&r=%20x"}}]}]}`})
+	got, err := c.SearchAll(context.Background(), storeToken, "tea", storeAt, "")
+	want := "https://" + testHost + "/retail/corner?placeSlug=corner&q=%D1%87%D0%B0%D0%B9%20%D0%BB%D0%B8%D1%81%D1%82&r=%20x"
+	if err != nil || len(got) != 1 || got[0].Link != want {
+		t.Fatalf("%+v %v", got, err)
 	}
 }
 
@@ -239,5 +255,41 @@ func TestStoreItemsSeenAreForgottenAfterAnHour(t *testing.T) {
 	now = now.Add(time.Hour)
 	if got, err := c.ItemsByID(context.Background(), storeToken, "green_crate", ids, storeAt); err != nil || len(got) != 0 {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// A search by words calls a store available also when it only delivers later, or has just stopped.
+func TestStoreSearchCallsAStoreOpenOnlyWithinItsTimes(t *testing.T) {
+	t.Parallel()
+	c := storeAnswers(t, map[string]string{pathTextSearch: `{"blocks":[{"type":"places","payload":[
+		{"slug":"now","title":"N","business":"shop","available":true,"available_from":"","available_to":"2026-01-01T23:00:00+05:00"},
+		{"slug":"began","title":"B","business":"shop","available":true,"available_from":"2026-01-01T09:00:00+05:00"},
+		{"slug":"later","title":"L","business":"shop","available":true,"available_from":"2026-01-02T09:00:00+05:00"},
+		{"slug":"over","title":"O","business":"shop","available":true,"available_to":"2026-01-01T11:50:00+05:00"},
+		{"slug":"shut","title":"S","business":"shop","available":false},
+		{"slug":"mute","title":"M","business":"shop","available_to":"2026-01-01T11:50:00+05:00"}]}]}`},
+		WithClock(func() time.Time { return time.Date(2026, 1, 1, 7, 0, 0, 0, time.UTC) }))
+	got, err := c.SearchAll(context.Background(), storeToken, "tea", storeAt, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := map[string]string{}
+	for _, m := range got {
+		open := "unknown"
+		if m.Open != nil {
+			open = strconv.FormatBool(*m.Open)
+		}
+		said[m.Slug] = open + " opens " + m.OpensAt + " closes " + m.ClosesAt
+	}
+	want := map[string]string{
+		"now":   "true opens  closes 2026-01-01T23:00:00+05:00",
+		"began": "true opens  closes ",
+		"later": "false opens 2026-01-02T09:00:00+05:00 closes ",
+		"over":  "false opens  closes ",
+		"shut":  "false opens  closes ",
+		"mute":  "unknown opens  closes ",
+	}
+	if !maps.Equal(said, want) {
+		t.Errorf("%q", said)
 	}
 }

@@ -158,7 +158,9 @@ func TestAnUnpaidOrderIsCancelledOnlyWithItsOwnPaymentContext(t *testing.T) {
 // Each country's bank page is on its own Yandex domain, and no other's is passed on.
 func TestTheBanksPageIsOfTheSitesOwnDomain(t *testing.T) {
 	t.Parallel()
-	domains := map[string]string{"eda.yandex.kz": "yandex.kz", "eda.yandex.ru": "yandex.ru", "eats.yandex.com": "yandex.com"}
+	domains := map[string]string{"eda.yandex.kz": "yandex.kz", "eda.yandex.ru": "yandex.ru", "eats.yandex.com": "yandex.com",
+		// Any other host, such as a development one, has Kazakhstan's.
+		"eda.yandex.invalid": "yandex.kz", "eda.yandex.example.org": "yandex.kz"}
 	for host, own := range domains {
 		for _, domain := range domains {
 			link := "https://trust-rs." + domain + "/x"

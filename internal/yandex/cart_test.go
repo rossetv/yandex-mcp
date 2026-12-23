@@ -356,3 +356,42 @@ func TestCartRefusalsKeepYandexsCodeAndWords(t *testing.T) {
 		t.Errorf("err=%v", err)
 	}
 }
+
+func TestCartSaysWhenYandexCountsTheGoodsUnderTheMinimum(t *testing.T) {
+	t.Parallel()
+	for written, under := range map[string]bool{`549.25`: true, `"100"`: true, `0`: false, `"0.00"`: false, `null`: false, `"much"`: false} {
+		body := strings.Replace(cartBill("3491.25", "50 $SIGN$$CURRENCY$"), `"min_order_cost":1500,`,
+			`"min_order_cost":1500,"sum_to_min_order":`+written+`,`, 1)
+		got, _, err := cartRead(t, body)
+		if err != nil || got.UnderMinimum != under {
+			t.Errorf("%s: under=%v %v", written, got.UnderMinimum, err)
+		}
+	}
+}
+
+// A combo's shape was not recorded, so it is only known to be there.
+func TestCartSaysThatItHoldsAComboItCannotShow(t *testing.T) {
+	t.Parallel()
+	const title = "Includes a combo this server cannot show"
+	with := strings.Replace(cartBill("3507", "50 $SIGN$$CURRENCY$"), `"items":[`, `"combos":[{"made_up":1}],"items":[`, 1)
+	got, _, err := cartRead(t, with)
+	if err != nil || !got.Combos || !slices.Contains(got.Charges, Charge{title, cartKZT(1575), ChargeOther}) {
+		t.Errorf("beside lines: %v %v %+v", err, got.Combos, got.Charges)
+	}
+	alone := `{"cart":{"id":"c1","combos":[{"made_up":1}],"items":[],"decimal_total":"900",
+		"country":{"currency":{"code":"KZT"}},"place":{"business":"restaurant"}}}`
+	got, _, err = cartRead(t, alone)
+	if err != nil || !got.Combos || got.Total != cartKZT(90000) || !slices.Equal(got.Charges, []Charge{{title, cartKZT(90000), ChargeOther}}) {
+		t.Errorf("alone: %v %+v", err, got)
+	}
+	for _, none := range []string{`[]`, `null`, `{}`} {
+		got, _, err = cartRead(t, strings.Replace(with, `[{"made_up":1}]`, none, 1))
+		if err != nil || got.Combos {
+			t.Errorf("combos %s: %v %v", none, err, got.Combos)
+		}
+	}
+	c, _ := cartAnswers(t, map[string]string{"DELETE " + pathCarts: `{}`, "POST /eats/v1/cart/v2/full-carts": alone})
+	if err := c.EmptyCart(context.Background(), cartTokenA, cartAt, "a-shop"); !errors.Is(err, ErrNotEmptied) {
+		t.Errorf("a combo left behind: %v", err)
+	}
+}

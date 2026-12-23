@@ -26,6 +26,7 @@ const (
 	perStore         = 5       // items search_all_stores lists for one store
 	maxImages        = 6       // items in one get_item_images call
 	maxImageBytes    = 1 << 20 // all pictures of one answer together
+	maxMenuDishes    = 150     // dishes of a restaurant's menu in one answer
 	searchesAtOnce   = 3       // searches of one search_items call that run together
 	// answerMargin is kept back from a call's time limit, to send what was collected.
 	answerMargin = time.Second
@@ -48,7 +49,8 @@ const (
 
 type searchItemsIn struct {
 	Store    string   `json:"store" jsonschema:"the store field from find_stores"`
-	Searches []string `json:"searches" jsonschema:"up to 25 things to look for, one search each"`
+	Searches []string `json:"searches,omitempty" jsonschema:"up to 25 things to look for, one search each; leave out for a restaurant's menu"`
+	Category string   `json:"category,omitempty" jsonschema:"with no searches: only this category of the menu"`
 	Limit    int      `json:"limit,omitempty" jsonschema:"most items per search, default 8, at most 20"`
 }
 
@@ -69,7 +71,7 @@ type itemOut struct {
 	ByWeight      *bool  `json:"sold_by_weight,omitempty"`
 	GramsPerStep  int    `json:"grams_per_step,omitempty"`
 	PricePerKg    *Money `json:"price_per_kg,omitempty"`
-	Restricted    bool   `json:"age_restricted"`
+	Restricted    bool   `json:"age_restricted,omitempty"`
 	ChoiceOnly    bool   `json:"matched_a_choice_only,omitempty"`
 	// ByWeight, HasChoices and MustChoose are left out where a search does not say.
 	HasChoices *bool    `json:"has_choices,omitempty"`
@@ -90,6 +92,84 @@ type searchItemsOut struct {
 	Store   string      `json:"store"`
 	Kind    yandex.Kind `json:"kind,omitempty"`
 	Results []searchOut `json:"results"`
+	Menu    []menuView  `json:"menu,omitempty"` // a restaurant's, when nothing was searched for
+}
+
+type menuDish struct {
+	ID        string    `json:"item_id"`
+	Price     Money     `json:"price"`
+	InStock   bool      `json:"in_stock"`
+	Untrusted Untrusted `json:"untrusted"`
+}
+
+type menuView struct {
+	Dishes    []menuDish `json:"dishes"`
+	Untrusted Untrusted  `json:"untrusted"` // the category's name
+}
+
+// menuViews shows the menu, cut after maxMenuDishes dishes, and says how many it left out. Every category
+// is named all the same, to be asked for.
+func menuViews(sections []yandex.MenuSection) (out []menuView, cut int, _ error) {
+	shown := 0
+	for _, s := range sections {
+		v := menuView{Dishes: []menuDish{}, Untrusted: Untrusted{Name: shortened(s.Name)}}
+		for _, it := range s.Items {
+			if shown == maxMenuDishes {
+				cut++
+				continue
+			}
+			price, err := money(it.Price)
+			if err != nil {
+				return nil, 0, err
+			}
+			shown++
+			v.Dishes = append(v.Dishes, menuDish{ID: it.ID, Price: price, InStock: it.InStock == nil || *it.InStock > 0,
+				Untrusted: Untrusted{Name: shortened(it.Name)}})
+		}
+		out = append(out, v)
+	}
+	return out, cut, nil
+}
+
+func restaurantMenu(ctx context.Context, c *Call, in searchItemsIn) (any, string, error) {
+	_, at, err := deliveryPoint(ctx, c)
+	if err != nil {
+		return nil, "", err
+	}
+	var sections []yandex.MenuSection
+	err = c.Session(ctx, func(ctx context.Context, tok string) error {
+		client := c.d.Accounts.Client()
+		kind, err := client.StoreKind(ctx, tok, in.Store, at)
+		if err != nil {
+			return noSuchStore(err)
+		}
+		if kind != yandex.KindRestaurant {
+			return refuse("Only a restaurant has a menu to read: say what to look for in searches.")
+		}
+		sections, err = client.Menu(ctx, tok, in.Store, at)
+		return noSuchStore(err)
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if in.Category != "" {
+		sections = slices.DeleteFunc(sections, func(s yandex.MenuSection) bool { return !strings.EqualFold(shortened(s.Name), in.Category) })
+		if len(sections) == 0 {
+			return nil, "", refuse("The menu has no category of that name; leave category out to see them all.")
+		}
+	}
+	views, cut, err := menuViews(sections)
+	if err != nil {
+		return nil, "", err
+	}
+	said := "The restaurant's menu for today, by category. Names are under untrusted."
+	switch {
+	case cut > 0 && in.Category == "":
+		said += fmt.Sprintf(" It is cut: %d more dishes are not shown. Ask for one category with category.", cut)
+	case cut > 0:
+		said += fmt.Sprintf(" It is cut: %d more dishes of it are not shown. Find them with searches.", cut)
+	}
+	return searchItemsOut{Store: shortened(in.Store), Kind: yandex.KindRestaurant, Results: []searchOut{}, Menu: views}, said, nil
 }
 
 type searchAllIn struct {
@@ -127,9 +207,9 @@ type itemImagesOut struct {
 
 func registerCatalog(r *registry) {
 	readTool(r, "search_items", "Search one store for several things at once (a whole shopping list, up to 25 searches), a shop or a restaurant. "+
-		"Takes the store field from find_stores. Gives each item's item_id, price, previous price, stock, size, whether it is for adults only, "+
+		"Takes the store field from find_stores. Gives each item's item_id, price, previous price, stock, size, whether it is for adults only (size is Yandex's figure: where the name says otherwise, go by the name), "+
 		"whether it is sold by weight (a quantity then counts steps of grams_per_step) and whether it has choices (get them with item_options). "+
-		"At a restaurant the words are matched against dish names, descriptions and the names of choices. "+
+		"At a restaurant the words are matched against dish names, descriptions and the names of choices, and with no searches it gives the menu. "+
 		"A search with more matches than the limit is cut to the best ones and says so. "+
 		"Names are usually Russian or Kazakh whatever the language setting, so search in those words, and try again so before saying the store does not have something.",
 		searchItems)
@@ -137,7 +217,7 @@ func registerCatalog(r *registry) {
 		"It is Yandex Eats' own search across stores: the answer is what Yandex chose to return, not proof that no other store has it or has it cheaper. "+
 		"Names are usually Russian or Kazakh, so search in those words, and try again so before saying a store does not have something. "+
 		"It does not say what is sold by weight: the price of loose goods may be for a weight step, so look the item up with search_items before adding it. "+
-		"Prices leave out delivery, the service fee and the store's minimum, which only a basket shows. To compare whole costs, first say that this "+
+		"Prices leave out delivery, the service fee and the store's minimum: a basket shows the charges, and the minimum where Yandex gives one. To compare whole costs, first say that this "+
 		"fills a basket at each store, and ask. Before filling, look with view_baskets and note what each store's basket holds: add beside it, "+
 		"never lower or replace what the person has; a store's total includes it, so say so or allow for it when comparing. Afterwards put back "+
 		"with update_basket only the lines you added or changed, to what they were; never use clear_baskets for that, as it also removes what was there before.",
@@ -182,7 +262,13 @@ func deliveryPoint(ctx context.Context, c *Call) (yandex.Address, yandex.Point, 
 }
 
 func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, error) {
-	if len(in.Searches) == 0 || len(in.Searches) > maxSearches {
+	if len(in.Searches) == 0 {
+		return restaurantMenu(ctx, c, in)
+	}
+	if in.Category != "" {
+		return nil, "", refuse("Give searches or a category of the menu, not both.")
+	}
+	if len(in.Searches) > maxSearches {
 		return nil, "", refuse("Give between 1 and %d searches.", maxSearches)
 	}
 	limit := in.Limit
@@ -427,7 +513,7 @@ func searchAllStores(ctx context.Context, c *Call, in searchAllIn) (any, string,
 	out := searchAllOut{DeliveredTo: Untrusted{Name: shortened(addr.Title)}, Stores: []matchOut{}}
 	for _, m := range found[:min(len(found), maxStores)] {
 		s := m.Store
-		match := matchOut{storeOut: storeOut{Slug: s.Slug, Kind: s.Kind, Link: storeLink(c.d.Host, s), Open: s.Open, ClosesAt: closingTime(s.ClosesAt),
+		match := matchOut{storeOut: storeOut{Slug: s.Slug, Kind: s.Kind, Link: storeLink(c.d.Host, s), Open: s.Open, OpensAt: storeTime(s.OpensAt), ClosesAt: storeTime(s.ClosesAt),
 			Untrusted: storeText{Name: shortened(s.Name), DeliveryTime: shortened(s.DeliveryText), Rating: shortened(s.Rating)}}, Items: []itemOut{}}
 		shown := m.Items[:min(len(m.Items), perStore)]
 		// A dish is left for its menu, which knows its choices.
@@ -447,7 +533,11 @@ func searchAllStores(ctx context.Context, c *Call, in searchAllIn) (any, string,
 	if len(out.Stores) == 0 {
 		return out, "It named no store with a matching item. " + said, nil
 	}
-	said = fmt.Sprintf("%d stores with matching items, each with a few of them. ", len(out.Stores)) + said
+	open := make([]*bool, len(out.Stores))
+	for i, s := range out.Stores {
+		open[i] = s.Open
+	}
+	said = fmt.Sprintf("%d stores with matching items, each with a few of them. %s ", len(out.Stores), openCounts(open)) + said
 	if more := len(found) - len(out.Stores); more > 0 {
 		said += fmt.Sprintf(" %d more stores are left out.", more)
 	}
