@@ -52,9 +52,12 @@ type Outcome struct {
 	// Was is what the line held before a change or removal that went to Yandex, so that it can be put back.
 	Was     *int     `json:"quantity_before,omitempty"`
 	Options []Choice `json:"options,omitempty"`
-	Result  Result   `json:"result"`
-	Reason  string   `json:"reason,omitempty"`
-	Words   string   `json:"yandex_says,omitempty"`
+	// Repicked says other choices were sent for the line; OptionsBefore is what it had.
+	Repicked      bool     `json:"-"`
+	OptionsBefore []Choice `json:"options_before,omitempty"`
+	Result        Result   `json:"result"`
+	Reason        string   `json:"reason,omitempty"`
+	Words         string   `json:"yandex_says,omitempty"`
 	// StepGrams is what one of the quantity weighs, 0 for goods not sold by weight.
 	StepGrams int `json:"-"`
 	// Groups are the item's choices, given when a line is refused over them.
@@ -98,6 +101,10 @@ func Update(ctx context.Context, s Sessions, account, slug string, at yandex.Poi
 		}
 		out.Outcomes[i] = l.out
 		u.describe(&out.Outcomes[i], req[i])
+		if p := l.plan; p != nil && p.sent && p.repicked {
+			o := &out.Outcomes[i]
+			o.Repicked, o.OptionsBefore = true, u.choicesOf(p.old)
+		}
 	}
 	return out, err
 }
@@ -141,7 +148,8 @@ type plan struct {
 	was    int // what lineID held
 	// repicked: lineID is to take choices it does not have.
 	repicked bool
-	sent     bool // the change went out
+	old      yandex.CartLine // lineID as it was
+	sent     bool            // the change went out
 	// after is the line that has these choices and is to leave them before this addition is sent.
 	after string
 }
@@ -381,7 +389,7 @@ func (u *update) target(r Line, cart yandex.Cart, l *lineState) *plan {
 		if line.Weight != nil {
 			l.out.StepGrams = line.Weight.StepGrams
 		}
-		return &plan{lineID: line.ID, itemID: line.ItemID, picks: line.Picks, qty: line.Quantity, was: line.Quantity, result: Changed}
+		return &plan{lineID: line.ID, itemID: line.ItemID, picks: line.Picks, qty: line.Quantity, was: line.Quantity, result: Changed, old: line}
 	}
 	if (r.ItemID == "") == (r.Line == "") {
 		return refuse("name either an item_id or a line")
@@ -560,8 +568,14 @@ func (u *update) describe(o *Outcome, r Line) {
 			o.Quantity = &line.Quantity
 		}
 	}
-	if u.menu != nil {
-		item, _ := u.menu.lookup(o.ItemID)
-		o.Options = choices(item, picks, names)
+	o.Options = u.choicesOf(yandex.CartLine{ItemID: o.ItemID, Picks: picks, PickNames: names})
+}
+
+// choicesOf names a line's choices, as far as the menu was read.
+func (u *update) choicesOf(line yandex.CartLine) []Choice {
+	if u.menu == nil {
+		return nil
 	}
+	item, _ := u.menu.lookup(line.ItemID)
+	return choices(item, line.Picks, line.PickNames)
 }
