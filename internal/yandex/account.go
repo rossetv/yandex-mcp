@@ -68,6 +68,10 @@ func (c *Client) CheckLogin(ctx context.Context, token, loginKey string) error {
 	switch {
 	case errors.Is(err, ErrSignedOut):
 		c.Forget(loginKey)
+	case errors.Is(err, ErrUnauthorized):
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		l.doubt()
 	case err == nil:
 		c.mu.Lock()
 		defer c.mu.Unlock()
