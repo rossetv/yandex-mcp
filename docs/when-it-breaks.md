@@ -6,7 +6,9 @@
 
 ## No cards are listed
 
-Add something to a basket: Yandex Eats lists cards only then. They are also hidden while an order waits for its payment, so pay or cancel it in the app. With no usable card, add one there.
+Add something to a basket: Yandex Eats lists cards only then. With no usable card, add one there.
+
+They are also hidden while an order waits for its payment. If Claude placed it, approve it in your banking app or wait until it is paid or given up (15 minutes), and don't open Yandex Eats' checkout meanwhile. An order you made yourself, pay or cancel in the app.
 
 ## Ordering is refused
 
@@ -19,12 +21,12 @@ Add something to a basket: Yandex Eats lists cards only then. They are also hidd
 
 ## An order is unclear
 
-**Do not order again**: that store is on hold until this is settled. Check the Yandex Eats app, your bank statement and Yandex's messages, and tell Claude what you found. With no order number, it records "not ordered" only after you have checked. Call an order that might be it "a different order" only if you know it is.
+**Do not order again**: that store is on hold until this is settled. Check the app, your bank statement and Yandex's messages, then tell Claude. With no order number, it records "not ordered" only after you have checked. Call an order that might be it "a different order" only if you know it is.
 
 ## Yandex Eats asks for a pause
 
-- "Asking for fewer calls": try again in some minutes; the server holds back for up to 15.
-- "A robot check", which the server does not pass: try again later, or use the app.
+- "Asking for fewer calls": retry in some minutes; the server holds back for up to 15.
+- "A robot check", which the server does not pass: try later, or use the app.
 - "Refusing this server": try later; if it goes on, link again.
 
 ## The key is lost or changed
@@ -33,11 +35,11 @@ Hosted:
 
 | | Do this |
 |---|---|
-| You still have the old key | Put it back. If anyone ordered in the meantime, check the Yandex Eats order history before ordering again. |
-| It is gone for good | Everyone links Yandex again. Nobody can turn ordering on until a day after the old records were last saved, because one may hold an order that went through. After that day, delete the old records, which the log names when the server starts. |
+| You still have the old key | Put it back. If anyone ordered meanwhile, check the order history before ordering again. |
+| It is gone for good | Everyone links Yandex again. Nobody can turn ordering on until a day after the old records' last save, as one may hold an order that went through. Then delete them: the log names them at start. |
 
-On your own computer, put the key file back. If it is gone, move the account file the error names away, then run `link`. That forgets any unclear order, so check the Yandex Eats app first.
+On your own computer, put the key file back. If it is gone, move away the account file the error names and run `link`. That forgets any unclear order: check the app first.
 
 ## Set-aside record
 
-A file named `<id>.json.unreadable` is a damaged record that was set aside. The server deletes it when it starts, 120 days or more after it was last saved. Until then it still holds the sealed cookies, and unlinking does not remove it.
+`<id>.json.unreadable` is a damaged record, set aside. The server deletes it when it starts, 120 days or more after its last save. Until then it holds the sealed cookies, and unlinking does not remove it.
