@@ -12,10 +12,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	stdlog "log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -65,8 +67,7 @@ func main() {
 	ctx, stop := untilSignalled()
 	defer stop()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	// Packages that log through the default logger (the order code) then write the same JSON lines.
-	slog.SetDefault(log)
+	setDefaultLog(log)
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, log); err != nil {
 		if !errors.Is(err, errSaid) {
 			log.Error("yandex-mcp stopped", "err", err)
@@ -74,6 +75,27 @@ func main() {
 		stop()
 		os.Exit(1)
 	}
+}
+
+// setDefaultLog makes log the one that packages log through (the order code), so that they write the same JSON
+// lines, and the standard library too, less what it would copy from a server's bytes.
+func setDefaultLog(log *slog.Logger) {
+	slog.SetDefault(log)
+	stdlog.SetOutput(standardLog{stdlog.Writer()})
+}
+
+type standardLog struct{ to io.Writer }
+
+// net/http logs the first bytes a server sends unasked on an idle connection.
+func (w standardLog) Write(line []byte) (int, error) {
+	out := line
+	if bytes.Contains(line, []byte("Unsolicited response received on idle HTTP channel")) {
+		out = []byte("a server sent something unasked on an idle connection\n")
+	}
+	if _, err := w.to.Write(out); err != nil {
+		return 0, err
+	}
+	return len(line), nil
 }
 
 type secondSignalKey struct{}
