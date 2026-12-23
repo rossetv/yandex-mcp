@@ -507,3 +507,26 @@ func TestAChangedChoiceSendsNothing(t *testing.T) {
 		t.Fatal("sent")
 	}
 }
+
+// twice runs the function it is given again, as a session may.
+type twice struct{ *accounts.Sessions }
+
+func (s twice) WithFreshSession(ctx context.Context, id string, fn func(context.Context, string) error) error {
+	return s.Sessions.WithFreshSession(ctx, id, func(ctx context.Context, token string) error {
+		if err := fn(ctx, token); err != nil {
+			return err
+		}
+		return fn(ctx, token)
+	})
+}
+
+func TestASessionThatRunsTheOrderTwiceSendsItOnce(t *testing.T) {
+	e := newEnv(t)
+	q := e.quoted()
+	e.p.Preparer.Accounts = twice{e.sessions}
+	res, err := e.place(q)
+	must(t, err)
+	if res.Status != StatusWaiting || e.posts() != 1 {
+		t.Fatalf("%d sent, %+v", e.posts(), res)
+	}
+}

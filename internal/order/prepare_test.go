@@ -146,3 +146,22 @@ func TestPrepareRefusesWhileAnEarlierOrderIsOpen(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareChecksEachLineAgainstTodaysMenu(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*env)
+		says   string
+	}{
+		"a choice sold out":  {func(e *env) { e.dev.SellOutOption(noodles, bowl, 1311) }, "item 1003"},
+		"the menu not there": {func(e *env) { e.answer("/api/v2/menu/retrieve/"+noodles, 500, ``) }, "could not be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.add(noodles, bowl, 1, soy)
+			e.add(noodles, tea, 5)
+			c.change(e)
+			_, err := e.p.Prepare(ctx, person, noodles, false)
+			refused(t, err, c.says)
+		})
+	}
+}
