@@ -31,8 +31,8 @@ const (
 )
 
 var allowedHosts = map[string]bool{
-	"wolt-menu-images-cdn.wolt.com": true,
-	"imageproxy.wolt.com":           true,
+	"avatars.mds.yandex.net": true,
+	"eda.yandex":             true,
 }
 
 // slot lets one picture at a time be downloaded, decoded and encoded in the whole process, whichever
@@ -163,6 +163,8 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
 	if f.headers != nil {
 		f.headers(ctx, req.Header)
 	}
+	// The sign-in cookie belongs to the site alone, whatever the caller adds.
+	req.Header.Del("Cookie")
 	resp, err := f.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

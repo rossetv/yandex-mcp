@@ -67,7 +67,7 @@ func serve(body []byte) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
 }
 
-const okURL = "https://wolt-menu-images-cdn.wolt.com/a/b.jpg?secret=abc"
+const okURL = "https://avatars.mds.yandex.net/a/b.jpg?secret=abc"
 
 // mustNotReach fails the test if a request leaves, so a broken address check never contacts a real host.
 type mustNotReach struct{ t *testing.T }
@@ -80,11 +80,16 @@ func (m mustNotReach) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestRefusesForeignURLs(t *testing.T) {
 	f := New(Options{Transport: mustNotReach{t}, MinInterval: 1})
 	for _, u := range []string{
-		"http://wolt-menu-images-cdn.wolt.com/a.jpg",
+		"http://avatars.mds.yandex.net/a.jpg",
 		"https://evil.example/a.jpg",
-		"https://wolt-menu-images-cdn.wolt.com.evil.example/a.jpg",
-		"https://user:pw@imageproxy.wolt.com/a.jpg",
-		"https://imageproxy.wolt.com:8443/a.jpg",
+		"https://avatars.mds.yandex.net.evil.example/a.jpg",
+		"https://mds.yandex.net/a.jpg",
+		"https://eda.yandex.kz/a.jpg",
+		"https://eda.yandex./a.jpg",
+		"https://user:pw" + "@eda.yandex/a.jpg",
+		"https://eda.yandex:8443/a.jpg",
+		"//avatars.mds.yandex.net/a.jpg",
+		"/images/a.jpg",
 		"file:///etc/passwd",
 		"",
 	} {
@@ -100,7 +105,7 @@ func TestRefusesForeignURLs(t *testing.T) {
 }
 
 func TestAcceptsBothHosts(t *testing.T) {
-	for _, h := range []string{"wolt-menu-images-cdn.wolt.com", "imageproxy.wolt.com"} {
+	for _, h := range []string{"avatars.mds.yandex.net", "eda.yandex"} {
 		if err := ValidateURL("https://" + h + "/x"); err != nil {
 			t.Errorf("%s: %v", h, err)
 		}
@@ -281,7 +286,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 			_, _ = w.Write(encodePNG(5, 5))
 			return
 		}
-		http.Redirect(w, r, "/final", http.StatusFound)
+		http.Redirect(w, r, "https://evil.example/final", http.StatusFound)
 	})
 	if _, err := newFetcher(t, h).Fetch(context.Background(), okURL); err == nil || hit {
 		t.Fatalf("redirect followed: err=%v hit=%v", err, hit)
@@ -405,5 +410,15 @@ func TestTheCallersHeadersGoOnTheRequestWithTheFetchsContext(t *testing.T) {
 func TestWithoutHeadersNoneAreAdded(t *testing.T) {
 	if sent := sentHeaders(context.Background(), t, nil); len(sent) != 0 {
 		t.Fatalf("headers %v", sent)
+	}
+}
+
+func TestAPictureRequestNeverCarriesACookie(t *testing.T) {
+	sent := sentHeaders(context.Background(), t, func(_ context.Context, h http.Header) {
+		h.Set("cookie", "Session_id=made-up")
+		h.Set("User-Agent", "browser")
+	})
+	if sent.Get("Cookie") != "" || sent.Get("User-Agent") != "browser" {
+		t.Fatalf("sent %v", sent)
 	}
 }
