@@ -898,6 +898,23 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 		if a.Outcome != "" {
 			r.Notes = append(r.Notes, a.Outcome)
 		}
+		switch {
+		case a.State != accounts.AttemptUnknown:
+		case a.OrderNr == "":
+			if p.follow != nil && p.lookLeft(a) > 0 {
+				r.Notes = append(r.Notes, lookingNote)
+			}
+		default:
+			why := ""
+			switch {
+			case a.Cause == causeSignedOut:
+				why = "The sign-in ended, or was changed, before its payment was settled. "
+			case a.Outcome == "":
+				why = "What came of its payment could not be read. "
+			}
+			r.Notes = append(r.Notes, why+"Yandex Eats made it as "+named("order", a.OrderNr)+
+				", and resolve_order for this store asks Yandex Eats about it.")
+		}
 	}
 	return r
 }
@@ -912,6 +929,9 @@ const (
 	// findOutOff is the same on a server without the ordering tools.
 	findOutOff = "This warning stays until ordering is turned on for this server and the outcome is recorded; until then " +
 		"go by what the person finds. " + howToFindOut + "Tell the person what you found. " + unsettled
+
+	// lookingNote goes with an order that was given no number and may yet be found.
+	lookingNote = "This server is still looking for the order at Yandex Eats: before anything else, call check_payment in a few seconds."
 
 	unknownNote = "The order may or may not have gone through. Do not place it again: ordering at this store stays blocked until it is settled. " +
 		howToFindOut + "Tell the person what you found, and call resolve_order with it."

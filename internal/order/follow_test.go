@@ -1167,3 +1167,30 @@ func TestFollowKeepsAnOutcomeItDoesNotKnowOnAnOrderLeftUnknown(t *testing.T) {
 	}
 	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptUnknown, words)
 }
+
+func TestAnUnclearAnswerSaysToCheckAgainOnlyWhileTheOrderIsLookedFor(t *testing.T) {
+	e := newEnv(t)
+	e.unclear()
+	for _, want := range []bool{true, false} {
+		res, err := e.p.CheckPayment(ctx, person)
+		must(t, err)
+		if res.Status != StatusUnknown || slices.Contains(res.Notes, lookingNote) != want {
+			t.Fatalf("result %+v, want the note %v", res, want)
+		}
+		e.advance(lookFor)
+	}
+}
+
+func TestAnUnclearAnswerNamesTheOrderAndWhyItIsUnclear(t *testing.T) {
+	e := newFollowing(t)
+	e.woke = func(int) { e.dev.AgeOut(devyandex.SessionA) }
+	a := e.settled(devyandex.Payment{Script: devyandex.NeverApproved})
+	res, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	got := strings.Join(res.Notes, " ")
+	for _, words := range []string{"order " + a.OrderNr, "sign-in ended", "resolve_order for this store"} {
+		if res.Status != StatusUnknown || !strings.Contains(got, words) {
+			t.Fatalf("%s: %q does not say %q", res.Status, got, words)
+		}
+	}
+}

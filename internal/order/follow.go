@@ -75,6 +75,8 @@ const (
 	causeRefused    = "refused"
 	causeUnapproved = "unapproved"
 	causeCancelled  = "cancelled"
+	// causeSignedOut is on an order left unknown because it could no longer be read as its login.
+	causeSignedOut = "signed out"
 )
 
 // cancelStood is true of an attempt whose order a cancel may have reached and stopped: that it is paid
@@ -202,16 +204,16 @@ func (f *Follower) takeUp(baskets bool) error {
 
 // sought is true of an attempt without a number whose order is still looked for.
 func (f *Follower) sought(a accounts.Attempt) bool {
-	return a.State == accounts.AttemptUnknown && a.OrderNr == "" && f.lookLeft(a) > 0
+	return a.State == accounts.AttemptUnknown && a.OrderNr == "" && f.p.lookLeft(a) > 0
 }
 
 // lookLeft is how much longer the order of an attempt is looked for.
-func (f *Follower) lookLeft(a accounts.Attempt) time.Duration {
+func (p *Placer) lookLeft(a accounts.Attempt) time.Duration {
 	since := a.FinishedAt
 	if since.IsZero() {
 		since = a.StartedAt
 	}
-	return lookFor - f.p.now().Sub(since)
+	return lookFor - p.now().Sub(since)
 }
 
 // Close stops following, and waits for what is under way until ctx ends.
@@ -457,7 +459,7 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 		return 0
 	}
 	if signedOut(err) {
-		return f.leave(account, a, "")
+		return f.leaveSignedOut(account, a)
 	}
 	reading := ReadingOf(pay, err)
 	cancelled := err == nil && pay.State == yandex.PaymentCancelled
@@ -549,6 +551,20 @@ func (f *Follower) leave(account string, a accounts.Attempt, outcome string) tim
 	return 0
 }
 
+// leaveSignedOut leaves unknown an order that can no longer be read as its login, and records that.
+func (f *Follower) leaveSignedOut(account string, a accounts.Attempt) time.Duration {
+	if _, err := f.p.Attempts.ChangeAttempt(account, a.Key, a.State, a.OrderNr, func(x *accounts.Attempt) {
+		// Why a payment failed is worth more.
+		if x.Cause == "" {
+			x.Cause = causeSignedOut
+		}
+	}); err != nil {
+		logUnrecorded(account, "why an order is unknown", err)
+		return maxPace
+	}
+	return f.leave(account, a, "")
+}
+
 // giveUp sends the one cancel of a waiting attempt's order, which pay shows unpaid, under a sign-in
 // checked just before. Where it could not be sent for a passing reason it is tried again, past the
 // deadline for pastFor, and the order is then left unknown.
@@ -584,7 +600,7 @@ func (f *Follower) giveUp(account string, a accounts.Attempt, w *watch, pay yand
 	case !sent && (moved || f.ctx.Err() != nil):
 		return 0
 	case signedOut(err):
-		return f.leave(account, a, "")
+		return f.leaveSignedOut(account, a)
 	case !sent:
 		now := f.p.now()
 		if now.Before(a.Deadline) {
@@ -624,7 +640,7 @@ func (f *Follower) look(account string, a accounts.Attempt, w *watch) time.Durat
 		return giveOver
 	}
 	// A long wait must still leave a last look.
-	wait := min(w.slower(maxPace, err), max(f.lookLeft(a)-minPace, maxPace))
+	wait := min(w.slower(maxPace, err), max(p.lookLeft(a)-minPace, maxPace))
 	if err != nil || found == nil || a.BasketID == "" || found.CartID != a.BasketID || found.Total == nil || *found.Total != a.Total {
 		return wait
 	}
