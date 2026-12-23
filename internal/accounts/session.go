@@ -221,12 +221,6 @@ func (s *Sessions) LinkWithCookie(ctx context.Context, id, sessionID, sessionID2
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadCookie, err)
 	}
-	// The login check would go out, only for what follows it to be held back.
-	if rec.LoginKey != "" {
-		if err := s.yandex.PausedError(rec.LoginKey); err != nil {
-			return linkError(err)
-		}
-	}
 	var recorded *Browser
 	if b != nil {
 		if clean, ok := CleanBrowser(*b); ok {

@@ -749,20 +749,3 @@ func TestARobotCheckMetWhileLinkingHoldsBackOnlyThatPerson(t *testing.T) {
 		t.Errorf("another person: %v", err)
 	}
 }
-
-func TestLinkingAgainDuringTheLoginsPauseSendsNothing(t *testing.T) {
-	e := newEnv(t).linked(t)
-	// The pause is the login's own, met after its check had passed.
-	e.captcha.Store(new(addressesPath))
-	if err := e.sess.LinkWithCookie(context.Background(), e.id, devyandex.SessionA, "", nil); !errors.Is(err, yandex.ErrCaptcha) {
-		t.Fatalf("err = %v", err)
-	}
-	e.captcha.Store(nil)
-	sent := len(e.dev.Calls())
-	err := e.sess.LinkWithCookie(context.Background(), e.id, devyandex.SessionA, "", nil)
-	if !errors.Is(err, yandex.ErrCaptcha) || !errors.Is(err, yandex.ErrNotSent) || len(e.dev.Calls()) != sent {
-		t.Errorf("err = %v, %d more sent", err, len(e.dev.Calls())-sent)
-	}
-	e.clk.Advance(6 * time.Minute)
-	e.link(t, e.id, devyandex.SessionA)
-}
