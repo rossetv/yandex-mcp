@@ -15,6 +15,10 @@ import (
 const (
 	pathShopSearch = "/api/v1/menu/search"
 	menuPrefix     = "/api/v2/menu/retrieve/"
+
+	// A long list of searches of one shop goes at its owner's pace for this many, and after them at a
+	// third of it, as nobody at the site searches that fast.
+	briskSearches = 10
 )
 
 // count reads a stock count, and gives nil for none.
@@ -255,11 +259,21 @@ func (c *Client) SearchStore(ctx context.Context, token, slug, words string, at 
 }
 
 // StoreSearch is SearchStore for several searches of one store: a restaurant's menu is read once for
-// all of them, and not kept after. The searches may run at once.
+// all of them, and not kept after. The searches may run at once; a long list of them slows down.
 func (c *Client) StoreSearch(ctx context.Context, token, slug string, at Point) func(words string) (Kind, []Item, error) {
 	menu := c.menuOnce(token, slug, at)
+	slow := newLimiter(c.rate/3, briskSearches, c.now)
 	return func(words string) (Kind, []Item, error) {
-		return c.searchStore(c.operation(ctx), token, slug, words, at, menu)
+		send := c.operation(ctx)
+		paced := func(r request, out any) error {
+			if r.Path == pathShopSearch {
+				if err := slow.Wait(ctx); err != nil {
+					return notSent{err}
+				}
+			}
+			return send(r, out)
+		}
+		return c.searchStore(paced, token, slug, words, at, menu)
 	}
 }
 
