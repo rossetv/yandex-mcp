@@ -39,7 +39,7 @@ func TestWebDefaults(t *testing.T) {
 	want := Config{
 		Mode: Web, Site: "https://yandex.example.test", Team: "example.cloudflareaccess.com",
 		AudienceSite: audA, AudienceMCP: audB,
-		Host: "eda.yandex.kz", Language: "en", AppVersion: "26.54.3", MaxAccounts: 5, IdleAfter: 30 * 24 * time.Hour, PurgeAfter: 90 * 24 * time.Hour,
+		Host: "eda.yandex.kz", Language: "en", MaxAccounts: 5, PurgeAfter: 90 * 24 * time.Hour,
 		DataDir: "/data", KeyFile: "/run/secrets/yandex_mcp_key", Listen: ":8080", HealthListen: "127.0.0.1:8081",
 		Ordering: false, QuoteTTL: 300 * time.Second,
 	}
@@ -76,9 +76,8 @@ func TestLocalWithoutConfigFolderNeedsExplicitPaths(t *testing.T) {
 func TestOverridesAreRead(t *testing.T) {
 	env := webEnv()
 	for k, v := range map[string]string{
-		"HOST": "Eats.Yandex.com", "LANGUAGE": "ru", "APP_VERSION": "27.0.1", "MAX_ACCOUNTS": "2", "IDLE_DAYS": "10", "PURGE_DAYS": "20", "DATA_DIR": "/x",
+		"HOST": "Eats.Yandex.com", "LANGUAGE": "ru", "APP_VERSION": "27.0.1", "MAX_ACCOUNTS": "2", "PURGE_DAYS": "20", "DATA_DIR": "/x",
 		"KEY_FILE": "/y", "LISTEN": ":1", "HEALTH_LISTEN": ":2", "ORDERING": "on", "QUOTE_SECONDS": "30",
-		"CLIENT_VERSION": "1.2.3-test",
 	} {
 		env["YANDEX_MCP_"+k] = v
 	}
@@ -86,9 +85,9 @@ func TestOverridesAreRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Host != "eats.yandex.com" || c.Language != "ru" || c.AppVersion != "27.0.1" || c.MaxAccounts != 2 || c.IdleAfter != 240*time.Hour || c.PurgeAfter != 480*time.Hour ||
+	if c.Host != "eats.yandex.com" || c.Language != "ru" || c.AppVersion != "27.0.1" || c.MaxAccounts != 2 || c.PurgeAfter != 480*time.Hour ||
 		c.DataDir != "/x" || c.KeyFile != "/y" || c.Listen != ":1" || c.HealthListen != ":2" || !c.Ordering ||
-		c.QuoteTTL != 30*time.Second || c.ClientVersion != "1.2.3-test" {
+		c.QuoteTTL != 30*time.Second {
 		t.Fatalf("got %+v", c)
 	}
 }
@@ -120,11 +119,8 @@ func TestEachBadSettingIsRefused(t *testing.T) {
 		{"app version of dots", Local, map[string]string{"APP_VERSION": "..."}, "", "APP_VERSION is wrong"},
 		{"app version with a new line", Local, map[string]string{"APP_VERSION": "26.54.3\n"}, "", "APP_VERSION is wrong"},
 		{"app version too long", Local, map[string]string{"APP_VERSION": strings.Repeat("1", 21)}, "", "APP_VERSION is wrong"},
-		{"client version with a space", Local, map[string]string{"CLIENT_VERSION": "1.2 3"}, "", "CLIENT_VERSION is wrong"},
-		{"client version too long", Local, map[string]string{"CLIENT_VERSION": strings.Repeat("1", 41)}, "", "CLIENT_VERSION is wrong"},
 		{"accounts zero", Local, map[string]string{"MAX_ACCOUNTS": "0"}, "", "MAX_ACCOUNTS is wrong"},
 		{"accounts text", Local, map[string]string{"MAX_ACCOUNTS": "many"}, "", "MAX_ACCOUNTS is wrong"},
-		{"purge equals idle", Local, map[string]string{"IDLE_DAYS": "30", "PURGE_DAYS": "30"}, "", "PURGE_DAYS is wrong"},
 		{"ordering other", Local, map[string]string{"ORDERING": "yes"}, "", "ORDERING is wrong"},
 		{"quote too low", Local, map[string]string{"QUOTE_SECONDS": "29"}, "", "QUOTE_SECONDS is wrong"},
 		{"key inside data", Web, map[string]string{"DATA_DIR": "/data", "KEY_FILE": "/data/keys/../key"}, "", "KEY_FILE is wrong"},
@@ -187,9 +183,9 @@ func TestAllProblemsAreListedInOneError(t *testing.T) {
 func TestErrorNeverHoldsTheValue(t *testing.T) {
 	env := webEnv()
 	env["YANDEX_MCP_ACCESS_AUD_SITE"] = "secret-looking-value"
-	env["YANDEX_MCP_CLIENT_VERSION"] = "another secret-looking-value"
+	env["YANDEX_MCP_APP_VERSION"] = "another secret-looking-value"
 	_, err := run(t, Web, env)
-	if err == nil || !strings.Contains(err.Error(), "CLIENT_VERSION is wrong") || strings.Contains(err.Error(), "secret-looking-value") {
+	if err == nil || !strings.Contains(err.Error(), "APP_VERSION is wrong") || strings.Contains(err.Error(), "secret-looking-value") {
 		t.Fatalf("got %v", err)
 	}
 }

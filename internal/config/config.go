@@ -33,7 +33,6 @@ var (
 	teamForm     = regexp.MustCompile(`^([a-z0-9-]+\.)+cloudflareaccess\.com$`)
 	audienceForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	languageForm = regexp.MustCompile(`^(en|ru|kk)$`)
-	versionForm  = regexp.MustCompile(`^[0-9A-Za-z.-]{1,40}$`)
 	appForm      = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
 )
 
@@ -49,19 +48,17 @@ type Config struct {
 	AudienceSite string
 	AudienceMCP  string
 
-	Host          string // the one Yandex Eats site the server talks to
-	Language      string
-	AppVersion    string // the version of Yandex Eats' web app the requests name
-	ClientVersion string // the web app version the requests name; empty: the built-in one
-	MaxAccounts   int
-	IdleAfter     time.Duration
-	PurgeAfter    time.Duration
-	DataDir       string
-	KeyFile       string
-	Listen        string
-	HealthListen  string
-	Ordering      bool
-	QuoteTTL      time.Duration
+	Host         string // the one Yandex Eats site the server talks to
+	Language     string
+	AppVersion   string // the version of Yandex Eats' web app the requests name; empty: the client's own
+	MaxAccounts  int
+	PurgeAfter   time.Duration
+	DataDir      string
+	KeyFile      string
+	Listen       string
+	HealthListen string
+	Ordering     bool
+	QuoteTTL     time.Duration
 }
 
 // Load reads the settings from the environment. The error names everything wrong, one to a line, and never a value.
@@ -125,22 +122,12 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 	if !languageForm.MatchString(c.Language) {
 		bad("YANDEX_MCP_LANGUAGE is wrong: it must be en, ru or kk")
 	}
-	c.AppVersion = str("APP_VERSION", "26.54.3")
-	if len(c.AppVersion) > 20 || !appForm.MatchString(c.AppVersion) {
+	c.AppVersion = str("APP_VERSION", "")
+	if c.AppVersion != "" && (len(c.AppVersion) > 20 || !appForm.MatchString(c.AppVersion)) {
 		bad("YANDEX_MCP_APP_VERSION is wrong: it must be at most 20 digits and dots, such as 26.54.3")
 	}
-	c.ClientVersion = str("CLIENT_VERSION", "")
-	if c.ClientVersion != "" && !versionForm.MatchString(c.ClientVersion) {
-		bad("YANDEX_MCP_CLIENT_VERSION is wrong: it must be at most 40 letters, digits, dots and hyphens")
-	}
 	c.MaxAccounts = number("MAX_ACCOUNTS", 5, 1, 1_000_000)
-	idle := number("IDLE_DAYS", 30, 1, 36500)
-	purge := number("PURGE_DAYS", 90, 1, 36500)
-	if purge <= idle {
-		bad("YANDEX_MCP_PURGE_DAYS is wrong: it must be more than YANDEX_MCP_IDLE_DAYS")
-	}
-	c.IdleAfter = time.Duration(idle) * 24 * time.Hour
-	c.PurgeAfter = time.Duration(purge) * 24 * time.Hour
+	c.PurgeAfter = time.Duration(number("PURGE_DAYS", 90, 1, 36500)) * 24 * time.Hour
 
 	dataDir, keyFile := "/data", "/run/secrets/yandex_mcp_key"
 	if mode == Local {
