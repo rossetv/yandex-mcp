@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 const madeUpAgent = "Mozilla/5.0 (X11; Linux x86_64) Example/1.0"
@@ -86,5 +88,27 @@ func TestCleanBrowserKeepsOnlyAZoneNameItCanUse(t *testing.T) {
 	b.TimeZoneName, b.ScreenWidth = "Europe/Berlin", 0
 	if got, _ := CleanBrowser(b); got.TimeZoneName != "" {
 		t.Errorf("kept %q beside numbers that cannot be trusted", got.TimeZoneName)
+	}
+}
+
+// The calls say they come from the desktop site, which no phone's browser does.
+func TestAPhonesBrowserIsNeitherRecordedNorSent(t *testing.T) {
+	phones := map[string]func(*Browser){
+		"an iPhone":              func(b *Browser) { b.UserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Example/1.0" },
+		"an iPad":                func(b *Browser) { b.UserAgent = "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) Example/1.0" },
+		"an Android tablet":      func(b *Browser) { b.UserAgent = "Mozilla/5.0 (Linux; Android 15) Example/1.0" },
+		"a mobile Firefox":       func(b *Browser) { b.UserAgent = "Mozilla/5.0 (Mobile; rv:140.0) Gecko Firefox/140.0" },
+		"one that only hints it": func(b *Browser) { b.Mobile = "?1" },
+	}
+	for name, make := range phones {
+		b := madeUpBrowser()
+		make(&b)
+		if _, ok := CleanBrowser(b); ok {
+			t.Errorf("%s: recorded", name)
+		}
+		// One recorded before is not sent either.
+		if got := identity(&b); got != (yandex.Identity{}) {
+			t.Errorf("%s: sent as %+v", name, got)
+		}
 	}
 }

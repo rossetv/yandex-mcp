@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,9 +53,9 @@ func (b Browser) OffsetAt(at time.Time) int {
 }
 
 // CleanBrowser is the check every recorded browser passes before it is saved: it drops what cannot be
-// sent on. It is not ok when the user agent is not a browser's, and then nothing is to be recorded.
+// sent on. It is not ok when the user agent is not a computer's browser's, and then nothing is to be recorded.
 func CleanBrowser(b Browser) (Browser, bool) {
-	if !strings.HasPrefix(b.UserAgent, "Mozilla/5.0 ") || !headerText(b.UserAgent, 512) {
+	if !strings.HasPrefix(b.UserAgent, "Mozilla/5.0 ") || !headerText(b.UserAgent, 512) || phone(b) {
 		return Browser{}, false
 	}
 	if !browserLanguage.MatchString(b.Language) {
@@ -78,10 +79,18 @@ func CleanBrowser(b Browser) (Browser, bool) {
 	return b, true
 }
 
+// phone says whether the browser is a phone's or a tablet's: the calls are the desktop site's, which
+// is never used from one.
+func phone(b Browser) bool {
+	return b.Mobile == "?1" || slices.ContainsFunc([]string{"Mobi", "Android", "iPhone", "iPad"}, func(mark string) bool {
+		return strings.Contains(b.UserAgent, mark)
+	})
+}
+
 // identity is the browser a person's calls go out as, without the device and login they are for. With
-// no browser recorded the client sends its standard one.
+// no computer's browser recorded the client sends its standard one.
 func identity(b *Browser) yandex.Identity {
-	if b == nil {
+	if b == nil || phone(*b) {
 		return yandex.Identity{}
 	}
 	return yandex.Identity{UserAgent: b.UserAgent, Brands: b.Brands, Mobile: b.Mobile, Platform: b.Platform}
