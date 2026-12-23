@@ -206,7 +206,7 @@ func newWorld() []*place {
 		{slug: "green_crate", name: "Green Crate Market", brand: "greencrate", business: shop,
 			lat: 51.1310, lon: 71.4260, deliveryFee: 600, minOrder: 1500, items: greenCrate()},
 		{slug: "blue_door", name: "Blue Door Grocery", brand: "bluedoor", business: shop,
-			lat: 51.1220, lon: 71.4390, deliveryFee: 450, minOrder: 1000, items: []*item{
+			lat: 51.1220, lon: 71.4390, deliveryFee: 1200, minOrder: 1000, items: []*item{
 				product(7001, "Dairy", "Whole milk", "1 l", 520), product(7002, "Bakery", "Rye bread", "400 g", 360),
 				product(7003, "Fruit", "Green apples", "1 kg", 980),
 			}},

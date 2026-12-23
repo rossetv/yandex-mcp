@@ -328,7 +328,7 @@ func billOf(p *place, k *cart) bill {
 	return b
 }
 
-func lineJSON(k *cart, l *line) map[string]any {
+func lineJSON(k *cart, l *line, restaurantDish bool) map[string]any {
 	price, off := l.unit()
 	options := []any{}
 	for _, p := range l.picks {
@@ -355,7 +355,7 @@ func lineJSON(k *cart, l *line) map[string]any {
 		menu["weight_data"] = weightData(it)
 	}
 	out := map[string]any{
-		"id": l.id, "item_id": it.num, "item_uid": fmt.Sprintf("uid-%d", it.num), "public_id": it.public, "name": it.name, "quantity": l.quantity,
+		"id": l.id, "item_id": itemID(it, restaurantDish), "item_uid": fmt.Sprintf("uid-%d", it.num), "public_id": it.public, "name": it.name, "quantity": l.quantity,
 		"price": price, "decimal_price": strconv.Itoa(price), "subtotal": strconv.Itoa(price * l.quantity), "weight": it.size,
 		"promo_price": nil, "decimal_promo_price": nil, "promo_subtotal": nil,
 		"item_options": options, "place_menu_item": menu,
@@ -366,6 +366,31 @@ func lineJSON(k *cart, l *line) map[string]any {
 	}
 	return out
 }
+
+// A shop product's line has no number: Yandex sends 0.
+func itemID(it *item, restaurantDish bool) int64 {
+	if restaurantDish {
+		return it.num
+	}
+	return 0
+}
+
+// sum is an amount as the bill writes it: a template, its thousands parted by a no-break space.
+func sum(tenge int) string {
+	n := strconv.Itoa(tenge)
+	if len(n) > 3 {
+		n = n[:len(n)-3] + "\u00a0" + n[len(n)-3:]
+	}
+	return n + " $SIGN$$CURRENCY$"
+}
+
+func country() map[string]any {
+	cur := currency()
+	cur["template"], cur["text"] = "$VALUE$ $SIGN$$CURRENCY$", "tenge"
+	return map[string]any{"code": "KZ", "currency": cur, "id": 5}
+}
+
+const bagName = "Bag"
 
 // cartJSON is one place's cart with its bill; k is nil when there is none.
 func (s *Server) cartJSON(p *place, k *cart) map[string]any {
@@ -380,17 +405,19 @@ func (s *Server) cartJSON(p *place, k *cart) map[string]any {
 	if len(k.lines) > 0 {
 		b, updated = billOf(p, k), k.updated.Format(time.RFC3339)
 		for _, l := range k.lines {
-			items = append(items, lineJSON(k, l))
+			items = append(items, lineJSON(k, l, p.business == restaurant))
 			price, _ := l.unit()
 			changed = changed || price != l.seenPrice
 		}
 	}
 	out := map[string]any{
 		"id": k.id, "revision": k.revision, "place_slug": k.slug, "items": items, "charges": []any{}, "additional_payments": []any{},
-		"decimal_subtotal": strconv.Itoa(b.subtotal), "decimal_delivery_fee": strconv.Itoa(b.delivery),
-		"decimal_discount": strconv.Itoa(b.discount), "decimal_total": strconv.Itoa(b.total),
+		// Not the goods: the old prices and the bag. What a discount takes off shows on the lines alone.
+		"decimal_subtotal": strconv.Itoa(b.subtotal + b.bag), "decimal_delivery_fee": strconv.Itoa(b.delivery),
+		"decimal_discount": "0", "decimal_total": strconv.Itoa(b.total), "cart_screen_total": sum(b.subtotal - b.discount + b.bag),
+		"country":       country(),
 		"shipping_type": "delivery", "is_prices_updated": changed, "updated_at": updated,
-		"delivery_time": map[string]any{"min": 35, "max": 45, "unit": "min"},
+		"delivery_time": map[string]any{"min": 35, "max": 45, "unit": "minutes"},
 	}
 	requirements := map[string]any{"violated_constraints": []any{}}
 	out["requirements"] = requirements
@@ -400,17 +427,24 @@ func (s *Server) cartJSON(p *place, k *cart) map[string]any {
 	out["place"] = map[string]any{
 		"name": p.name, "slug": p.slug, "brand_slug": p.brand, "business": p.business, "address": address(p), "available": !p.closed,
 	}
-	requirements["min_order_cost"] = p.minOrder
+	requirements["min_order_cost"], requirements["decimal_min_order_cost"] = p.minOrder, strconv.Itoa(p.minOrder)
 	if len(items) == 0 {
 		return out
 	}
-	out["charges"] = []any{
-		map[string]any{"title": "Delivery", "cost": b.delivery, "type": "delivery"},
-		map[string]any{"title": "Service fee", "cost": b.service, "type": "service_fee"},
+	charge := func(title string, tenge int) map[string]any {
+		return map[string]any{"title": title, "cost": sum(tenge), "type": "delivery"}
 	}
+	charges := []any{charge("Delivery", b.delivery)}
 	if b.bag != 0 {
-		out["additional_payments"] = []any{map[string]any{"title": "Bag", "amount": b.bag, "type": "auto_items_fee"}}
+		charges = append([]any{charge(bagName, b.bag)}, charges...)
+		// The bag once more, in another shape.
+		out["additional_payments"] = []any{map[string]any{
+			"amount": map[string]any{"amount": sum(b.bag)}, "title": map[string]any{"text": bagName}, "type": "delivery_fee",
+		}}
 	}
+	out["charges"] = charges
+	// The service fee is nowhere else.
+	out["expenses_holding"] = map[string]any{"title": "Service fee", "holding_amount": b.service, "description": "Less on a larger order"}
 	var violated []any
 	if short := p.minOrder - (b.subtotal - b.discount); short > 0 {
 		requirements["sum_to_min_order"] = short
@@ -444,16 +478,24 @@ func (s *Server) multiCarts(c *call) (int, any) {
 		b := billOf(p, k)
 		items := []any{}
 		for _, l := range k.lines {
-			items = append(items, map[string]any{"id": l.id, "item_id": l.item.num, "public_id": l.item.public,
+			var id any = l.item.public
+			if p.business == restaurant {
+				id = l.item.num
+			}
+			items = append(items, map[string]any{"id": l.id, "item_id": id, "public_id": l.item.public,
 				"quantity": l.quantity, "item_picture_uri": l.item.picture})
 		}
+		// The bag looks like any product here.
 		if b.bag != 0 {
-			items = append(items, map[string]any{"id": 0, "item_id": 1, "public_id": publicID(1), "quantity": 1, "item_picture_uri": ""})
+			items = append(items, map[string]any{"id": firstLineID + 900000 + len(carts), "item_id": publicID(1), "public_id": publicID(1),
+				"quantity": 1, "item_picture_uri": "https://avatars.mds.yandex.net/get-dev/1/orig"})
 		}
+		goods := b.subtotal - b.discount + b.bag
 		carts = append(carts, map[string]any{
 			"cart_id": k.id, "place_slug": p.slug, "place_name": p.name, "place_business": p.business, "items": items,
-			"items_cost_decimal": strconv.Itoa(b.subtotal), "promo_subtotal_decimal": strconv.Itoa(b.subtotal - b.discount),
-			"delivery_time": map[string]any{"min": 35, "max": 45}, "country": map[string]any{"currency": currency()},
+			"items_cost_decimal": strconv.Itoa(b.total), "items_cost_template": sum(b.total),
+			"promo_subtotal_decimal": strconv.Itoa(goods), "promo_subtotal_template": sum(goods),
+			"delivery_time": map[string]any{"min": 35, "max": 45}, "country": country(),
 		})
 	}
 	return http.StatusOK, map[string]any{"carts": carts, "title": "Your carts", "subtitle": ""}

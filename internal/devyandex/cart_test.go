@@ -28,11 +28,22 @@ type cartLine struct {
 
 type fullCartAnswer struct {
 	Cart struct {
-		Items    []cartLine `json:"items"`
-		Total    string     `json:"decimal_total"`
-		Changed  bool       `json:"is_prices_updated"`
-		Payments []struct {
+		Items      []cartLine `json:"items"`
+		Total      string     `json:"decimal_total"`
+		Changed    bool       `json:"is_prices_updated"`
+		Subtotal   string     `json:"decimal_subtotal"`
+		ScreenText string     `json:"cart_screen_total"`
+		Charges    []struct {
+			Cost string `json:"cost"`
 			Type string `json:"type"`
+		} `json:"charges"`
+		Holding struct {
+			Amount int `json:"holding_amount"`
+		} `json:"expenses_holding"`
+		Payments []struct {
+			Amount struct {
+				Amount string `json:"amount"`
+			} `json:"amount"`
 		} `json:"additional_payments"`
 		Requirements struct {
 			Short    int        `json:"sum_to_min_order"`
@@ -337,5 +348,39 @@ func TestAProductThatDoesNotExistIsNamedAsTheWrongField(t *testing.T) {
 	status, _, refusal := v.add("green_crate", `"00000000-0000-4000-8000-000000009999"`, 1, "")
 	if status != 400 || len(refusal.Errors["item_id"]) == 0 {
 		t.Errorf("add = %d %v", status, refusal.Errors)
+	}
+}
+
+func TestTheBillKeepsTheServiceFeeApartAndWritesAmountsAsText(t *testing.T) {
+	t.Parallel()
+	_, v := start(t)
+	// 890 of biscuits on offer at 690.
+	v.add("green_crate", `"00000000-0000-4000-8000-000000005004"`, 1, "")
+	got := v.cart("green_crate").Cart
+	if got.Subtotal != "930" || got.Total != "2429" || got.ScreenText != "730 $SIGN$$CURRENCY$" || got.Holding.Amount != 1099 {
+		t.Errorf("bill %+v", got)
+	}
+	if len(got.Charges) != 2 || got.Charges[0].Cost != "40 $SIGN$$CURRENCY$" || got.Charges[1].Cost != "600 $SIGN$$CURRENCY$" ||
+		got.Charges[0].Type != "delivery" || got.Charges[1].Type != "delivery" || got.Payments[0].Amount.Amount != got.Charges[0].Cost {
+		t.Errorf("charges %+v, again %+v", got.Charges, got.Payments)
+	}
+	v.add("blue_door", `"00000000-0000-4000-8000-000000007001"`, 1, "")
+	if far := v.cart("blue_door").Cart.Charges[1].Cost; far != "1\u00a0200 $SIGN$$CURRENCY$" {
+		t.Errorf("delivery %q", far)
+	}
+	var multi struct {
+		Carts []struct {
+			Whole   string `json:"items_cost_decimal"`
+			Goods   string `json:"promo_subtotal_decimal"`
+			Country struct {
+				Currency struct {
+					Code string `json:"code"`
+				} `json:"currency"`
+			} `json:"country"`
+		} `json:"carts"`
+	}
+	v.call("POST", "/eats/v1/cart/v2/multi-carts", "{}", &multi)
+	if c := multi.Carts[1]; c.Whole != "2429" || c.Goods != "730" || c.Country.Currency.Code != "KZT" {
+		t.Errorf("carts %+v", multi.Carts)
 	}
 }
