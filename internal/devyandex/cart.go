@@ -22,8 +22,8 @@ func init() {
 const (
 	bagFee           = 40
 	serviceFee       = 99   // a restaurant's, and what a shop page advertises
-	smallServiceFee  = 1099 // a shop's on a small order
-	largeServiceFee  = 320
+	smallServiceFee  = 1000 // a shop's on a small order
+	largeServiceFee  = 500
 	serviceFeeDrop   = 4000
 	freeDeliveryFrom = 8000
 )

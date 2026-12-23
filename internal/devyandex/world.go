@@ -137,7 +137,7 @@ func noodleDishes(base int64) []*item {
 	chilli := opt(base+411, "Chilli sauce", 0)
 	chilli.max = 2
 
-	soup := dish(base+2, "Sets", "Lunch set", 3200,
+	soup := dish(base+2, "Sets", "Lunch set", 3000,
 		choose(base+21, "Soup", true, 1, 1, opt(base+211, "Miso soup", 0), opt(base+212, "Tom yum", 200), opt(base+213, "Pumpkin soup", 0)),
 		choose(base+22, "Main", true, 1, 1, opt(base+221, "Chicken noodles", 0), opt(base+222, "Tofu rice", 0), opt(base+223, "Beef noodles", 400)),
 		choose(base+23, "Drink", true, 1, 1, opt(base+231, "Green tea", 0), opt(base+232, "Berry lemonade", 0)))

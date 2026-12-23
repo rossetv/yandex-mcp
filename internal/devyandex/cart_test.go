@@ -257,14 +257,14 @@ func TestTheBillShowsTheBagTheMinimumAndAChangedPrice(t *testing.T) {
 	s, v := start(t)
 	v.add("green_crate", milk, 1, "")
 	before := v.cart("green_crate").Cart
-	// 560 of goods, 600 delivery, 1099 service fee on a small order, 40 bag.
-	if before.Total != "2299" || before.Requirements.Short != 940 || len(before.Requirements.Violated) != 1 ||
+	// 560 of goods, 600 delivery, 1000 service fee on a small order, 40 bag.
+	if before.Total != "2200" || before.Requirements.Short != 940 || len(before.Requirements.Violated) != 1 ||
 		len(before.Payments) != 1 || before.Changed {
 		t.Errorf("bill %+v", before)
 	}
 	s.SetPrice("green_crate", strings.Trim(milk, `"`), 4200)
 	after := v.cart("green_crate").Cart
-	if after.Total != "5160" || !after.Changed || len(after.Requirements.Violated) != 0 {
+	if after.Total != "5340" || !after.Changed || len(after.Requirements.Violated) != 0 {
 		t.Errorf("bill after %+v", after)
 	}
 }
@@ -357,7 +357,7 @@ func TestTheBillKeepsTheServiceFeeApartAndWritesAmountsAsText(t *testing.T) {
 	// 890 of biscuits on offer at 690.
 	v.add("green_crate", `"00000000-0000-4000-8000-000000005004"`, 1, "")
 	got := v.cart("green_crate").Cart
-	if got.Subtotal != "930" || got.Total != "2429" || got.ScreenText != "730 $SIGN$$CURRENCY$" || got.Holding.Amount != 1099 {
+	if got.Subtotal != "930" || got.Total != "2330" || got.ScreenText != "730 $SIGN$$CURRENCY$" || got.Holding.Amount != 1000 {
 		t.Errorf("bill %+v", got)
 	}
 	if len(got.Charges) != 2 || got.Charges[0].Cost != "40 $SIGN$$CURRENCY$" || got.Charges[1].Cost != "600 $SIGN$$CURRENCY$" ||
@@ -380,7 +380,7 @@ func TestTheBillKeepsTheServiceFeeApartAndWritesAmountsAsText(t *testing.T) {
 		} `json:"carts"`
 	}
 	v.call("POST", "/eats/v1/cart/v2/multi-carts", "{}", &multi)
-	if c := multi.Carts[1]; c.Whole != "2429" || c.Goods != "730" || c.Country.Currency.Code != "KZT" {
+	if c := multi.Carts[1]; c.Whole != "2330" || c.Goods != "730" || c.Country.Currency.Code != "KZT" {
 		t.Errorf("carts %+v", multi.Carts)
 	}
 }

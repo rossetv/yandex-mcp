@@ -242,7 +242,7 @@ func (s *Server) menuSearch(c *call) (int, any) {
 			"uid": uid, "public_id": it.public, "name": it.name, "slug": fmt.Sprintf("item-%d", it.num), "description": it.desc,
 			"available": it.available(), "inStock": it.stock, "price": it.price, "decimalPrice": fmt.Sprintf("%d.00", it.price),
 			"promoPrice": promo, "decimalPromoPrice": decimalPromo, "promoTypes": []any{}, "optionGroups": []any{},
-			"weight": it.size, "adult": it.adult, "shippingType": "delivery", "rating": map[string]any{"text": "80% (23)"},
+			"weight": it.size, "adult": it.adult, "shippingType": "delivery", "rating": map[string]any{"text": "90% (10)"},
 		}
 		if it.soldOut {
 			product["inStock"] = 0

@@ -113,7 +113,7 @@ func TestStoreSearchReadsExactPricesAndSkipsWhatItCannotRead(t *testing.T) {
 		null, {"slug":"odd","title":7,"business":"shop"},
 		{"slug":"lavka_x","title":"L","business":"shop"}, {"slug":"dark","title":"D","business":"store"},
 		{"slug":"corner","title":"Corner","brand":{"slug":"corner"},"business":"shop","link":{"web":"//elsewhere.example.com/x"},"items":[
-			{"public_id":"p1","title":"Tea","price":"524 ₸","decimal_price":"524.50","decimal_old_price":"600","in_stock":320,
+			{"public_id":"p1","title":"Tea","price":"500 ₸","decimal_price":"500.50","decimal_old_price":"600","in_stock":100,
 			 "gallery":[{"url":"asset://star"},{"url":"/images/1/ab-{w}x{h}.jpeg"}]},
 			{"public_id":"p2","title":"No price","decimal_price":null},
 			{"public_id":"p3","title":["odd"],"decimal_price":"1"},
@@ -123,8 +123,8 @@ func TestStoreSearchReadsExactPricesAndSkipsWhatItCannotRead(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	it := got[0].Items[0]
-	if it.ID != "p1" || it.Price != (Money{52450, "KZT"}) || it.OldPrice == nil || *it.OldPrice != (Money{60000, "KZT"}) ||
-		*it.InStock != 320 || it.ImageURL != "https://eda.yandex/images/1/ab-600x600.jpeg" {
+	if it.ID != "p1" || it.Price != (Money{50050, "KZT"}) || it.OldPrice == nil || *it.OldPrice != (Money{60000, "KZT"}) ||
+		*it.InStock != 100 || it.ImageURL != "https://eda.yandex/images/1/ab-600x600.jpeg" {
 		t.Errorf("%+v", it)
 	}
 	if got[0].Link != "https://"+testHost+"/retail/corner?placeSlug=corner" {
