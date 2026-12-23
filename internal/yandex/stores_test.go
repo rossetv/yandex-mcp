@@ -66,6 +66,18 @@ func TestNearbyStoresLeaveOutLavkaAndTheFarAway(t *testing.T) {
 	}
 }
 
+func TestStoreShopsListIsAskedForWithNoFixedRegion(t *testing.T) {
+	t.Parallel()
+	c, fake := storeFake(t)
+	if _, err := c.NearbyStores(context.Background(), storeToken, storeAt, KindShop); err != nil {
+		t.Fatal(err)
+	}
+	calls := fake.Calls()
+	if body := string(calls[len(calls)-1].Body); !strings.Contains(body, `"shops"`) || strings.Contains(body, "region") {
+		t.Errorf("sent %s", body)
+	}
+}
+
 func TestStoreSearchAcrossStoresGivesThemWithTheirItems(t *testing.T) {
 	t.Parallel()
 	c, fake := storeFake(t)
@@ -122,17 +134,19 @@ func TestStoreSearchReadsExactPricesAndSkipsWhatItCannotRead(t *testing.T) {
 func TestStorePictureAddressesAreOnlyThoseThatServeAPicture(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
-		"/images/1/a-{w}x{h}.jpg":                     "https://eda.yandex/images/1/a-600x600.jpg",
-		"https://eda.yandex/images/1/a-{w}x{h}.jpeg":  "https://eda.yandex/images/1/a-600x600.jpeg",
-		"https://avatars.mds.yandex.net/get-x/1/orig": "https://avatars.mds.yandex.net/get-x/1/orig",
-		"/images/1/a.png":                             "",
-		"//elsewhere.example.com/a-{w}x{h}.jpg":       "",
-		"http://eda.yandex/images/1/a.jpg":            "",
-		"https://eda.yandex.example.com/a.jpg":        "",
-		"https://eda.yandex@elsewhere.example.com/a":  "",
-		"https://eda.yandex:8443/a.jpg":               "",
-		"asset://rating_star":                         "",
-		"images/1/a-{w}x{h}.jpg":                      "",
+		"/images/1/a-{w}x{h}.jpg":                             "https://eda.yandex/images/1/a-600x600.jpg",
+		"https://eda.yandex/images/1/a-{w}x{h}.jpeg":          "https://eda.yandex/images/1/a-600x600.jpeg",
+		"https://avatars.mds.yandex.net/get-x/1/orig":         "https://avatars.mds.yandex.net/get-x/1/600x600",
+		"https://avatars.mds.yandex.net/get-eda/1/ab/{w}x{h}": "https://avatars.mds.yandex.net/get-eda/1/ab/600x600",
+		"https://eda.yandex/images/1/orig":                    "https://eda.yandex/images/1/orig",
+		"/images/1/a.png":                                     "",
+		"//elsewhere.example.com/a-{w}x{h}.jpg":               "",
+		"http://eda.yandex/images/1/a.jpg":                    "",
+		"https://eda.yandex.example.com/a.jpg":                "",
+		"https://eda.yandex@elsewhere.example.com/a":          "",
+		"https://eda.yandex:8443/a.jpg":                       "",
+		"asset://rating_star":                                 "",
+		"images/1/a-{w}x{h}.jpg":                              "",
 	} {
 		if got := pictureURL(in); got != want {
 			t.Errorf("%q gave %q", in, got)

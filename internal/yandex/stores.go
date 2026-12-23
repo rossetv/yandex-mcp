@@ -19,10 +19,7 @@ const (
 	pathTextSearch = "/eats/v1/full-text-search/v1/search"
 	pathShopPage   = "/eats/v1/retail-catalog/v1/shop"
 
-	// The region the site's own shops list names.
-	shopsRegion = 128
-
-	// The one picture size tried that is both large enough to look at and served.
+	// A size the picture servers are known to serve, large enough to look at.
 	pictureSide = "600"
 
 	seenFor = time.Hour
@@ -171,6 +168,10 @@ func pictureURL(s string) string {
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Host != "eda.yandex" && u.Host != "avatars.mds.yandex.net" {
 		return ""
 	}
+	// The original can be very large.
+	if base, ok := strings.CutSuffix(u.Path, "/orig"); ok && u.Host == "avatars.mds.yandex.net" {
+		u.Path, u.RawPath = base+"/"+pictureSide+"x"+pictureSide, ""
+	}
 	return u.String()
 }
 
@@ -214,7 +215,7 @@ type geo struct {
 func (c *Client) NearbyStores(ctx context.Context, token string, at Point, kind Kind) ([]Store, error) {
 	body := map[string]any{"location": geo(at), "order_mode": "default"}
 	if kind == KindShop {
-		body = map[string]any{"location": geo(at), "region_id": shopsRegion,
+		body = map[string]any{"location": geo(at),
 			"view": map[string]string{"type": "collection", "slug": "shops"}}
 	}
 	var out struct {
