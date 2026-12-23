@@ -269,7 +269,11 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 		older = " There may be older orders: pass next_cursor as cursor for them."
 	}
 	if len(out.Orders) == 0 {
-		return out, "No orders are listed. " + thinList + older, nil
+		none := "No older orders are listed. "
+		if in.Cursor == "" {
+			none = "Yandex Eats lists no orders for this account. "
+		}
+		return out, none + thinList + older, nil
 	}
 	return out, fmt.Sprintf("%d order(s), newest first. The list names what was in an order but gives no quantities: track_order with a number gives its lines.", len(out.Orders)) +
 		older + countNote(out.Orders), nil

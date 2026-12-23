@@ -192,3 +192,17 @@ func TestATrackedOrderTheNewestPagesLackSaysWhyItHasNoTotal(t *testing.T) {
 		t.Errorf("%s %+v", got.said, o)
 	}
 }
+
+func TestAnEmptyHistoryIsToldAsYandexListingNoOrdersForTheAccount(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	r.on(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != "/eats/v1/orders-info/v1/orders" {
+			return false
+		}
+		_, _ = w.Write([]byte(`{"orders":[]}`))
+		return true
+	})
+	_, got := ask[historyOut](t, r, "order_history", `{}`)
+	wantAll(t, got.said, "Yandex Eats lists no orders for this account.", thinList)
+}
