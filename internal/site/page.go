@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/shop"
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
@@ -32,6 +33,7 @@ var notices = map[string]string{
 	"not_saved":      "That was not saved: this server could not write it. Try again in a moment.",
 	"expired":        "Your Yandex sign-in has expired. Link your account again.",
 	"not_linked":     "No Yandex account is linked. Link one first.",
+	"choose_address": "Choose a delivery address first: Yandex Eats lists your saved cards for an address.",
 	"yandex_slow":    "Yandex Eats is slow right now. Reload in a moment to see the rest.",
 	"needs_limit":    "Set a limit first: ordering stays refused until you do.",
 	"needs_choice":   "Pick one of the saved options.",
@@ -254,6 +256,10 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	}
 	cards, err := s.choices.Cards(ctx, id, s.cfg.Cards(rec))
 	switch {
+	case errors.Is(err, shop.ErrChooseAddress):
+		v.Notice = notices["choose_address"]
+	// The page already says that no address is saved.
+	case errors.Is(err, shop.ErrNoAddress):
 	case err != nil:
 		v.CardsError = true
 	case cards.NeedsBasket:

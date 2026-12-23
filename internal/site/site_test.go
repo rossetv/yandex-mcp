@@ -20,6 +20,7 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/devaccess"
 	"github.com/rossetv/yandex-mcp/internal/devyandex"
+	"github.com/rossetv/yandex-mcp/internal/shop"
 	"github.com/rossetv/yandex-mcp/internal/vault"
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
@@ -496,4 +497,16 @@ func TestAmountsAndAgesAreWrittenForAPerson(t *testing.T) {
 			t.Errorf("%s: %q, want %q", d, got, want)
 		}
 	}
+}
+
+func TestCardsNotReadForWantOfAnAddressAreNotCalledUnreadable(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.cardErr = shop.ErrChooseAddress
+	body := g.visit(t, alex, "/")
+	has(t, body, true, "Choose a delivery address first", "Choose an address")
+	has(t, body, false, "saved cards can't be read")
+
+	g.cardErr = shop.ErrNoAddress
+	has(t, g.visit(t, alex, "/"), false, "saved cards can't be read", "Choose a delivery address first")
 }
