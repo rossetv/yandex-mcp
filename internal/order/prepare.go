@@ -181,7 +181,7 @@ func (p *Preparer) build(ctx context.Context, token, account, store string, spee
 	}
 	if len(cart.Violations) > 0 {
 		// Which sum Yandex counts towards a minimum is not known, so the amount missing alone refuses nothing.
-		if s := bill.BelowMinimum(); s != "" {
+		if s := bill.BelowMinimum(); s != "" && cart.UnderMinimum && len(cart.Violations) == 1 {
 			return Quote{}, &Refusal{Reason: s, Quoted: strings.Join(cart.Violations, "; "),
 				Advice: "Tell the person, and ask what they want to add."}
 		}

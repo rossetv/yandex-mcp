@@ -3,6 +3,8 @@ package order
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -308,6 +310,29 @@ func TestPrepareSaysWhetherAnAddressIsGoneOrNoneIsSaved(t *testing.T) {
 			c.arrange(e)
 			_, err := e.p.Prepare(ctx, person, noodles, false)
 			refused(t, err, c.says)
+		})
+	}
+}
+
+func TestPrepareDoesNotAskForMoreAtAStoreThatIsClosedToo(t *testing.T) {
+	// Which sum Yandex counts is not known: it can say only that the store is closed of goods that look short.
+	minimum := regexp.MustCompile(`\{"title":"Minimum order"[^}]*\},|"sum_to_min_order":\d+,`)
+	for name, counted := range map[string]bool{"Yandex says both": true, "Yandex says only closed": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.add(noodles, tea, 1)
+			e.dev.CloseStore(noodles)
+			if !counted {
+				e.on(func(w http.ResponseWriter, r *http.Request) bool {
+					rec := httptest.NewRecorder()
+					e.dev.ServeHTTP(rec, r)
+					w.WriteHeader(rec.Code)
+					_, _ = w.Write(minimum.ReplaceAll(rec.Body.Bytes(), nil))
+					return true
+				})
+			}
+			_, err := e.p.Prepare(ctx, person, noodles, false)
+			refused(t, err, "does not take this basket")
 		})
 	}
 }
