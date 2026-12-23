@@ -1224,3 +1224,40 @@ func TestALongRetryAfterDoesNotPutOffWhatIsDueOnAnUnpaidOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestNobodyIsSaidToBeLookingForAnOrderOnceItsLoginIsGone(t *testing.T) {
+	for name, gone := range map[string]func(*env){
+		"another login is linked": func(e *env) { e.link(devyandex.SessionB) },
+		"the account is unlinked": func(e *env) { must(e.t, e.sessions.Unlink(person)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.unclear()
+			gone(e)
+			res, err := e.p.CheckPayment(ctx, person)
+			must(t, err)
+			if res.Status != StatusUnknown || slices.Contains(res.Notes, lookingNote) {
+				t.Fatalf("result %+v", res)
+			}
+		})
+	}
+}
+
+func TestAnOrderBeingGivenUpIsToldWithNoExpectedDelivery(t *testing.T) {
+	for name, givenUp := range map[string]bool{"waiting for the bank": false, "being given up": true} {
+		t.Run(name, func(t *testing.T) { expectedDeliveryToldUnlessGivenUp(t, givenUp) })
+	}
+}
+
+func expectedDeliveryToldUnlessGivenUp(t *testing.T, givenUp bool) {
+	e := newEnv(t)
+	if givenUp {
+		e.p.follow = func(string, string) { e.edit(func(a *accounts.Attempt) { a.Outcome = cancelAsked }) }
+	}
+	e.dev.SetPayment(devyandex.Payment{Script: devyandex.NeverApproved})
+	res := e.placed(e.quoted())
+	told := strings.Contains(strings.Join(res.Notes, " "), "expected delivery")
+	if res.GivingUp != givenUp || told == givenUp {
+		t.Errorf("given up %v: %+v", givenUp, res)
+	}
+}

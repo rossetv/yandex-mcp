@@ -440,7 +440,7 @@ func (p *Placer) Place(ctx context.Context, account, code, store string, total y
 		}
 	}
 	// The person agreed to the time prepared, which may no longer hold.
-	if expected != "" && (res.Status == StatusWaiting || res.Status == StatusPlaced) {
+	if expected != "" && !res.GivingUp && (res.Status == StatusWaiting || res.Status == StatusPlaced) {
 		res.Notes = append(res.Notes, expected)
 	}
 	return res, nil
@@ -866,6 +866,12 @@ func adviceFor(a accounts.Attempt) string {
 // GivingUp reports a waiting attempt for whose order the cancel was sent: its payment is not to be approved.
 func GivingUp(a accounts.Attempt) bool { return givingUp(a) }
 
+// signedInAs reports that Yandex Eats can still be asked as the login, without which nothing looks for its order.
+func (p *Placer) signedInAs(account, login string) bool {
+	rec, err := p.Attempts.Get(account)
+	return err == nil && linked(rec) == nil && (login == "" || rec.LoginKey == login)
+}
+
 // fromAttempt answers from an attempt as the record has it.
 func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 	zone := clockAt(p.Preparer.Accounts.Client().Host())
@@ -910,7 +916,7 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 		switch {
 		case a.State != accounts.AttemptUnknown:
 		case a.OrderNr == "":
-			if p.follow != nil && p.lookLeft(a) > 0 {
+			if p.follow != nil && p.lookLeft(a) > 0 && p.signedInAs(account, a.Login) {
 				r.Notes = append(r.Notes, lookingNote)
 			}
 		default:
