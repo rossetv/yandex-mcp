@@ -24,7 +24,10 @@ func (e *env) unclear() {
 	e.advance(time.Minute) // past the time in which it could still be on its way
 }
 
-const historyPath = "/eats/v1/orders-info/v1/orders"
+const (
+	historyPath  = "/eats/v1/orders-info/v1/orders"
+	trackingPath = "/eats/v1/eats-orders-tracking/v1/tracking-for-desktop"
+)
 
 func TestNotOrderedWithoutANumber(t *testing.T) {
 	checked := WithPersonChecked(ctx)
@@ -580,5 +583,34 @@ func TestNotOrderedReadsTheHistoryBackToTheAttempt(t *testing.T) {
 				t.Fatalf("state %q after %d pages", e.only().State, *read)
 			}
 		})
+	}
+}
+
+func TestAnOrderThatCannotBeAskedAboutIsNamedAndCanBePassedOver(t *testing.T) {
+	e := newEnv(t)
+	e.unclear()
+	history := `{"orders":[` + listedOrder("261202-1", "2030-01-02T12:00:00+00:00", 1) + `]}`
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		switch r.URL.Path {
+		case historyPath:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, history)
+		case trackingPath:
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			return false
+		}
+		return true
+	})
+	checked := WithPersonChecked(ctx)
+	_, err := e.p.Resolve(checked, person, noodles, false, "seen")
+	refused(t, err, "order 261202-1", "other_order_numbers 261202-1")
+	if e.only().State != accounts.AttemptUnknown {
+		t.Fatal("settled")
+	}
+	_, err = e.p.Resolve(WithOtherOrder(checked, "261202-1"), person, noodles, false, "seen")
+	must(t, err)
+	if e.only().State != accounts.AttemptFailed {
+		t.Fatal("not settled")
 	}
 }

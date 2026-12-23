@@ -233,11 +233,19 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 		found, others, err = mayBeIt(ctx, c, token, a, rec.Attempts, history, span{from, to}, saidOther)
 		return err
 	})
+	var unasked *unaskedError
 	switch {
 	case errors.Is(err, errOtherLogin):
 		return nil, p.otherLogin(a)
 	case errors.Is(err, accounts.ErrExpired) || errors.Is(err, accounts.ErrNotLinked):
 		return nil, err
+	// A robot check or too many calls is about the login, not about that order.
+	case errors.As(err, &unasked) && !yandex.HeldBack(err):
+		said := slices.DeleteFunc(slices.Clone(saidOther), func(nr string) bool { return yandex.CheckOrderNr(nr) != nil })
+		return nil, &Refusal{Verb: VerbResolve, Reason: "Yandex Eats lists order " + unasked.nr + ", which may be that order, and could not be asked about it",
+			Advice: "Try again shortly. If it keeps failing, ask the person to look at it in the Yandex Eats app. If it is that order, or you cannot tell, " +
+				"call resolve_order with ordered, which never sends anything. Only if the person, having looked, says that it is a different order, " +
+				"call resolve_order again with not_ordered, person_checked_app and other_order_numbers " + strings.Join(append(said, unasked.nr), ", ") + "."}
 	case err != nil:
 		return nil, &Refusal{Verb: VerbResolve, Reason: "Yandex Eats could not be asked about that order",
 			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
@@ -367,6 +375,16 @@ type candidate struct {
 	made  string
 }
 
+// unaskedError is a failure to ask about one order of the history.
+type unaskedError struct {
+	nr  string
+	err error
+}
+
+func (e *unaskedError) Error() string { return "order: asking about a listed order: " + e.err.Error() }
+
+func (e *unaskedError) Unwrap() error { return e.err }
+
 // mayBeIt gives each order of a history that no attempt holds and that may be a's: one made while a's
 // may have been; one made within farOff of that, from its store or for its total; or one of which too
 // little is told to rule it out. An order whose number is in said, which the person says is not a's, is
@@ -387,7 +405,7 @@ func mayBeIt(ctx context.Context, c *yandex.Client, token string, a accounts.Att
 		if !timed && asks {
 			details, err := c.OrderDetails(ctx, token, o.Number)
 			if err != nil && !noSuchOrder(err) {
-				return nil, nil, err
+				return nil, nil, &unaskedError{o.Number, err}
 			}
 			when, layout, timed = madeAt(details.Date, a.StartedAt, zone)
 		}
@@ -409,7 +427,7 @@ func mayBeIt(ctx context.Context, c *yandex.Client, token string, a accounts.Att
 		}
 		t, err := c.Track(ctx, token, o.Number)
 		if err != nil && !noSuchOrder(err) {
-			return nil, nil, err
+			return nil, nil, &unaskedError{o.Number, err}
 		}
 		sameTotal := o.Total != nil && *o.Total == a.Total
 		switch {
