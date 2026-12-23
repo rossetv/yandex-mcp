@@ -55,6 +55,8 @@ type env struct {
 	// agesOut, when set, is a cookie that ages out as the addresses are asked for, which are then
 	// answered as to an anonymous visitor who has none: an empty list, with a success.
 	agesOut atomic.Pointer[string]
+	// refusesLaunch makes the login check answer with a refusal that says why.
+	refusesLaunch atomic.Bool
 }
 
 func newEnv(t *testing.T) *env {
@@ -68,6 +70,12 @@ func newEnv(t *testing.T) *env {
 			e.dev.AgeOut(*c)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		if e.refusesLaunch.Load() && r.URL.Path == launchPath {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"code":"BAD_REQUEST","message":"made-up refusal"}`))
 			return
 		}
 		e.dev.ServeHTTP(w, r)
@@ -505,6 +513,14 @@ func TestACheckAfterTheCallNeverSaysNothingWasSent(t *testing.T) {
 	err = e.sess.WithFreshSession(ctx, e.id, nothing)
 	if !errors.Is(err, context.Canceled) || !errors.Is(err, yandex.ErrNotSent) {
 		t.Errorf("before fn: %v", err)
+	}
+	// A refusal of the check is not a refusal of what fn sent.
+	err = e.use(func(context.Context, string) error {
+		e.refusesLaunch.Store(true)
+		return yandex.ErrUnauthorized
+	})
+	if err == nil || yandex.SortOrderError(err) != yandex.OrderUnknown {
+		t.Errorf("a refused check: %v", err)
 	}
 }
 

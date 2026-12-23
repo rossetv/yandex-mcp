@@ -101,16 +101,14 @@ func (s *Sessions) run(ctx context.Context, id string, fresh bool, fn func(conte
 		return err
 	}
 	if err := s.check(ctx, id, rec.LoginKey, token); err != nil {
-		if errors.Is(err, yandex.ErrNotSent) {
-			return afterCall{err}
-		}
-		return err
+		return afterCall{err}
 	}
 	return refusedOnce{}
 }
 
-// afterCall is the error of a check that never left, made after fn: what fn sent did leave, so it must
-// not match yandex.ErrNotSent. It does not unwrap, so that nothing reaches the mark behind it.
+// afterCall is the error of a login check made after fn. It says nothing of what fn sent, so it must
+// match nothing that reads as "that was not done": yandex.ErrNotSent or a refusal of Yandex or of the
+// client. It does not unwrap, so that nothing reaches those behind it.
 type afterCall struct{ err error }
 
 func (e afterCall) Error() string { return e.err.Error() }
@@ -119,7 +117,13 @@ func (e afterCall) Is(target error) bool {
 	return target != yandex.ErrNotSent && errors.Is(e.err, target)
 }
 
-func (e afterCall) As(target any) bool { return errors.As(e.err, target) }
+func (e afterCall) As(target any) bool {
+	switch target.(type) {
+	case **yandex.StatusError, **yandex.RefusedError:
+		return false
+	}
+	return errors.As(e.err, target)
+}
 
 // refused is true for an answer that says the cookie may no longer sign in.
 func refused(err error) bool {
