@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -140,4 +141,20 @@ func TestAComboInABasketIsSaidNotToBeListed(t *testing.T) {
 		t.Fatalf("%q %+v", got.said, view.Baskets)
 	}
 	wantAll(t, got.said, "combo", "not listed")
+}
+
+func TestAnUnclearClearingIsNotToldAsNoStore(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	r.on(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != "/eats/v1/cart/v2/full-carts" {
+			return false
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	})
+	out, _ := ask[clearOut](t, r, "clear_baskets", `{"stores":["no_such_store"]}`)
+	if len(out.Stores) != 1 || out.Stores[0].Emptied || out.Stores[0].Reason == noStoreNamed {
+		t.Errorf("%+v", out)
+	}
 }

@@ -101,6 +101,8 @@ type Emptied struct {
 	Name    string `json:"store_name,omitempty"`
 	Emptied bool   `json:"emptied"`
 	Reason  string `json:"reason,omitempty"` // why not
+	// NoneSeen means no basket was seen at the store, so nothing was sent to it.
+	NoneSeen bool `json:"-"`
 }
 
 const (
@@ -152,7 +154,7 @@ func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, 
 		}
 		var refusal *yandex.StatusError
 		if errors.As(err, &refusal) {
-			e.Reason = "Yandex refused to show the basket at this store"
+			e.Reason, e.NoneSeen = "Yandex refused to show the basket at this store", true
 			return nil
 		}
 		if err != nil {
@@ -162,7 +164,7 @@ func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, 
 			e.Name = cart.StoreName
 		}
 		if len(cart.Lines) == 0 && !cart.Combos {
-			e.Reason = noBasket
+			e.Reason, e.NoneSeen = noBasket, true
 			return nil
 		}
 		err = c.EmptyCart(ctx, token, at, e.Store)

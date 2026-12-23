@@ -306,7 +306,7 @@ func clearBaskets(ctx context.Context, c *Call, in clearIn) (any, string, error)
 	var done, not []string
 	for _, e := range emptied {
 		slug := shortened(e.Store)
-		if !e.Emptied && !in.All && unknownStore(ctx, c, e.Store, at) {
+		if e.NoneSeen && !in.All && unknownStore(ctx, c, e.Store, at) {
 			e.Reason = noStoreNamed
 		}
 		out.Stores = append(out.Stores, clearedView{Store: slug, Emptied: e.Emptied, Reason: e.Reason, Untrusted: Untrusted{Name: shortened(e.Name)}})
