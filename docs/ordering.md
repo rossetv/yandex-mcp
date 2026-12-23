@@ -17,7 +17,7 @@ claude mcp remove yandex --scope user
 claude mcp add yandex --scope user --env YANDEX_MCP_ORDERING=on -- "$PWD/bin/yandex-mcp" stdio
 ```
 
-In Claude Desktop, instead add `"env": { "YANDEX_MCP_ORDERING": "on" }` to [its entry](own-computer.md#claude-desktop). Claude can change the limit too, when you tell it an amount. With several cards, choose one on your site or with [`set card`](own-computer.md#choose-an-address-and-a-card). On a site, [linking again](linking.md#link-again) turns ordering off; on your own computer it follows `YANDEX_MCP_ORDERING` alone.
+In Claude Desktop, instead add `"env": { "YANDEX_MCP_ORDERING": "on" }` to [its entry](own-computer.md#claude-desktop). Claude can change the limit too; only its instructions keep it to amounts you say. With several cards, choose one on your site or with [`set card`](own-computer.md#choose-an-address-and-a-card). On a site, [linking again](linking.md#link-again) turns ordering off; on your own computer it follows `YANDEX_MCP_ORDERING` alone.
 
 ## When your bank asks
 
