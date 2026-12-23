@@ -169,6 +169,8 @@ type Cart struct {
 	Total      Money      `json:"total"`    // Yandex's own
 	MinOrder   Money      `json:"min_order"`
 	Violations []string   `json:"violations,omitempty"`
+	// PricesUpdated is Yandex's own word that prices in this basket have been updated.
+	PricesUpdated bool `json:"prices_updated,omitempty"`
 }
 
 // Speed is how fast a delivery is.

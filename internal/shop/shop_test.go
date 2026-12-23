@@ -198,44 +198,6 @@ func TestAWriteIsNeverAppliedTwice(t *testing.T) {
 	}
 }
 
-func TestALineChangedIntoAnotherKeepsBothQuantities(t *testing.T) {
-	for name, c := range map[string]struct {
-		fail   string
-		status int
-		want   Result
-		writes []string
-		held   []int
-	}{
-		"all goes well":          {"", 0, Changed, []string{"PUT", "DELETE"}, []int{2}},
-		"the removal is refused": {"DELETE", 400, Refused, []string{"PUT"}, []int{2, 2}},
-		"the change is refused":  {"PUT", 400, Refused, nil, []int{2, 1}},
-		"the change is lost":     {"PUT", 500, Unclear, nil, []int{2, 1}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e := newEnv(t)
-			first := e.update(t, noodles, Line{ItemID: bowl, Quantity: n(2), Options: yandex.Picks{soy}},
-				Line{ItemID: bowl, Quantity: n(1), Options: yandex.Picks{penut}})
-			before := len(e.writes(0))
-			if c.fail != "" {
-				e.once(c.fail, "/api/v1/cart/", c.status, false)
-			}
-			out := e.update(t, noodles, Line{Line: first.Outcomes[0].Line, Options: yandex.Picks{penut}, Quantity: n(1)})
-			var methods []string
-			for _, w := range e.writes(before) {
-				method, _, _ := strings.Cut(w, " ")
-				methods = append(methods, method)
-			}
-			if out.Outcomes[0].Result != c.want || !slices.Equal(methods, c.writes) {
-				t.Errorf("%s %v, want %s %v", out.Outcomes[0].Result, methods, c.want, c.writes)
-			}
-			if got := quantities(e.lines(t, person, noodles)); !slices.Equal(got, c.held) {
-				t.Errorf("basket %v, want %v", got, c.held)
-			}
-		})
-	}
-}
-
 func TestAnotherPersonsLineIsNotTouched(t *testing.T) {
 	e := newEnv(t)
 	theirs, err := Update(context.Background(), e.s, other, noodles, at, []Line{{ItemID: tea}})
@@ -498,7 +460,7 @@ func TestAPriceUnlikeTheMenusIsSaid(t *testing.T) {
 		"weighed, dearer":      {yandex.CartLine{ItemID: "8", UnitPrice: kzt(1), Weight: &yandex.Weight{PerKg: kzt(80000)}}, true},
 	} {
 		c.line.Available = true
-		if got := m.check(c.line); (len(got.Warnings) == 1) != c.said || got.Unavailable {
+		if got := m.check(c.line, linePrice(c.line)); (len(got.Warnings) == 1) != c.said || got.Unavailable {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}

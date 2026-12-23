@@ -15,7 +15,7 @@ var (
 )
 
 // Lock takes the lock of one account's basket at one store and returns the function that frees it.
-// Reading, merging and writing a basket, and an order from its re-quote to its recorded outcome,
+// Reading, changing and writing a basket, and an order from its re-quote to its recorded outcome,
 // all happen under it. A lock nobody holds or waits for is forgotten, so the table stays small.
 func Lock(account, store string) (unlock func()) {
 	k := key{account, store}

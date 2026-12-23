@@ -178,9 +178,6 @@ func TestContradictingRequestsAreRefusedBeforeAnythingIsSent(t *testing.T) {
 		"a line made into what an item asks for": func(id []string) []Line {
 			return []Line{{Line: id[0], Options: pNori}, {ItemID: bowl, Options: pNori, Quantity: n(5)}}
 		},
-		"a line made into another that is named too": func(id []string) []Line {
-			return []Line{{Line: id[0], Options: pNut}, {Line: id[1], Quantity: n(5)}}
-		},
 		"the same new item twice": func([]string) []Line {
 			return []Line{{ItemID: tea}, {ItemID: tea, Quantity: n(3)}}
 		},
@@ -200,18 +197,6 @@ func TestContradictingRequestsAreRefusedBeforeAnythingIsSent(t *testing.T) {
 				t.Error("sent:", got)
 			}
 		})
-	}
-}
-
-func TestALineIsNotMergedIntoOneWhoseOwnChangeIsRefused(t *testing.T) {
-	e := newEnv(t)
-	id := e.three(t, 2)
-	e.dev.SellOutOption(noodles, bowl, 1323)
-	before := len(e.writes(0))
-	out := e.update(t, noodles, Line{Line: id[0], Options: pNut},
-		Line{Line: id[1], Options: yandex.Picks{soy, {GroupID: "1032", OptionID: "1323", Count: 1}}})
-	if got := results(out); !slices.Equal(got, []Result{Refused, Refused}) || len(e.writes(before)) != 0 {
-		t.Fatal(out.Outcomes, e.writes(before))
 	}
 }
 
@@ -336,6 +321,8 @@ func TestSeveralAddressesWithNoneChosenAreNotGuessedBetween(t *testing.T) {
 		"the chosen one":         {[]yandex.Address{home, work}, "2", "2", nil},
 		"several, none chosen":   {[]yandex.Address{home, work}, "", "", ErrChooseAddress},
 		"the chosen one is gone": {[]yandex.Address{home, work}, "9", "", ErrChooseAddress},
+		"gone with one left":     {[]yandex.Address{home}, "9", "", ErrChooseAddress},
+		"gone with none left":    {nil, "9", "", ErrNoAddress},
 	} {
 		got, err := DeliveryAddress(context.Background(),
 			saved{AddressChoices: accounts.AddressChoices{Addresses: c.saved, ChosenID: c.chosen}}, person)
@@ -455,39 +442,31 @@ func (e *env) pair(t *testing.T, soys, nuts int) []string {
 	return []string{out.Outcomes[0].Line, out.Outcomes[1].Line}
 }
 
-func TestAMergeStopsAtTheMostALineHolds(t *testing.T) {
-	for name, c := range map[string]struct {
-		soys int
-		want Result
-		held []string
-	}{
-		"one over": {600, Refused, []string{"600x1311", "400x1312"}},
-		"just at":  {599, Changed, []string{"", "999x1312"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e := newEnv(t)
-			id := e.pair(t, c.soys, 400)
-			before := len(e.writes(0))
-			got := e.update(t, noodles, Line{Line: id[0], Options: pNut}).Outcomes[0]
-			if got.Result != c.want || c.want == Refused && len(e.writes(before)) != 0 {
-				t.Error(got.Result, got.Reason, e.writes(before))
-			}
-			if held := e.held(t, id); !slices.Equal(held, c.held) {
-				t.Error(held)
-			}
-		})
-	}
-}
-
-func TestALineLeftInTheWayByTheLimitKeepsOthersOut(t *testing.T) {
+func TestChangingALineLeavesItsEqualAlone(t *testing.T) {
 	e := newEnv(t)
 	id := e.pair(t, 600, 400)
-	id = append(id, e.update(t, noodles, Line{ItemID: bowl, Options: pNori}).Outcomes[0].Line)
 	before := len(e.writes(0))
-	out := e.update(t, noodles, Line{Line: id[0], Options: pNut}, Line{Line: id[2], Options: pSoy})
-	if got := results(out); !slices.Equal(got, []Result{Refused, Refused}) || len(e.writes(before)) != 0 {
-		t.Fatal(out.Outcomes, e.writes(before))
+	out := e.update(t, noodles, Line{Line: id[0], Options: pNut})
+	if got := out.Outcomes[0]; got.Result != Changed || got.Line != id[0] || len(e.writes(before)) != 1 {
+		t.Fatal(got.Result, got.Line, got.Reason, e.writes(before))
+	}
+	if got := e.held(t, id); !slices.Equal(got, []string{"600x1312", "400x1312"}) {
+		t.Fatal(got)
+	}
+	// Run again, it finds the line already so.
+	if got := e.update(t, noodles, Line{Line: id[0], Options: pNut}).Outcomes[0]; got.Result != Unchanged {
+		t.Error("run again:", got.Result, got.Reason)
+	}
+	// By item and choices it could be either.
+	before = len(e.writes(0))
+	got := e.update(t, noodles, Line{ItemID: bowl, Options: pNut, Quantity: n(1)}).Outcomes[0]
+	if got.Result != Refused || !strings.Contains(got.Reason, id[0]) || !strings.Contains(got.Reason, id[1]) || len(e.writes(before)) != 0 {
+		t.Error(got.Result, got.Reason, e.writes(before))
+	}
+	// By its id each is still within reach.
+	e.update(t, noodles, Line{Line: id[1], Quantity: n(2)})
+	if got := e.held(t, id); !slices.Equal(got, []string{"600x1312", "2x1312"}) {
+		t.Error(got)
 	}
 }
 

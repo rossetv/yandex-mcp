@@ -23,14 +23,15 @@ type Sessions interface {
 var (
 	// ErrNoAddress means the person has no saved delivery address, without which no basket can be read.
 	ErrNoAddress = errors.New("shop: there is no saved delivery address")
-	// ErrChooseAddress means the person has several saved addresses and none of them is chosen.
-	ErrChooseAddress = errors.New("shop: there are several saved delivery addresses and none is chosen")
+	// ErrChooseAddress means the person has to choose: the address they chose is gone, or they chose none
+	// of several.
+	ErrChooseAddress = errors.New("shop: no saved delivery address is chosen")
 	// ErrOrderAwaits means an order waits for its payment, which opening a checkout could cancel.
 	ErrOrderAwaits = errors.New("shop: an order waits for its payment at Yandex Eats, so the cards are not listed, " +
 		"as that could cancel it: pay or cancel it in the Yandex Eats app first")
 )
 
-// DeliveryAddress is the address the person chose, or else their only saved one.
+// DeliveryAddress is the address the person chose or, when they never chose, their only saved one.
 func DeliveryAddress(ctx context.Context, s Sessions, account string) (yandex.Address, error) {
 	ch, err := s.Addresses(ctx, account)
 	if err != nil {
@@ -39,10 +40,11 @@ func DeliveryAddress(ctx context.Context, s Sessions, account string) (yandex.Ad
 	if i := slices.IndexFunc(ch.Addresses, func(a yandex.Address) bool { return a.ID == ch.ChosenID }); i >= 0 {
 		return ch.Addresses[i], nil
 	}
-	switch len(ch.Addresses) {
-	case 0:
+	switch {
+	case len(ch.Addresses) == 0:
 		return yandex.Address{}, ErrNoAddress
-	case 1:
+	// One that was chosen and is gone is never swapped for another.
+	case len(ch.Addresses) == 1 && ch.ChosenID == "":
 		return ch.Addresses[0], nil
 	}
 	return yandex.Address{}, ErrChooseAddress

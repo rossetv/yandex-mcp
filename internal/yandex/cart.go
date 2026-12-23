@@ -90,8 +90,9 @@ type cartWire struct {
 		Brand    string `json:"brand_slug"`
 		Business string `json:"business"`
 	} `json:"place"`
-	Items   []cartLineWire `json:"items"`
-	Charges []struct {
+	Items         []cartLineWire `json:"items"`
+	PricesUpdated bool           `json:"is_prices_updated"`
+	Charges       []struct {
 		Title string `json:"title"`
 		Cost  string `json:"cost"`
 		Type  string `json:"type"`
@@ -254,7 +255,8 @@ func cartKind(business string) Kind {
 func readCart(slug string, w *cartWire) (Cart, error) {
 	currency := w.Country.Currency.Code
 	out := Cart{ID: string(w.ID), Revision: string(w.Revision), Slug: slug, Kind: cartKind(w.Place.Business),
-		Brand: w.Place.Brand, StoreName: w.Place.Name, Currency: currency, Lines: []CartLine{}}
+		Brand: w.Place.Brand, StoreName: w.Place.Name, Currency: currency, Lines: []CartLine{},
+		PricesUpdated: w.PricesUpdated}
 	zero := Money{Currency: currency}
 	out.Subtotal, out.Delivery, out.Discount, out.Total, out.MinOrder = zero, zero, zero, zero, zero
 	if len(w.Items) == 0 {

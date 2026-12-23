@@ -64,13 +64,17 @@ func Quote(ctx context.Context, c *yandex.Client, token string, at yandex.Point,
 			return bill, err
 		}
 		bill.Unchecked = "the menu could not be read, so the lines were not checked against it"
-		if yandex.HeldBack(err) {
-			return bill, nil
-		}
-	} else {
-		for _, l := range cart.Lines {
-			bill.Checks = append(bill.Checks, m.check(l))
-		}
+	}
+	// With no menu a line can still be told of a changed price.
+	for _, l := range cart.Lines {
+		bill.Checks = append(bill.Checks, m.check(l, firstSeen(c, token, cart, l)))
+	}
+	if cart.PricesUpdated {
+		// Said on a line, as that is what is read out before an order.
+		bill.Checks[0].Warnings = append(bill.Checks[0].Warnings, "Yandex reports updated prices in this basket")
+	}
+	if err != nil && yandex.HeldBack(err) {
+		return bill, nil
 	}
 	if cart.Kind != yandex.KindShop {
 		return bill, nil
@@ -136,12 +140,17 @@ func (m menu) lookup(id string) (item *yandex.Item, gone bool) {
 	return nil, m.kind == yandex.KindRestaurant
 }
 
-func (m menu) check(l yandex.CartLine) Check {
+// check holds a line against the menu and against first, its price when first seen.
+func (m menu) check(l yandex.CartLine, first yandex.Money) Check {
 	it, gone := m.lookup(l.ItemID)
 	out := Check{Line: l.ID, Choices: choices(it, l.Picks, l.PickNames)}
 	warn := func(format string, args ...any) {
 		out.Unavailable = true
 		out.Warnings = append(out.Warnings, fmt.Sprintf(format, args...))
+	}
+	if now := linePrice(l); now != first {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("its price has changed since it was first seen in this basket: it was %s and is %s now",
+			moneyText(first), moneyText(now)))
 	}
 	switch {
 	case gone:
@@ -169,9 +178,16 @@ func (m menu) check(l yandex.CartLine) Check {
 	if l.Weight != nil && it.Weight != nil {
 		was, now = l.Weight.PerKg, it.Weight.PerKg
 	}
-	if was != now {
+	switch {
+	case was == now:
+	case m.kind != yandex.KindShop:
 		out.Warnings = append(out.Warnings,
 			fmt.Sprintf("the price differs: %s in the basket, %s on the menu now", moneyText(was), moneyText(now)))
+	// A shop's price here is the one a search saw, so the basket's is the newer. A change from that very
+	// price since the line was first seen is told above.
+	case first == was || first != now:
+		out.Warnings = append(out.Warnings,
+			fmt.Sprintf("it cost %s when it was searched and costs %s in the basket now", moneyText(now), moneyText(was)))
 	}
 	return out
 }
