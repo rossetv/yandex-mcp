@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -224,10 +225,35 @@ func matching(dishes []described, words []string) []Item {
 // SearchStore finds items in one store by words, and says what kind of store it is. It gives every
 // match, best first; there can be hundreds.
 func (c *Client) SearchStore(ctx context.Context, token, slug, words string, at Point) (Kind, []Item, error) {
-	return c.searchStore(c.operation(ctx), token, slug, words, at)
+	return c.StoreSearch(ctx, token, slug, at)(words)
 }
 
-func (c *Client) searchStore(send sender, token, slug, words string, at Point) (Kind, []Item, error) {
+// StoreSearch is SearchStore for several searches of one store: a restaurant's menu is read once for
+// all of them, and not kept after. The searches may run at once.
+func (c *Client) StoreSearch(ctx context.Context, token, slug string, at Point) func(words string) (Kind, []Item, error) {
+	menu := c.menuOnce(token, slug, at)
+	return func(words string) (Kind, []Item, error) {
+		return c.searchStore(c.operation(ctx), token, slug, words, at, menu)
+	}
+}
+
+// menuReader reads a menu as part of the operation that send belongs to.
+type menuReader func(send sender) ([]described, error)
+
+// menuOnce reads the restaurant's menu when it is first asked for, and gives that reading from then on.
+func (c *Client) menuOnce(token, slug string, at Point) menuReader {
+	var (
+		once   sync.Once
+		dishes []described
+		err    error
+	)
+	return func(send sender) ([]described, error) {
+		once.Do(func() { dishes, err = c.menu(send, token, slug, at) })
+		return dishes, err
+	}
+}
+
+func (c *Client) searchStore(send sender, token, slug, words string, at Point, menu menuReader) (Kind, []Item, error) {
 	if err := checkStore(slug); err != nil {
 		return "", nil, err
 	}
@@ -245,7 +271,7 @@ func (c *Client) searchStore(send sender, token, slug, words string, at Point) (
 			return "", nil, err
 		}
 	}
-	dishes, err := c.menu(send, token, slug, at)
+	dishes, err := menu(send)
 	if err != nil {
 		return "", nil, err
 	}
@@ -261,7 +287,7 @@ func (c *Client) storeKind(send sender, token, slug string, at Point) (Kind, err
 	if k := c.knownKind(slug); k != "" {
 		return k, nil
 	}
-	k, _, err := c.searchStore(send, token, slug, "a", at)
+	k, _, err := c.searchStore(send, token, slug, "a", at, c.menuOnce(token, slug, at))
 	return k, err
 }
 

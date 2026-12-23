@@ -306,3 +306,17 @@ func TestGetItemImagesAttachesTheDishesPicturesAndNamesUnknownIds(t *testing.T) 
 	}
 	wantUnmarked(t, got, "Lunch set")
 }
+
+func TestARestaurantsMenuIsReadOnceForAWholeListOfSearches(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	out, _ := ask[searchItemsOut](t, r, "search_items", `{"store":"paper_lantern_north","searches":["lunch set","jasmine","ramen"]}`)
+	for _, res := range out.Results {
+		if len(res.Items) != 1 || res.Problem != "" {
+			t.Errorf("%+v", res)
+		}
+	}
+	if n := r.yandex.Count("GET", "/api/v2/menu/retrieve/paper_lantern_north"); n != 1 {
+		t.Errorf("the menu was read %d times", n)
+	}
+}

@@ -200,6 +200,7 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 			mu.Unlock()
 			cancel()
 		}
+		search := c.d.Accounts.Client().StoreSearch(ctx, tok, in.Store, at)
 		for i, q := range in.Searches {
 			slots <- struct{}{}
 			if ctx.Err() != nil {
@@ -223,7 +224,7 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 					err = refuse("This search is empty.")
 				} else {
 					var found []yandex.Item
-					kinds[i], found, err = c.d.Accounts.Client().SearchStore(ctx, tok, in.Store, shortened(q), at)
+					kinds[i], found, err = search(shortened(q))
 					if err == nil {
 						err = res.take(c.d, kinds[i], found, limit)
 					}
