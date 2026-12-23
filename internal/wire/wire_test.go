@@ -391,3 +391,18 @@ func TestAnOrderBeingSentWhenTheServerStoppedIsUnclearAtTheNextStart(t *testing.
 		t.Errorf("%+v %v", rec.Attempts, err)
 	}
 }
+
+// The router would send each of these to another address before anything had asked who is calling.
+func TestAnAddressTheRouterWouldRewriteIsRefusedWithoutAProof(t *testing.T) {
+	app := newApp(t)
+	web, err := app.Web()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"//mcp", "/static", "/a/../b", "//static/site.css", "/mcp/.", "/./"} {
+		w := do(t, web, "GET", path, "", "")
+		if w.Code != http.StatusUnauthorized || w.Header().Get("Content-Security-Policy") == "" || w.Header().Get("Location") != "" {
+			t.Errorf("%s: %d to %q, headers %v", path, w.Code, w.Header().Get("Location"), w.Header())
+		}
+	}
+}
