@@ -3,16 +3,16 @@ package accounts
 import (
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/rossetv/yandex-mcp/internal/vault"
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 const madeUpAgent = "Mozilla/5.0 (X11; Linux x86_64) Example/1.0"
 
 func madeUpBrowser() Browser {
-	return Browser{UserAgent: madeUpAgent, Language: "en-GB", ScreenWidth: 1000, ScreenHeight: 700, ColorDepth: 32,
-		TimeZoneOffset: -60, Brands: `"Example";v="1"`, Mobile: "?0", Platform: `"Linux"`}
+	return Browser{UserAgent: madeUpAgent, Language: "en-GB",
+		Brands: `"Example";v="1"`, Mobile: "?0", Platform: `"Linux"`}
 }
 
 func TestCleanBrowserKeepsAGoodBrowser(t *testing.T) {
@@ -33,61 +33,11 @@ func TestCleanBrowserRefusesWhatIsNotABrowsersUserAgent(t *testing.T) {
 }
 
 func TestCleanBrowserReplacesWhatCannotBeSent(t *testing.T) {
-	for name, spoil := range map[string]func(*Browser){
-		"no width":    func(b *Browser) { b.ScreenWidth = 0 },
-		"huge height": func(b *Browser) { b.ScreenHeight = 16385 },
-		"deep colour": func(b *Browser) { b.ColorDepth = 65 },
-		"far zone":    func(b *Browser) { b.TimeZoneOffset = -841 },
-	} {
-		b := madeUpBrowser()
-		spoil(&b)
-		got, ok := CleanBrowser(b)
-		_, east := time.Now().Zone()
-		if !ok || got.ScreenWidth != 1920 || got.ScreenHeight != 1080 || got.ColorDepth != 24 || got.TimeZoneOffset != -east/60 {
-			t.Errorf("%s: ok=%v got %+v, want the standard browser's four numbers", name, ok, got)
-		}
-	}
 	b := madeUpBrowser()
 	b.Language, b.Platform = "en\nx", "\"a\"\n"
 	got, ok := CleanBrowser(b)
 	if !ok || got.Language != "" || got.Brands != "" || got.Mobile != "" || got.Platform != "" {
 		t.Errorf("ok=%v got %+v, want the language and the three hints emptied", ok, got)
-	}
-}
-
-func TestTheOffsetFollowsTheNamedZonesClock(t *testing.T) {
-	winter, summer := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC), time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
-	for name, tt := range map[string]struct {
-		b              Browser
-		winter, summer int
-	}{
-		"a named zone":                     {Browser{TimeZoneName: "Europe/Berlin", TimeZoneOffset: 300}, -60, -120},
-		"no name":                          {Browser{TimeZoneOffset: 300}, 300, 300},
-		"a name this server does not have": {Browser{TimeZoneName: "Nowhere/At_All", TimeZoneOffset: 300}, 300, 300},
-	} {
-		if w, s := tt.b.OffsetAt(winter), tt.b.OffsetAt(summer); w != tt.winter || s != tt.summer {
-			t.Errorf("%s: %d in winter and %d in summer, want %d and %d", name, w, s, tt.winter, tt.summer)
-		}
-	}
-}
-
-func TestCleanBrowserKeepsOnlyAZoneNameItCanUse(t *testing.T) {
-	for name, kept := range map[string]bool{
-		"Europe/Berlin": true, "America/Argentina/Buenos_Aires": true, "Etc/GMT+3": true,
-		"": false, "Local": false, "Nowhere/At_All": false, "../zone": false, "/etc/localtime": false,
-		"Europe/Berlin\n": false, strings.Repeat("a", 65): false,
-	} {
-		b := madeUpBrowser()
-		b.TimeZoneName = name
-		got, ok := CleanBrowser(b)
-		if !ok || (got.TimeZoneName == name) != (kept || name == "") || !kept && got.TimeZoneName != "" {
-			t.Errorf("%q: ok=%v kept %q", name, ok, got.TimeZoneName)
-		}
-	}
-	b := madeUpBrowser()
-	b.TimeZoneName, b.ScreenWidth = "Europe/Berlin", 0
-	if got, _ := CleanBrowser(b); got.TimeZoneName != "" {
-		t.Errorf("kept %q beside numbers that cannot be trusted", got.TimeZoneName)
 	}
 }
 
@@ -110,5 +60,22 @@ func TestAPhonesBrowserIsNeitherRecordedNorSent(t *testing.T) {
 		if got := identity(&b); got != (yandex.Identity{}) {
 			t.Errorf("%s: sent as %+v", name, got)
 		}
+	}
+}
+
+func TestARecordWithABrowserFieldNoLongerKeptStillLoads(t *testing.T) {
+	s, _ := newStore(t)
+	old := `{"browser":{"user_agent":"` + madeUpAgent + `","screen_width":1000,"screen_height":700,"color_depth":32,` +
+		`"time_zone_offset":-60,"time_zone_name":"Europe/Berlin"}}`
+	sealed, err := s.v.Seal([]byte(old), []byte("aa"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.WriteFileAtomic(s.path("aa"), sealed); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := s.Get("aa")
+	if err != nil || rec.Browser == nil || rec.Browser.UserAgent != madeUpAgent {
+		t.Fatalf("err=%v browser %+v", err, rec.Browser)
 	}
 }

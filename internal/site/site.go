@@ -3,15 +3,12 @@
 // The page only reads. Each form on it posts to a handler another file adds with Site.Handle; the paths and
 // field names are fixed here:
 //
-//	POST /link     fields "Session_id" and "sessionid2", the two cookie values, and the five browser fields
+//	POST /link     fields "Session_id" and "sessionid2", the two cookie values
 //	POST /unlink   no fields
 //	POST /address  field "address_id"
 //	POST /card     field "card_id"
 //	POST /ordering field "ordering"  "on" or "off"
 //	POST /limit    fields "limit" (a decimal amount such as 2500) and "currency" (such as KZT)
-//
-// The five browser fields, hidden and filled by static/browser.js, are "screen_width", "screen_height",
-// "colour_depth", "tz_offset" and "tz_name".
 //
 // A handler gets the person from Site.Person, answers with a redirect to "/" and, to say how it went, adds
 // ?notice=<code> with one of the codes in notices; a refused limit also sends back what was typed, and a
@@ -167,7 +164,7 @@ func NotStarted(w http.ResponseWriter, status int, said string) {
 
 var notStarted = template.Must(template.ParseFS(templateFiles, "templates/not_started.html"))
 
-const pageRules = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+const pageRules = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 func secured(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

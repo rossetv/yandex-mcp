@@ -21,13 +21,9 @@ func TestLinkingGivesYandexTheBrowserThePersonUses(t *testing.T) {
 	g.visit(t, alex, "/")
 	const agent = "Mozilla/5.0 (X11; Linux x86_64) Made-up/1.0"
 	form := cookies(" "+devyandex.SessionA+" ", "two")
-	form.Set("screen_width", "2560")
-	form.Set("screen_height", "1440")
-	form.Set("colour_depth", "24")
-	form.Set("tz_offset", "-300")
 	wantNotice(t, g.serve(t, alex, postRequest("/link", form, http.Header{"User-Agent": {agent}})), "linked")
 	b := g.record(t, alexID).Browser
-	if b == nil || b.UserAgent != agent || b.ScreenWidth != 2560 || b.ScreenHeight != 1440 || b.TimeZoneOffset != -300 {
+	if b == nil || b.UserAgent != agent {
 		t.Errorf("recorded %+v", b)
 	}
 }

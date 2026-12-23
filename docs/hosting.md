@@ -35,8 +35,6 @@ Requests for you carry the headers Yandex Eats' web app sends, and the name and 
 
 The server makes one device id for each Yandex login and keeps it when you link again, so Yandex Eats sees one device and not a new one each time.
 
-The site's one script, which it serves itself, also reads your screen size, colour depth and time zone. They are kept encrypted with your account and not sent to Yandex.
-
 The server still connects differently from a browser, so a careful check can tell them apart.
 
 ## Settings

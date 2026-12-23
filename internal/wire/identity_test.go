@@ -36,15 +36,15 @@ type identityPerson struct {
 func identityAnn() identityPerson {
 	return identityPerson{"ann@example.test", devyandex.SessionA, "102", &accounts.Browser{
 		UserAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 AnnsBrowser",
-		Language:  "en-GB", ScreenWidth: 2560, ScreenHeight: 1440, ColorDepth: 30, TimeZoneOffset: -180,
-		Brands: `"Chromium";v="150"`, Mobile: "?0", Platform: `"Linux"`,
+		Language:  "en-GB",
+		Brands:    `"Chromium";v="150"`, Mobile: "?0", Platform: `"Linux"`,
 	}}
 }
 
 func identityBob() identityPerson {
 	return identityPerson{"bob@example.test", devyandex.SessionB, "201", &accounts.Browser{
 		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0 BobsBrowser",
-		Language:  "en-US", ScreenWidth: 1366, ScreenHeight: 768, ColorDepth: 32, TimeZoneOffset: 300,
+		Language:  "en-US",
 	}}
 }
 

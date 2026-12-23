@@ -6,7 +6,6 @@
 <meta name="color-scheme" content="light dark">
 <title>Yandex Eats for Claude</title>
 <link rel="stylesheet" href="/static/site.css">
-<script src="/static/browser.js" defer></script>
 </head>
 <body>
 <main class="screen">
@@ -44,19 +43,12 @@
 {{define "blocked"}}{{range .Blocked}}<p class="notice">Ordering at store {{.}} is on hold: an earlier order there may have gone through. Ask Claude to settle it with <code>resolve_order</code>.</p>
 {{end}}{{end}}
 
-{{define "screen"}}<input type="hidden" name="screen_width">
-<input type="hidden" name="screen_height">
-<input type="hidden" name="colour_depth">
-<input type="hidden" name="tz_offset">
-<input type="hidden" name="tz_name">{{end}}
-
 {{define "linkform"}}
 <form method="post" action="/link" autocomplete="off">
 <label for="Session_id">Session_id</label>
 <input id="Session_id" name="Session_id" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
 <label for="sessionid2">sessionid2</label>
 <input id="sessionid2" name="sessionid2" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
-{{template "screen"}}
 <button class="btn p" type="submit">{{if eq .State "unlinked"}}Link account{{else}}Link again{{end}}</button>
 </form>
 {{end}}

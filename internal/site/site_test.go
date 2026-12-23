@@ -227,12 +227,8 @@ func TestAFirstVisitShowsTheStepsForTheConfiguredSiteAndTwoUnrememberedFields(t 
 		"<b>eda.yandex.example</b>", "https://eda.yandex.example</b>", "Link account",
 		`<input id="Session_id" name="Session_id" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">`,
 		`<input id="sessionid2" name="sessionid2" type="password" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false">`)
-	for _, name := range []string{"screen_width", "screen_height", "colour_depth", "tz_offset", "tz_name"} {
-		has(t, body, true, `<input type="hidden" name="`+name+`">`)
-	}
-	if strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script src="/static/browser.js" defer></script>`) {
-		t.Error("the page holds another script than its own file")
-	}
+	// The page runs no script, and its policy allows none.
+	has(t, body, false, "<script", `type="hidden"`)
 }
 
 func TestARequestWithoutAProofForTheSiteShowsAndChangesNothing(t *testing.T) {
@@ -293,18 +289,9 @@ func TestEveryAnswerIsNotCachedAndCarriesThePolicy(t *testing.T) {
 		h := w.Header()
 		policy := h.Get("Content-Security-Policy")
 		if h.Get("Cache-Control") != "no-store" || h.Get("X-Frame-Options") != "DENY" || h.Get("Referrer-Policy") != "no-referrer" ||
-			!strings.Contains(policy, "default-src 'none'") || !strings.Contains(policy, "script-src 'self';") || strings.Contains(policy, "unsafe-") {
+			!strings.Contains(policy, "default-src 'none'") || strings.Contains(policy, "script-src") || strings.Contains(policy, "unsafe-") {
 			t.Errorf("headers %v", h)
 		}
-	}
-}
-
-// The answers forbid sniffing, so a browser runs the script only when it is served as one.
-func TestTheScriptIsServedAsAScript(t *testing.T) {
-	t.Parallel()
-	w := newRig(t, false).get(t, alex, "/static/browser.js")
-	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), "javascript") {
-		t.Errorf("status %d, type %q", w.Code, w.Header().Get("Content-Type"))
 	}
 }
 

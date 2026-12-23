@@ -709,8 +709,7 @@ func TestTheRecordedBrowserIsBroughtUpToDateOnlyByOneOfItsKind(t *testing.T) {
 	}
 	newer := agent("X11; Linux x86_64", "12.3")
 	got := seen(newer)
-	if got.UserAgent != newer || got.Brands != `"Example";v="2"` || got.Language != "de" || !got.RecordedAt.Equal(noon.Add(24*time.Hour)) ||
-		got.ScreenWidth != before.ScreenWidth {
+	if got.UserAgent != newer || got.Brands != `"Example";v="2"` || got.Language != "de" || !got.RecordedAt.Equal(noon.Add(24*time.Hour)) {
 		t.Errorf("recorded %+v", got)
 	}
 }
