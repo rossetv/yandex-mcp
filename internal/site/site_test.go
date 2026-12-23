@@ -556,3 +556,14 @@ func TestThePermissionsPolicyNamesNoFeatureABrowserDoesNotKnow(t *testing.T) {
 		t.Errorf("policy %q", got)
 	}
 }
+
+func TestAnExpiredSignInStillTellsOfTheOrderThatWaitsForTheBank(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.edit(t, func(r *accounts.Record) {
+		r.State, r.Session = accounts.Expired, nil
+		r.Attempts = []accounts.Attempt{{Key: "k", Store: "s1", StoreName: "Example Market", State: accounts.AttemptWaiting, OrderNr: "n",
+			Total: yandex.Money{Amount: 500000, Currency: "KZT"}}}
+	})
+	has(t, g.visit(t, alex, "/"), true, "Sign-in expired", "An order at Example Market is not yet paid.</b>", "approve 5,000 KZT there")
+}

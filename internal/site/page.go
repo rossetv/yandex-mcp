@@ -214,6 +214,7 @@ func (s *Site) view(ctx context.Context, id string, rec accounts.Record) view {
 	v := view{State: string(rec.State), Host: s.cfg.Host, Ordering: s.cfg.Ordering}
 	if s.cfg.Ordering {
 		v.Blocked = blockedStores(rec.Attempts)
+		v.Waiting = waitingOrder(rec.Attempts)
 	}
 	switch rec.State {
 	case accounts.Linked:
@@ -270,7 +271,7 @@ func (s *Site) linked(ctx context.Context, v *view, id string, rec accounts.Reco
 	}
 	v.CheckHistory = !set.Ordering && s.accounts.CheckHistory(id)
 	// While an order waits for the bank the page only tells of it, and the card is not to be changed.
-	if v.Waiting = waitingOrder(rec.Attempts); v.Waiting != nil {
+	if v.Waiting != nil {
 		// The card the order went with, which need not be a saved choice.
 		v.CardLabel = cmp.Or(v.Waiting.Card, v.CardLabel)
 		return

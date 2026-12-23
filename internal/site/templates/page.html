@@ -43,6 +43,9 @@
 {{define "blocked"}}{{range .Blocked}}<p class="notice">Ordering at store {{.}} is on hold: an earlier order there may have gone through. Ask Claude to settle it with <code>resolve_order</code>.</p>
 {{end}}{{end}}
 
+{{define "waiting"}}{{with .Waiting}}{{if .GivingUp}}<p class="notice"><b>An order at {{.Store}} is being given up.</b> Do not approve {{.Total}} in your banking app. Nothing else can be ordered until this is settled.</p>{{else}}<p class="notice"><b>An order at {{.Store}} is not yet paid.</b> If your banking app shows a prompt, approve {{.Total}} there, and don't open Yandex Eats' checkout meanwhile, as that could cancel the order. Nothing else can be ordered until it is paid or given up.</p>{{end}}
+{{end}}{{end}}
+
 {{define "linkform"}}
 <form method="post" action="/link" autocomplete="off">
 <label for="Session_id">Session_id</label>
@@ -56,7 +59,7 @@
 {{define "expired"}}
 <h1>Yandex account</h1>
 <p><span class="pill bad">Sign-in expired</span></p>
-{{template "blocked" .}}
+{{template "waiting" .}}{{template "blocked" .}}
 <p>Yandex ended this sign-in. Claude can't reach your carts until you link again. Your carts on Yandex are untouched.</p>
 {{template "steps" .}}
 {{template "linkform" .}}
@@ -87,8 +90,7 @@
 {{if .Ordering}}
 <section>
 <h2>Ordering</h2>
-{{with .Waiting}}{{if .GivingUp}}<p class="notice"><b>An order at {{.Store}} is being given up.</b> Do not approve {{.Total}} in your banking app. Nothing else can be ordered until this is settled.</p>{{else}}<p class="notice"><b>An order at {{.Store}} is not yet paid.</b> If your banking app shows a prompt, approve {{.Total}} there, and don't open Yandex Eats' checkout meanwhile, as that could cancel the order. Nothing else can be ordered until it is paid or given up.</p>{{end}}
-{{end}}{{template "blocked" .}}
+{{template "waiting" .}}{{template "blocked" .}}
 {{if .CheckHistory}}<p class="notice">Check your Yandex Eats order history before you turn ordering on: an earlier record on this server could not be read, so an order you made here before may have gone through.</p>{{end}}
 {{if .CardGone}}<p class="notice">The card you chose{{with .CardLabel}}, {{.}}{{end}} can&#39;t be used any more.</p>{{end}}
 {{if .Cards}}
