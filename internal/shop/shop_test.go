@@ -490,3 +490,58 @@ func TestAQuoteDoesNotGoOnToTheShopPageWhenHeldBack(t *testing.T) {
 		t.Errorf("err = %v, shop page read %d times", err, e.dev.Count("POST", shopPage))
 	}
 }
+
+// editCart rewrites the baskets Yandex answers with, until one is emptied where keep is not set.
+func (e *env) editCart(keep bool, edit func(cart map[string]any)) {
+	emptied := false
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		emptied = emptied || r.Method == "DELETE"
+		if r.URL.Path != "/eats/v1/cart/v2/full-carts" || emptied && !keep {
+			return false
+		}
+		rec := httptest.NewRecorder()
+		e.dev.ServeHTTP(rec, r)
+		var out map[string]map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			panic(err)
+		}
+		edit(out["cart"])
+		_ = json.NewEncoder(w).Encode(out)
+		return true
+	})
+}
+
+func onlyCombos(cart map[string]any) { cart["items"], cart["combos"] = []any{}, []any{map[string]any{}} }
+
+func TestABasketOfCombosAloneIsShownAndEmptied(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.update(t, noodles, Line{ItemID: tea})
+	e.editCart(false, onlyCombos)
+	if b := e.bill(t, noodles); !b.Combos || b.BelowMinimum() != "" {
+		t.Errorf("%+v %q", b, b.BelowMinimum())
+	}
+	got, err := Empty(context.Background(), e.s, person, at, []string{noodles}, false)
+	if err != nil || len(got) != 1 || !got[0].Emptied {
+		t.Error(got, err)
+	}
+}
+
+func TestCombosLeftBehindAreNotAnEmptiedBasket(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.update(t, noodles, Line{ItemID: tea})
+	e.editCart(true, onlyCombos)
+	combos := e.intercept
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == "DELETE" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return true
+		}
+		return combos(w, r)
+	})
+	got, err := Empty(context.Background(), e.s, person, at, []string{noodles}, false)
+	if err != nil || len(got) != 1 || got[0].Emptied {
+		t.Error(got, err)
+	}
+}

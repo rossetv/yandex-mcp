@@ -35,6 +35,7 @@ type shopRig struct {
 	lost, wrote atomic.Bool
 	// ahead is how far the ordering clock runs before the real one.
 	ahead atomic.Int64
+	hook  atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
 }
 
 // fakePictures gives a tiny picture for any address the real fetcher would accept.
@@ -60,6 +61,9 @@ func newShopRig(t *testing.T, opts ...yandex.ClientOption) *shopRig {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
+		}
+		if hook := r.hook.Load(); hook != nil && (*hook)(w, req) {
+			return
 		}
 		r.yandex.ServeHTTP(w, req)
 	}))
@@ -422,4 +426,25 @@ func TestSearchAllStoresSaysThatItsPricesLeaveOutTheCharges(t *testing.T) {
 	t.Parallel()
 	_, got := ask[searchAllOut](t, newShopRig(t), "search_all_stores", `{"query":"milk"}`)
 	wantAll(t, got.said, "item prices alone", "delivery", "service fee", "minimum")
+}
+
+// on has f answer a request to Yandex, or let it through by returning false.
+func (r *shopRig) on(f func(w http.ResponseWriter, req *http.Request) bool) { r.hook.Store(&f) }
+
+// editCart rewrites the baskets Yandex answers with.
+func (r *shopRig) editCart(edit func(cart map[string]any)) {
+	r.on(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != "/eats/v1/cart/v2/full-carts" {
+			return false
+		}
+		rec := httptest.NewRecorder()
+		r.yandex.ServeHTTP(rec, req)
+		var out map[string]map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			panic(err)
+		}
+		edit(out["cart"])
+		_ = json.NewEncoder(w).Encode(out)
+		return true
+	})
 }

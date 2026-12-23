@@ -73,7 +73,7 @@ func View(ctx context.Context, s Sessions, account string, at yandex.Point, slug
 			if err != nil {
 				return err
 			}
-			if len(cart.Lines) == 0 {
+			if len(cart.Lines) == 0 && !cart.Combos {
 				continue
 			}
 			bill, err := Quote(ctx, c, token, at, cart)
@@ -161,7 +161,7 @@ func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, 
 		if cart.StoreName != "" {
 			e.Name = cart.StoreName
 		}
-		if len(cart.Lines) == 0 {
+		if len(cart.Lines) == 0 && !cart.Combos {
 			e.Reason = noBasket
 			return nil
 		}
@@ -175,7 +175,7 @@ func emptyOne(ctx context.Context, s Sessions, account string, at yandex.Point, 
 			e.Reason = "the request could not be sent"
 		default:
 			left, readErr := c.Cart(ctx, token, at, e.Store)
-			e.Emptied = readErr == nil && len(left.Lines) == 0
+			e.Emptied = readErr == nil && len(left.Lines) == 0 && !left.Combos
 			switch {
 			case e.Emptied:
 				e.Reason = ""

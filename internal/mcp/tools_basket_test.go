@@ -129,3 +129,15 @@ func TestABasketUnderTheStoresMinimumIsSaidWithItsAmounts(t *testing.T) {
 		t.Errorf("over the minimum: %s", got.said)
 	}
 }
+
+func TestAComboInABasketIsSaidNotToBeListed(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	addMilk(t, r, 1)
+	r.editCart(func(cart map[string]any) { cart["items"], cart["combos"] = []any{}, []any{map[string]any{}} })
+	view, got := ask[viewOut](t, r, "view_baskets", `{"store":"green_crate"}`)
+	if len(view.Baskets) != 1 || view.Baskets[0].NotListed == "" || view.Baskets[0].Total == nil {
+		t.Fatalf("%q %+v", got.said, view.Baskets)
+	}
+	wantAll(t, got.said, "combo", "not listed")
+}

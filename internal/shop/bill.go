@@ -101,7 +101,8 @@ func (b Bill) BelowMinimum() string {
 		goods.Amount += l.Total.Amount
 	}
 	short := yandex.Money{Amount: b.MinOrder.Amount - goods.Amount, Currency: goods.Currency}
-	if len(b.Lines) == 0 || short.Amount <= 0 {
+	// A combo's cost is not among the lines, so what the goods come to is not known.
+	if len(b.Lines) == 0 || b.Combos || short.Amount <= 0 {
 		return ""
 	}
 	return fmt.Sprintf("the goods come to %s, this store's minimum is %s, so %s more is needed",
@@ -110,6 +111,9 @@ func (b Bill) BelowMinimum() string {
 
 // cheaper is the nearest threshold above the goods at which delivery costs less than on this bill.
 func cheaper(cart yandex.Cart, thresholds []yandex.Threshold) *Saving {
+	if cart.Combos {
+		return nil
+	}
 	var out *Saving
 	var from int64
 	for _, t := range thresholds {

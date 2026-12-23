@@ -210,6 +210,7 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 	if len(out.Untrusted.Acknowledgments) > 0 {
 		said += " Yandex Eats requires the acknowledgements, which placing the order gives because the person told you to order."
 	}
+	said += combos(bill)
 	if held || slices.ContainsFunc(q.Bill.Lines, func(l yandex.CartLine) bool { return l.Weight != nil }) {
 		said += " " + holdNote
 		out.Next += " " + holdNote
