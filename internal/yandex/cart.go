@@ -33,6 +33,8 @@ type CartSummary struct {
 	CartID string `json:"id"`
 	Lines  int    `json:"lines"` // what the person ordered, without what the store adds by itself
 	Cost   Money  `json:"cost"`
+	// Unread means Yandex refused to show this basket, so Lines is not known.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // cartText is a value Yandex writes as a string in one place and as a number in another.
@@ -225,12 +227,19 @@ func (c *Client) Carts(ctx context.Context, token string, at Point) ([]CartSumma
 		if err != nil {
 			return nil, &shapeError{}
 		}
+		one := CartSummary{Slug: e.Slug, Name: e.Name, Kind: cartKind(e.Business), CartID: string(e.CartID), Cost: money}
 		full, err := fullCart(send, token, at, e.Slug)
-		if err != nil {
+		var refusal *StatusError
+		switch {
+		case err == nil:
+			one.Lines = len(full.Items)
+		// One store's refusal is not to hide the other baskets.
+		case errors.As(err, &refusal):
+			one.Unread = true
+		default:
 			return nil, err
 		}
-		out = append(out, CartSummary{Slug: e.Slug, Name: e.Name, Kind: cartKind(e.Business),
-			CartID: string(e.CartID), Lines: len(full.Items), Cost: money})
+		out = append(out, one)
 	}
 	return out, nil
 }

@@ -12,7 +12,7 @@ import (
 
 func (e *env) bill(t *testing.T, slug string) Bill {
 	t.Helper()
-	bills, err := View(context.Background(), e.s, person, at, slug)
+	bills, _, err := View(context.Background(), e.s, person, at, slug)
 	if err != nil || len(bills) != 1 {
 		t.Fatal(bills, err)
 	}

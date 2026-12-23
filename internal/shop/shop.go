@@ -51,12 +51,12 @@ func DeliveryAddress(ctx context.Context, s Sessions, account string) (yandex.Ad
 }
 
 // View gives the person's basket at the store slug, or every basket when slug is "", each with its
-// bill. A store with no basket gives none.
-func View(ctx context.Context, s Sessions, account string, at yandex.Point, slug string) ([]Bill, error) {
+// bill. A store with no basket gives none. Of every basket, one that Yandex refuses to show is named in
+// refused beside the others.
+func View(ctx context.Context, s Sessions, account string, at yandex.Point, slug string) (out []Bill, refused []string, _ error) {
 	c := s.Client()
-	var out []Bill
 	read := func(ctx context.Context, token string) error {
-		out = nil
+		out, refused = nil, nil
 		slugs := []string{slug}
 		if slug == "" {
 			carts, err := c.Carts(ctx, token, at)
@@ -65,6 +65,10 @@ func View(ctx context.Context, s Sessions, account string, at yandex.Point, slug
 			}
 			slugs = slugs[:0]
 			for _, k := range carts {
+				if k.Unread {
+					refused = append(refused, k.Slug)
+					continue
+				}
 				slugs = append(slugs, k.Slug)
 			}
 		}
@@ -86,13 +90,13 @@ func View(ctx context.Context, s Sessions, account string, at yandex.Point, slug
 	}
 	err := s.WithSession(ctx, account, read)
 	// A cookie no longer signed in can be answered with no basket and a success.
-	if err == nil && len(out) == 0 {
+	if err == nil && len(out) == 0 && len(refused) == 0 {
 		err = s.WithFreshSession(ctx, account, read)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
+	return out, refused, nil
 }
 
 // Emptied says whether one store's basket was emptied.

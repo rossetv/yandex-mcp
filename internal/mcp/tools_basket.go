@@ -237,6 +237,8 @@ func underMinimum(baskets ...basketView) (said string) {
 
 type viewOut struct {
 	Baskets []basketView `json:"baskets"`
+	// NotShown names the stores whose basket Yandex Eats refused to show.
+	NotShown []string `json:"not_shown,omitempty"`
 }
 
 func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
@@ -244,7 +246,7 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	bills, err := shop.View(ctx, c.d.Accounts, c.ID, at, in.Store)
+	bills, refused, err := shop.View(ctx, c.d.Accounts, c.ID, at, in.Store)
 	if err != nil {
 		return nil, "", noSuchStore(err)
 	}
@@ -260,13 +262,22 @@ func viewBaskets(ctx context.Context, c *Call, in viewIn) (any, string, error) {
 		out.Baskets = append(out.Baskets, v)
 	}
 	orders := markOrders(ctx, c, out.Baskets)
+	for _, slug := range refused {
+		out.NotShown = append(out.NotShown, shortened(slug))
+	}
+	missing := ""
+	if len(out.NotShown) > 0 {
+		missing = " Yandex Eats refused to show the basket at " + strings.Join(out.NotShown, ", ") + "."
+	}
 	switch n := len(out.Baskets); {
 	case n == 0 && in.Store != "":
 		return out, "There is no open basket at that store.", nil
+	case n == 0 && missing != "":
+		return out, strings.TrimSpace(missing), nil
 	case n == 0:
 		return out, "There are no open baskets.", nil
 	default:
-		return out, fmt.Sprintf("%d open basket(s), each with Yandex Eats' own bill.", n) + basketNotes(out.Baskets...) + underMinimum(out.Baskets...) + warned(out.Baskets...) + orders, nil
+		return out, fmt.Sprintf("%d open basket(s), each with Yandex Eats' own bill.", n) + basketNotes(out.Baskets...) + underMinimum(out.Baskets...) + warned(out.Baskets...) + orders + missing, nil
 	}
 }
 

@@ -177,3 +177,30 @@ func TestYandexsUpdatedPricesAreSaidOfTheBasketAndNotOfALine(t *testing.T) {
 		t.Errorf("%q", q.Untrusted.Warnings)
 	}
 }
+
+func TestOneStoreRefusingItsBasketDoesNotHideTheOthers(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	addMilk(t, r, 1)
+	ask[updateOut](t, r, "update_basket", bowl(""))
+	r.on(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != "/eats/v1/cart/v2/full-carts" || req.URL.Query().Get("placeSlug") != "green_crate" {
+			return false
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		return true
+	})
+	view, got := ask[viewOut](t, r, "view_baskets", `{}`)
+	if storesOf(view) != north || strings.Join(view.NotShown, " ") != "green_crate" {
+		t.Errorf("%s %+v", got.said, view)
+	}
+	wantAll(t, got.said, "green_crate")
+	out, got := ask[clearOut](t, r, "clear_baskets", `{"all":true}`)
+	emptied := map[string]bool{}
+	for _, s := range out.Stores {
+		emptied[s.Store] = s.Emptied
+	}
+	if len(emptied) != 2 || !emptied[north] || emptied["green_crate"] {
+		t.Errorf("%s %+v", got.said, out)
+	}
+}

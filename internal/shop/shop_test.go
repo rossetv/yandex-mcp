@@ -121,7 +121,7 @@ func (e *env) writes(skip int) []string {
 
 func (e *env) lines(t *testing.T, account, slug string) []yandex.CartLine {
 	t.Helper()
-	bills, err := View(context.Background(), e.s, account, at, slug)
+	bills, _, err := View(context.Background(), e.s, account, at, slug)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestTheBillSaysWhatTheMenuNoLongerAgreesWith(t *testing.T) {
 		Options: yandex.Picks{{GroupID: "1051", OptionID: "1511", Count: 1}}})
 	bill := func() Bill {
 		t.Helper()
-		bills, err := View(context.Background(), e.s, person, at, "")
+		bills, _, err := View(context.Background(), e.s, person, at, "")
 		if err != nil || len(bills) != 1 {
 			t.Fatal(bills, err)
 		}
@@ -346,7 +346,7 @@ func TestAnAgedCookieIsNotBelievedToHaveNoBaskets(t *testing.T) {
 	ctx := context.Background()
 	for name, call := range map[string]func(*env) error{
 		"view": func(e *env) error {
-			_, err := View(ctx, e.s, person, at, "")
+			_, _, err := View(ctx, e.s, person, at, "")
 			return err
 		},
 		"empty": func(e *env) error {
