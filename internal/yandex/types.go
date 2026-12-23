@@ -58,13 +58,15 @@ type Weight struct {
 // Item is a shop's product or a restaurant's dish.
 type Item struct {
 	// ID is the public UUID of a shop's product and the numeric id of a restaurant's dish.
-	ID       string        `json:"id"`
-	Name     string        `json:"name"`
-	Price    Money         `json:"price"`
-	OldPrice *Money        `json:"old_price,omitempty"`
-	Size     string        `json:"size,omitempty"`
-	InStock  *int          `json:"in_stock,omitempty"` // nil when Yandex does not count it
-	Adult    bool          `json:"adult,omitempty"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Price    Money  `json:"price"`
+	OldPrice *Money `json:"old_price,omitempty"`
+	Size     string `json:"size,omitempty"`
+	InStock  *int   `json:"in_stock,omitempty"` // nil when Yandex does not count it
+	Adult    bool   `json:"adult,omitempty"`
+	// Choices are the choices that hold the words searched for, where the name and description do not.
+	Choices  []string      `json:"matching_choices,omitempty"`
 	Weight   *Weight       `json:"weight,omitempty"`
 	ImageURL string        `json:"image_url,omitempty"`
 	Groups   []OptionGroup `json:"option_groups,omitempty"`

@@ -221,15 +221,31 @@ func nameFirst(items []Item, words []string) []Item {
 	return items
 }
 
-// matching gives the dishes that hold every word, those that hold them all in the name first.
+// matching gives the dishes that hold every word: those that hold them all in the name, then in the name and
+// description, then those where only one of their choices does.
 func matching(dishes []described, words []string) []Item {
-	var found []Item
+	var found, inside []Item
 	for _, d := range dishes {
 		if holds(strings.ToLower(d.Name+" "+d.description), words) {
 			found = append(found, d.Item)
+		} else if it := d.Item; len(choicesHolding(it, words)) > 0 {
+			it.Choices = choicesHolding(it, words)
+			inside = append(inside, it)
 		}
 	}
-	return nameFirst(found, words)
+	return append(nameFirst(found, words), inside...)
+}
+
+// choicesHolding names the dish's choices that hold every word, each name once.
+func choicesHolding(it Item, words []string) (names []string) {
+	for _, g := range it.Groups {
+		for _, o := range g.Options {
+			if holds(strings.ToLower(o.Name), words) && !slices.Contains(names, o.Name) {
+				names = append(names, o.Name)
+			}
+		}
+	}
+	return names
 }
 
 // SearchStore finds items in one store by words, and says what kind of store it is. It gives every

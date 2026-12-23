@@ -56,6 +56,8 @@ type searchItemsIn struct {
 type itemText struct {
 	Name string `json:"name"`
 	Size string `json:"size,omitempty"`
+	// Choices are the dish's choices that hold the words, when the dish itself does not.
+	Choices []string `json:"matching_choices,omitempty"`
 }
 
 type itemOut struct {
@@ -68,6 +70,7 @@ type itemOut struct {
 	GramsPerStep  int    `json:"grams_per_step,omitempty"`
 	PricePerKg    *Money `json:"price_per_kg,omitempty"`
 	Restricted    bool   `json:"age_restricted"`
+	ChoiceOnly    bool   `json:"matched_a_choice_only,omitempty"`
 	// ByWeight, HasChoices and MustChoose are left out where a search does not say.
 	HasChoices *bool    `json:"has_choices,omitempty"`
 	MustChoose bool     `json:"choice_required,omitempty"`
@@ -126,13 +129,17 @@ func registerCatalog(r *registry) {
 	readTool(r, "search_items", "Search one store for several things at once (a whole shopping list, up to 25 searches), a shop or a restaurant. "+
 		"Takes the store field from find_stores. Gives each item's item_id, price, previous price, stock, size, whether it is for adults only, "+
 		"whether it is sold by weight (a quantity then counts steps of grams_per_step) and whether it has choices (get them with item_options). "+
+		"At a restaurant the words are matched against dish names, descriptions and the names of choices. "+
 		"A search with more matches than the limit is cut to the best ones and says so. "+
 		"Names are usually Russian or Kazakh whatever the language setting, so search in those words, and try again so before saying the store does not have something.",
 		searchItems)
 	readTool(r, "search_all_stores", "Ask once which nearby stores have something (\"who has milk?\"), with each store's matching items and prices. "+
 		"It is Yandex Eats' own search across stores: the answer is what Yandex chose to return, not proof that no other store has it or has it cheaper. "+
 		"Names are usually Russian or Kazakh, so search in those words, and try again so before saying a store does not have something. "+
-		"It does not say what is sold by weight: the price of loose goods may be for a weight step, so look the item up with search_items before adding it.",
+		"It does not say what is sold by weight: the price of loose goods may be for a weight step, so look the item up with search_items before adding it. "+
+		"Prices leave out delivery, the service fee and the store's minimum, which only a basket shows. To compare whole costs, first say that this "+
+		"fills a basket at each store, and ask. Afterwards put back with update_basket only the lines you added or changed, to what they were; "+
+		"never use clear_baskets for that, as it also removes what was there before.",
 		searchAllStores)
 	registerItemImages(r)
 }
@@ -289,9 +296,17 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 	if err != nil {
 		return nil, "", err
 	}
-	n, failed, unfinished, unmade, cut := 0, 0, 0, 0, 0
+	n, failed, unfinished, unmade, cut, inside, none := 0, 0, 0, 0, 0, 0, 0
 	for _, r := range out.Results {
 		n += len(r.Items)
+		for _, it := range r.Items {
+			if it.ChoiceOnly {
+				inside++
+			}
+		}
+		if out.Kind == yandex.KindRestaurant && r.Problem == "" && len(r.Items) == 0 {
+			none++
+		}
 		if r.Cut {
 			cut++
 		}
@@ -306,6 +321,13 @@ func searchItems(ctx context.Context, c *Call, in searchItemsIn) (any, string, e
 	said := fmt.Sprintf("%d items listed for %d searches.", n, len(out.Results))
 	if cut > 0 {
 		said += fmt.Sprintf(" %d searches had more matches than are listed: they are cut to the best; search with more exact words to see others.", cut)
+	}
+	if inside > 0 {
+		said += fmt.Sprintf(" %d listed item(s) match only by a choice inside the dish (matching_choices), not the dish itself: say so.", inside)
+	}
+	if none > 0 {
+		said += fmt.Sprintf(" %d search(es) found nothing: no name, description or choice at this restaurant holds those words. "+
+			"Try the Russian or Kazakh word, or a shorter one. Do not tell the person that the store lacks it.", none)
 	}
 	if failed > 0 {
 		said += fmt.Sprintf(" %d searches failed; each says why under problem.", failed)
@@ -350,6 +372,10 @@ func itemView(d *Deps, it yandex.Item) (itemOut, error) {
 	o := itemOut{ID: it.ID, Price: price, InStock: it.InStock == nil || *it.InStock > 0, Stock: it.InStock, Restricted: it.Adult,
 		HasImage:  it.ImageURL != "" && d.Pictures.Allowed(it.ImageURL) == nil,
 		Untrusted: itemText{Name: shortened(it.Name), Size: shortened(it.Size)}}
+	o.ChoiceOnly = len(it.Choices) > 0
+	for _, name := range it.Choices[:min(len(it.Choices), perStore)] {
+		o.Untrusted.Choices = append(o.Untrusted.Choices, shortened(name))
+	}
 	if o.PreviousPrice, err = moneyOf(it.OldPrice); err != nil {
 		return itemOut{}, err
 	}
@@ -424,6 +450,7 @@ func searchAllStores(ctx context.Context, c *Call, in searchAllIn) (any, string,
 	if more := len(found) - len(out.Stores); more > 0 {
 		said += fmt.Sprintf(" %d more stores are left out.", more)
 	}
+	said += " These are item prices alone: they leave out delivery, the service fee and the store's minimum."
 	return out, said, nil
 }
 

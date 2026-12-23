@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -397,4 +398,28 @@ func TestSearchItemsStopsAtARobotCheckOrA429(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestSearchItemsFindsADishByAChoiceAndSaysItIsOnlyAChoice(t *testing.T) {
+	t.Parallel()
+	out, got := ask[searchItemsOut](t, newShopRig(t), "search_items",
+		`{"store":"paper_lantern_north","searches":["chicken noodles","lunch set","shashlik"]}`)
+	if len(out.Results[0].Items) != 1 {
+		t.Fatalf("chicken noodles: %+v", out.Results[0])
+	}
+	byChoice, byName := out.Results[0].Items[0], out.Results[1].Items[0]
+	if byChoice.ID != "1002" || !byChoice.ChoiceOnly || !slices.Equal(byChoice.Untrusted.Choices, []string{"Chicken noodles"}) {
+		t.Errorf("by a choice: %+v", byChoice)
+	}
+	if byName.ChoiceOnly || len(byName.Untrusted.Choices) != 0 {
+		t.Errorf("by its name: %+v", byName)
+	}
+	wantAll(t, got.said, "only by a choice inside the dish", "1 search(es) found nothing", "no name, description or choice",
+		"Russian or Kazakh", "shorter", "Do not tell the person")
+}
+
+func TestSearchAllStoresSaysThatItsPricesLeaveOutTheCharges(t *testing.T) {
+	t.Parallel()
+	_, got := ask[searchAllOut](t, newShopRig(t), "search_all_stores", `{"query":"milk"}`)
+	wantAll(t, got.said, "item prices alone", "delivery", "service fee", "minimum")
 }
