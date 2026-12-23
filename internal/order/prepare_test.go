@@ -1,0 +1,148 @@
+package order
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/devyandex"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
+)
+
+func TestPreparePricesBothSpeedsAndOrdersNothing(t *testing.T) {
+	e := newEnv(t)
+	q := e.quoted()
+	if q.Code == "" || q.Offer.Speed != yandex.SpeedStandard || q.Total != q.Offer.Total || q.Offer.CardLabel == "" ||
+		q.Other == nil || q.Other.Speed != yandex.SpeedPriority || q.Other.Total.Amount != q.Total.Amount+40000 || q.StoreName == "" {
+		t.Fatalf("quote: %+v", q)
+	}
+	faster, err := e.p.Prepare(ctx, person, noodles, true)
+	must(t, err)
+	if faster.Offer.Speed != yandex.SpeedPriority || faster.Total != q.Other.Total || faster.Other.Total != q.Total {
+		t.Fatalf("faster: %+v", faster.Offer)
+	}
+	if e.posts() != 0 || len(e.attempts()) != 0 {
+		t.Fatal("preparing ordered")
+	}
+}
+
+// The points offer is the cheaper one, so taking it shows in the total.
+func TestAPointsOfferIsNeverTaken(t *testing.T) {
+	for name, normalFirst := range map[string]bool{"listed first": false, "listed after": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.dev.SetCheckout(devyandex.Checkout{NormalFirst: normalFirst})
+			q := e.quoted()
+			e.dev.SetCheckout(devyandex.Checkout{NormalFirst: normalFirst, NoPoints: true})
+			plain, err := e.p.Prepare(ctx, person, noodles, false)
+			must(t, err)
+			if q.Total != plain.Total || q.Offer.Hold != plain.Offer.Hold {
+				t.Errorf("%v, without points %v", q.Total, plain.Total)
+			}
+		})
+	}
+}
+
+func TestPrepareShowsWhatHasToBeAccepted(t *testing.T) {
+	e := newEnv(t)
+	e.dev.SetCheckout(devyandex.Checkout{Agreement: true})
+	e.add(noodles, "1007", 3)
+	q, err := e.p.Prepare(ctx, person, noodles, false)
+	must(t, err)
+	got := strings.Join(q.Acknowledgments, "|")
+	if !strings.Contains(got, "made-up terms of sale") || !strings.Contains(got, "age-restricted") {
+		t.Fatalf("acknowledgments: %q", q.Acknowledgments)
+	}
+}
+
+func TestPrepareRefuses(t *testing.T) {
+	for name, c := range map[string]struct {
+		arrange func(*env)
+		says    string
+	}{
+		"ordering off": {func(e *env) { e.settings(func(s *accounts.Settings) { s.Ordering = false }) }, "turned off"},
+		"no limit":     {func(e *env) { e.settings(func(s *accounts.Settings) { s.Limit = nil }) }, "no spending limit"},
+		"above limit": {func(e *env) {
+			l := kzt(1)
+			e.settings(func(s *accounts.Settings) { s.Limit = &l })
+		}, "above the spending limit"},
+		"limit in another currency": {func(e *env) {
+			l := yandex.Money{Amount: 1, Currency: "EUR"}
+			e.settings(func(s *accounts.Settings) { s.Limit = &l })
+		}, "limit is in EUR"},
+		"no address chosen among several": {func(e *env) { e.settings(func(s *accounts.Settings) { s.AddressID = "" }) }, "delivery address"},
+		"two cards and none chosen":       {func(e *env) { e.dev.SetCards(devyandex.SessionA, 2) }, "several saved cards"},
+		"no card":                         {func(e *env) { e.dev.SetCards(devyandex.SessionA, 0) }, "card"},
+		"sold out":                        {func(e *env) { e.dev.SellOut(noodles, tea) }, "item 1001"},
+		"store closed":                    {func(e *env) { e.dev.CloseStore(noodles) }, "closed"},
+		"not now":                         {func(e *env) { e.dev.SetCheckout(devyandex.Checkout{NotNow: true}) }, "no order for delivery now"},
+		"promo code":                      {func(e *env) { e.dev.SetCheckout(devyandex.Checkout{PromoCode: true}) }, "promo code"},
+		"another login": {func(e *env) {
+			e.on(func(_ http.ResponseWriter, r *http.Request) bool {
+				r.Header.Set("Cookie", strings.ReplaceAll(r.Header.Get("Cookie"), devyandex.SessionA, devyandex.SessionB))
+				return false
+			})
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.add(noodles, tea, 5)
+			c.arrange(e)
+			_, err := e.p.Prepare(ctx, person, noodles, false)
+			if c.says == "" {
+				if err == nil {
+					t.Fatal("prepared under another login")
+				}
+				return
+			}
+			refused(t, err, "not prepared", c.says)
+			if e.p.Preparer.Quotes.Len() != 0 {
+				t.Fatal("a code was kept")
+			}
+		})
+	}
+}
+
+func TestTheLimitCountsWhatTheBankIsToHold(t *testing.T) {
+	e := newEnv(t)
+	q := e.quoted()
+	e.dev.SetCheckout(devyandex.Checkout{HoldExtra: 1})
+	e.settings(func(s *accounts.Settings) { s.Limit = &q.Total })
+	_, err := e.p.Prepare(ctx, person, noodles, false)
+	refused(t, err, moneyText(q.Total), "to hold", "above the spending limit")
+}
+
+func TestPrepareRefusesAnEmptyBasketAndGoodsThatNeedADocument(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.p.Prepare(ctx, person, noodles, false)
+	refused(t, err, noBasket)
+	e.add(grocer, "00000000-0000-4000-8000-000000005008", 1)
+	_, err = e.p.Prepare(ctx, person, grocer, false)
+	refused(t, err, "document")
+}
+
+func TestPrepareRefusesWhileAnEarlierOrderIsOpen(t *testing.T) {
+	for name, c := range map[string]struct {
+		a    accounts.Attempt
+		says string
+	}{
+		"sending elsewhere":     {accounts.Attempt{Key: "k", Store: grocer, State: accounts.AttemptSending}, "still being sent"},
+		"waiting elsewhere":     {accounts.Attempt{Key: "k", Store: grocer, State: accounts.AttemptWaiting, OrderNr: "1-1"}, "waits for the bank"},
+		"unknown here":          {accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptUnknown}, "may have gone through"},
+		"unknown elsewhere":     {accounts.Attempt{Key: "k", Store: grocer, State: accounts.AttemptUnknown}, ""},
+		"not ordered, anywhere": {accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptFailed}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.add(noodles, tea, 5)
+			e.put(c.a)
+			_, err := e.p.Prepare(ctx, person, noodles, false)
+			if c.says == "" {
+				must(t, err)
+				return
+			}
+			refused(t, err, c.says)
+		})
+	}
+}
