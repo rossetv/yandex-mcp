@@ -548,15 +548,14 @@ func eventually(t *testing.T, done func() bool) {
 
 func TestFollowReturnsAtOnce(t *testing.T) {
 	e := newFollowing(t)
+	a := e.waiting(devyandex.Payment{Script: devyandex.BankApproval})
 	release := make(chan struct{})
 	e.woke = func(int) { <-release }
-	e.order(devyandex.Payment{Script: devyandex.BankApproval})
+	f := e.follower(e.p)
 	returned := make(chan struct{})
 	go func() {
 		defer close(returned)
-		// A second follower of the same folder has to wait for the first: its caller must not.
-		f := e.follower(e.p)
-		f.follow(person, e.only().Key)
+		e.p.Follow(person, a.Key)
 	}()
 	select {
 	case <-returned:
@@ -564,6 +563,7 @@ func TestFollowReturnsAtOnce(t *testing.T) {
 		t.Error("Follow blocked its caller")
 	}
 	close(release)
+	e.idle(f)
 }
 
 func TestFollowTakesUpAWaitingOrderWhenAProcessStarts(t *testing.T) {
