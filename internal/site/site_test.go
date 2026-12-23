@@ -567,3 +567,13 @@ func TestAnExpiredSignInStillTellsOfTheOrderThatWaitsForTheBank(t *testing.T) {
 	})
 	has(t, g.visit(t, alex, "/"), true, "Sign-in expired", "An order at Example Market is not yet paid.</b>", "approve 5,000 KZT there")
 }
+
+func TestAChoiceOfCardThatLacksAnAddressSaysToChooseOne(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true).linked(t, alex, devyandex.SessionA)
+	g.cardErr = shop.ErrChooseAddress
+	w := g.post(t, alex, "/card", url.Values{"card_id": {"c1"}})
+	wantNotice(t, w, "choose_address")
+	g.cardErr = nil
+	has(t, g.visit(t, alex, w.Header().Get("Location")), true, notices["choose_address"])
+}

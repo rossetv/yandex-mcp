@@ -199,6 +199,8 @@ func choiceNotice(err error) string {
 		return "needs_basket"
 	case errors.Is(err, shop.ErrOrderAwaits):
 		return "order_awaits"
+	case errors.Is(err, shop.ErrChooseAddress):
+		return "choose_address"
 	case errors.Is(err, accounts.ErrNoSuchChoice):
 		return "needs_choice"
 	}
@@ -250,7 +252,7 @@ func cause(err error) string {
 	for _, known := range []error{
 		accounts.ErrExpired, accounts.ErrNotLinked, accounts.ErrNotFound, accounts.ErrBadCookie,
 		accounts.ErrLinkRefused, accounts.ErrNoSuchChoice, accounts.ErrNeedBasket,
-		shop.ErrOrderAwaits, yandex.ErrUnauthorized, yandex.ErrCaptcha, context.Canceled, context.DeadlineExceeded,
+		shop.ErrOrderAwaits, shop.ErrChooseAddress, yandex.ErrUnauthorized, yandex.ErrCaptcha, context.Canceled, context.DeadlineExceeded,
 	} {
 		if errors.Is(err, known) {
 			return known.Error()
