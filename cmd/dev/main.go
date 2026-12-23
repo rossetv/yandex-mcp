@@ -1,11 +1,9 @@
-//go:build unported
-
 // Command dev runs the whole web app on this machine with nothing real behind it: a pretend Cloudflare
-// Access signs a made-up person in, and a pretend Yandex Eats answers with made-up stores. Run it with
+// Access signs a made-up person in, and a made-up Yandex answers with made-up stores. Run it with
 // "go run ./cmd/dev" and open the address it prints. It listens on the loopback address only.
 //
-// The site's state is set on the page at /dev/state, or by posting to /dev/state with to=not-linked, linked or
-// expired. Ordering is the -ordering flag.
+// The site's state is set on the page at /dev/state, or by posting to /dev/state with to=unlinked, linked,
+// waiting or expired. Ordering is the -ordering flag, and an order waiting for the bank shows only with it.
 package main
 
 import (
@@ -15,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -25,23 +24,27 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/config"
 	"github.com/rossetv/yandex-mcp/internal/devaccess"
-	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/devyandex"
+	"github.com/rossetv/yandex-mcp/internal/shop"
 	"github.com/rossetv/yandex-mcp/internal/vault"
 	"github.com/rossetv/yandex-mcp/internal/wire"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 const (
 	team   = "dev.cloudflareaccess.com"
 	person = "sam@example.com"
+	// A name that can never resolve, so that nothing here could reach a real site.
+	host  = "eda.yandex.invalid"
+	store = "green_crate"
 )
 
 type options struct {
-	site     string // the address the browser uses
-	woltURL  string // where the pretend Yandex Eats listens
-	dataDir  string
-	keyFile  string
-	ordering bool
+	site      string // the address the browser uses
+	yandexURL string // where the made-up Yandex listens
+	dataDir   string
+	keyFile   string
+	ordering  bool
 }
 
 func main() {
@@ -59,11 +62,11 @@ func main() {
 }
 
 func run(ctx context.Context, listen, dataDir, keyFile string, ordering bool) error {
-	host, _, err := net.SplitHostPort(listen)
+	name, _, err := net.SplitHostPort(listen)
 	if err != nil {
 		return err
 	}
-	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+	if !loopback(name) {
 		return fmt.Errorf("%q is not a loopback address: the pretend sign-in must never be reachable from outside", listen)
 	}
 	if dataDir == "" {
@@ -80,19 +83,19 @@ func run(ctx context.Context, listen, dataDir, keyFile string, ordering bool) er
 			return err
 		}
 	}
-	wolts, err := net.Listen("tcp", "127.0.0.1:0")
+	fake, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = wolts.Close() }()
-	go func() { _ = http.Serve(wolts, devwolt.New(devwolt.Options{})) }()
+	defer func() { _ = fake.Close() }()
+	go func() { _ = http.Serve(fake, devyandex.New()) }()
 
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return err
 	}
 	site := "http://" + ln.Addr().String()
-	handler, err := build(options{site: site, woltURL: "http://" + wolts.Addr().String(), dataDir: dataDir, keyFile: keyFile, ordering: ordering})
+	handler, err := build(options{site: site, yandexURL: "http://" + fake.Addr().String(), dataDir: dataDir, keyFile: keyFile, ordering: ordering})
 	if err != nil {
 		_ = ln.Close()
 		return err
@@ -106,8 +109,29 @@ func run(ctx context.Context, listen, dataDir, keyFile string, ordering bool) er
 	return nil
 }
 
-// build wires the app to the pretend Yandex Eats and Access, links the person, and adds the state control.
+func loopback(name string) bool {
+	ip := net.ParseIP(name)
+	return ip != nil && ip.IsLoopback()
+}
+
+// toFake sends every picture request to the made-up Yandex, whatever host it names.
+type toFake struct {
+	fake *url.URL
+	next http.RoundTripper
+}
+
+func (t toFake) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.URL.Scheme, r.URL.Host, r.Host = t.fake.Scheme, t.fake.Host, ""
+	return t.next.RoundTrip(r)
+}
+
+// build wires the app to the made-up Yandex and Access, links the person, and adds the state control.
 func build(o options) (http.Handler, error) {
+	fake, err := url.Parse(o.yandexURL)
+	if err != nil || fake.Scheme != "http" || !loopback(fake.Hostname()) {
+		return nil, fmt.Errorf("%q is not on the loopback address: the development program calls nobody outside", o.yandexURL)
+	}
 	pretend, err := devaccess.New(team, map[access.Part]string{access.Site: strings.Repeat("a", 64), access.MCP: strings.Repeat("c", 64)})
 	if err != nil {
 		return nil, err
@@ -118,15 +142,12 @@ func build(o options) (http.Handler, error) {
 	cfg := config.Config{
 		Mode: config.Web, Site: o.site, Team: team,
 		AudienceSite: strings.Repeat("a", 64), AudienceMCP: strings.Repeat("c", 64),
-		Language: "en", MaxAccounts: 5, IdleAfter: 30 * 24 * time.Hour, PurgeAfter: 90 * 24 * time.Hour,
+		Host: host, Language: "en", MaxAccounts: 5, PurgeAfter: 90 * 24 * time.Hour,
 		DataDir: o.dataDir, KeyFile: o.keyFile, Ordering: o.ordering,
 		QuoteTTL: 5 * time.Minute,
 	}
-	var hosts []wolt.Option
-	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
-		hosts = append(hosts, wolt.WithBaseURL(h, o.woltURL))
-	}
-	app, err := wire.New(cfg, wire.Options{Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})), Wolt: hosts})
+	app, err := wire.New(cfg, wire.Options{Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
+		Yandex: []yandex.ClientOption{yandex.WithBaseURL(o.yandexURL)}, Pictures: toFake{fake, &http.Transport{}}})
 	if err != nil {
 		return nil, err
 	}
@@ -135,22 +156,15 @@ func build(o options) (http.Handler, error) {
 		return nil, err
 	}
 	id := app.Vault.AccountID(person)
-	setState := func(ctx context.Context, to string) error {
-		if err := app.Store.Create(id, time.Now()); err != nil {
-			return err
-		}
-		switch to {
-		case "not-linked":
-			return app.Store.Unlink(id)
-		case "linked":
-			return app.Sessions.LinkWithCookie(ctx, id, devwolt.DevRefreshToken, nil)
-		case "expired":
-			return app.Store.Update(id, func(r *accounts.Record) error { r.State = accounts.Expired; return nil })
-		}
-		return fmt.Errorf("the state must be not-linked, linked or expired")
-	}
+	setState := func(ctx context.Context, to string) error { return setState(ctx, app, id, to) }
 	if err := setState(context.Background(), "linked"); err != nil {
 		return nil, err
+	}
+	// The page offers cards only once there is a basket to open a checkout of.
+	if o.ordering {
+		if err := fillBasket(context.Background(), app, id); err != nil {
+			return nil, err
+		}
 	}
 
 	mux := http.NewServeMux()
@@ -158,8 +172,8 @@ func build(o options) (http.Handler, error) {
 	mux.HandleFunc("GET /dev/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = fmt.Fprint(w, `<!doctype html><title>dev state</title><form method="post" action="/dev/state">`+
-			`<button name="to" value="not-linked">not linked</button> <button name="to" value="linked">linked</button> `+
-			`<button name="to" value="expired">expired</button></form>`)
+			`<button name="to" value="unlinked">unlinked</button> <button name="to" value="linked">linked</button> `+
+			`<button name="to" value="waiting">waiting for the bank</button> <button name="to" value="expired">expired</button></form>`)
 	})
 	mux.Handle("POST /dev/state", http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := setState(r.Context(), r.PostFormValue("to")); err != nil {
@@ -170,4 +184,58 @@ func build(o options) (http.Handler, error) {
 	})))
 	mux.Handle("/", pretend.Front(web, person))
 	return mux, nil
+}
+
+// setState puts the made-up person's account in one of the states the page shows.
+func setState(ctx context.Context, app *wire.App, id, to string) error {
+	if to != "unlinked" && to != "linked" && to != "waiting" && to != "expired" {
+		return fmt.Errorf("the state must be unlinked, linked, waiting or expired")
+	}
+	if err := app.Store.Create(id, time.Now()); err != nil {
+		return err
+	}
+	if err := app.Store.Update(id, func(r *accounts.Record) error { r.Attempts = nil; return nil }); err != nil {
+		return err
+	}
+	switch to {
+	case "unlinked":
+		return app.Sessions.Unlink(id)
+	case "expired":
+		return app.Store.Update(id, func(r *accounts.Record) error { r.State = accounts.Expired; return nil })
+	}
+	if err := app.Sessions.LinkWithCookie(ctx, id, devyandex.SessionA, "", nil); err != nil {
+		return err
+	}
+	if err := app.Sessions.ChooseAddress(ctx, id, "101"); err != nil {
+		return err
+	}
+	if to == "linked" {
+		return nil
+	}
+	total := yandex.Money{Amount: 450000, Currency: "KZT"}
+	now := time.Now()
+	if err := app.Store.Update(id, func(r *accounts.Record) error {
+		r.Settings.Ordering, r.Settings.Limit = true, &yandex.Money{Amount: 1000000, Currency: "KZT"}
+		return accounts.BeginAttempt(r, accounts.Attempt{Key: "dev", Store: store, StoreName: "Green Crate Market",
+			Total: total, StartedAt: now, Login: r.LoginKey})
+	}); err != nil {
+		return err
+	}
+	_, err := app.Store.ChangeAttempt(id, "dev", accounts.AttemptSending, "", func(a *accounts.Attempt) {
+		a.State, a.OrderNr, a.Deadline = accounts.AttemptWaiting, "261223-00000099", now.Add(15*time.Minute)
+	})
+	return err
+}
+
+// fillBasket puts one product in the made-up person's basket.
+func fillBasket(ctx context.Context, app *wire.App, id string) error {
+	addr, err := shop.DeliveryAddress(ctx, app.Sessions, id)
+	if err != nil {
+		return err
+	}
+	return app.Sessions.WithSession(ctx, id, func(ctx context.Context, token string) error {
+		_, _, err := app.Client.AddLine(ctx, token, yandex.Point{Lat: addr.Lat, Lon: addr.Lon}, store, yandex.KindShop,
+			"00000000-0000-4000-8000-000000005001", 1, nil)
+		return err
+	})
 }

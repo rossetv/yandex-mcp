@@ -1,5 +1,3 @@
-//go:build unported
-
 package main
 
 import (
@@ -9,19 +7,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/devyandex"
 	"github.com/rossetv/yandex-mcp/internal/vault"
 )
 
-func start(t *testing.T) *httptest.Server {
+func start(t *testing.T, ordering bool) *httptest.Server {
 	t.Helper()
-	wolt := httptest.NewServer(devwolt.New(devwolt.Options{}))
-	t.Cleanup(wolt.Close)
+	fake := httptest.NewServer(devyandex.New())
+	t.Cleanup(fake.Close)
 	dir := t.TempDir()
 	if err := vault.GenerateKeyFile(dir + "/key"); err != nil {
 		t.Fatal(err)
 	}
-	h, err := build(options{site: "http://127.0.0.1", woltURL: wolt.URL, dataDir: dir, keyFile: dir + "/key"})
+	h, err := build(options{site: "http://127.0.0.1", yandexURL: fake.URL, dataDir: dir, keyFile: dir + "/key", ordering: ordering})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,14 +45,14 @@ func do(t *testing.T, method, url, body string) (int, string) {
 }
 
 func TestTheSiteAndMCPAnswerForTheMadeUpPerson(t *testing.T) {
-	srv := start(t)
+	srv := start(t, false)
 	if code, body := do(t, "GET", srv.URL+"/", ""); code != 200 || !strings.Contains(body, "sam@example.com") {
 		t.Fatalf("site: %d %.200s", code, body)
 	}
 	if code, body := do(t, "POST", srv.URL+"/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`); code != 200 || !strings.Contains(body, "serverInfo") { //nolint:misspell // protocol method name
 		t.Fatalf("hello: %d %.200s", code, body)
 	}
-	if code, body := do(t, "POST", srv.URL+"/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`); code != 200 || !strings.Contains(body, "search_items") {
+	if code, body := do(t, "POST", srv.URL+"/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`); code != 200 || !strings.Contains(body, "find_stores") {
 		t.Fatalf("tools/list: %d %.300s", code, body)
 	}
 }
@@ -75,15 +73,20 @@ func post(t *testing.T, url, form string, header map[string]string) int {
 	return resp.StatusCode
 }
 
-func TestTheStateControlChangesWhatTheSiteShows(t *testing.T) {
-	srv := start(t)
-	_, linked := do(t, "GET", srv.URL+"/", "")
-	for _, to := range []string{"not-linked", "expired"} {
-		if code := post(t, srv.URL+"/dev/state", "to="+to, nil); code != http.StatusSeeOther {
-			t.Fatalf("%s: %d", to, code)
+func TestTheStateControlShowsThePagesFourStates(t *testing.T) {
+	srv := start(t, true)
+	for _, c := range []struct{ to, has string }{
+		{"linked", `action="/card"`},
+		{"unlinked", "Session_id"},
+		{"waiting", "Green Crate Market"},
+		{"expired", "expired"},
+		{"linked", `action="/card"`},
+	} {
+		if code := post(t, srv.URL+"/dev/state", "to="+c.to, nil); code != http.StatusSeeOther {
+			t.Fatalf("%s: %d", c.to, code)
 		}
-		if _, page := do(t, "GET", srv.URL+"/", ""); page == linked {
-			t.Errorf("the page for %s is the page for linked", to)
+		if _, page := do(t, "GET", srv.URL+"/", ""); !strings.Contains(page, c.has) {
+			t.Errorf("the page for %s lacks %q", c.to, c.has)
 		}
 	}
 	if code := post(t, srv.URL+"/dev/state", "to=nonsense", nil); code != http.StatusBadRequest {
@@ -91,8 +94,24 @@ func TestTheStateControlChangesWhatTheSiteShows(t *testing.T) {
 	}
 }
 
+func TestTheStoresAreTheMadeUpOnesAndTheirLinksResolveNowhere(t *testing.T) {
+	srv := start(t, false)
+	code, body := do(t, "POST", srv.URL+"/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find_stores","arguments":{}}}`)
+	if code != 200 || !strings.Contains(body, "green_crate") || !strings.Contains(body, "https://eda.yandex.invalid/") {
+		t.Fatalf("%d %.500s", code, body)
+	}
+}
+
+func TestAHostThatIsNotLocalIsRefused(t *testing.T) {
+	for _, u := range []string{"https://eda.yandex.kz", "http://eda.yandex.kz", "http://192.0.2.1:80", "http://localhost.example.com", ""} {
+		if _, err := build(options{yandexURL: u}); err == nil || !strings.Contains(err.Error(), "loopback") {
+			t.Errorf("%q: %v", u, err)
+		}
+	}
+}
+
 func TestAnotherWebPageCannotChangeTheState(t *testing.T) {
-	srv := start(t)
+	srv := start(t, false)
 	_, linked := do(t, "GET", srv.URL+"/", "")
 	if code, _ := do(t, "GET", srv.URL+"/dev/state?to=expired", ""); code == http.StatusSeeOther {
 		t.Error("a link or an image tag can change the state")
