@@ -11,8 +11,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// hideTyping stops the terminal showing what is typed into in, and gives what puts it back, which also
-// drops what was typed and not read, so that no shell gets it. It gives nil when in is not a terminal.
+// hideTyping stops the terminal showing what is typed into in, and gives what puts it back, which first
+// reads and drops what was typed and not read, so that no shell gets it. It gives nil when in is not a terminal.
 func hideTyping(in io.Reader) (restore func() error, err error) {
 	f, ok := in.(*os.File)
 	if !ok {
@@ -35,7 +35,29 @@ func hideTyping(in io.Reader) (restore func() error, err error) {
 	if err := unix.IoctlSetTermios(fd, setTermios, &hidden); err != nil {
 		return nil, err
 	}
-	return func() error { return unix.IoctlSetTermios(fd, setTermiosFlushing, before) }, nil
+	return func() error {
+		drop(fd, hidden)
+		return unix.IoctlSetTermios(fd, setTermiosFlushing, before)
+	}, nil
+}
+
+// drop reads, still unshown, until nothing has arrived for a moment: the rest of a long paste may be on its
+// way, and a flush takes only what is here. It gives up past a size no paste has, and on any failure, as
+// the flush that follows still takes what it can.
+func drop(fd int, hidden unix.Termios) {
+	hidden.Cc[unix.VMIN], hidden.Cc[unix.VTIME] = 0, 3 // tenths of a second
+	if unix.IoctlSetTermios(fd, setTermios, &hidden) != nil {
+		return
+	}
+	// Not through the file: a read given up at Ctrl-C still holds its lock.
+	b := make([]byte, 4096)
+	for total := 0; total < 1<<20; {
+		n, err := unix.Read(fd, b)
+		if n <= 0 || err != nil {
+			return
+		}
+		total += n
+	}
 }
 
 // lines reads what is typed at a terminal that hideTyping has silenced.
