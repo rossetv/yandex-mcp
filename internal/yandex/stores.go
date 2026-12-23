@@ -208,7 +208,12 @@ func (c *Client) currencyOf(named string) string {
 	if _, ok := CurrencyExponent(named); ok {
 		return named
 	}
-	switch strings.TrimPrefix(c.site, "https://") {
+	return StoreCurrency(strings.TrimPrefix(c.site, "https://"))
+}
+
+// StoreCurrency is the currency of the stores at host, KZT where it is not known.
+func StoreCurrency(host string) string {
+	switch host {
 	case "eda.yandex.ru":
 		return "RUB"
 	case "eda.yandex.by":

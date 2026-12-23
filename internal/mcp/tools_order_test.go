@@ -696,3 +696,14 @@ func TestEveryStoreQuotedInARefusalIsNamed(t *testing.T) {
 	}
 	wantAll(t, ref.quoted, names...)
 }
+
+func TestTheExampleLimitIsInTheHostsOwnCurrency(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.d.Host = "eda.yandex.ru"
+	got := r.tool(t, ann, "set_order_limit", `{"amount":"none","currency":"RUB"}`)
+	wantAll(t, got.said, "8000 RUB")
+	if strings.Contains(got.said, "KZT") {
+		t.Errorf("%s", got.said)
+	}
+}

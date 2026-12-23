@@ -425,7 +425,7 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 
 type limitIn struct {
 	Amount   string `json:"amount" jsonschema:"the limit the person said, as a decimal number in whole units of the currency, such as 8000 or 25.50"`
-	Currency string `json:"currency" jsonschema:"the currency code the person said, such as KZT"`
+	Currency string `json:"currency" jsonschema:"the currency code the person said"`
 }
 
 type limitOut struct {
@@ -442,8 +442,8 @@ func setOrderLimit(ctx context.Context, c *Call, in limitIn) (any, string, error
 	amount, ok := website.ParseAmount(in.Amount, cur)
 	m := yandex.Money{Amount: amount, Currency: cur}
 	if !ok || accounts.ValidateLimit(m) != nil {
-		return nil, "", refuse("The limit must be an amount above zero with a currency Yandex Eats uses, such as 8000 KZT, " +
-			"with no more decimals than the currency has.")
+		return nil, "", refuse("The limit must be an amount above zero with a currency Yandex Eats uses, such as 8000 %s, "+
+			"with no more decimals than the currency has.", yandex.StoreCurrency(c.d.Host))
 	}
 	shown, err := money(m)
 	if err != nil {
