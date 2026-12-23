@@ -45,7 +45,7 @@ func registerStores(r *registry) {
 		findStores)
 }
 
-// address is where deliveries go: the chosen saved address, else the first saved one.
+// address is where deliveries go: the chosen saved address, or else the only saved one.
 func address(ctx context.Context, c *Call) (yandex.Address, error) {
 	return shop.DeliveryAddress(ctx, c.d.Accounts, c.ID)
 }
