@@ -38,4 +38,4 @@ If your banking app shows a prompt, approve it there; Claude waits. If no prompt
 - **Sold by weight:** your bank may hold more than the total in case the item weighs more, and the final price follows the real weight. The limit applies to the larger amount.
 - **What Yandex Eats asks you to accept** for an order, saying yes accepts too. Claude tells you first. Where it says a text is cut, read the whole of it at the checkout in Yandex Eats before you say yes.
 - **Cancelling and refunds** happen in Yandex Eats.
-- **Linking Yandex again** on your site turns ordering off. Turn it back on there.
+- **Linking Yandex again** on your site turns ordering off. Turn it back on there. On your own computer ordering follows `YANDEX_MCP_ORDERING` alone, also after `link`.
