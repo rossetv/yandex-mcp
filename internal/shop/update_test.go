@@ -89,6 +89,9 @@ func TestLinesThatMeetInOneCallEndAsAskedTogether(t *testing.T) {
 		"the removal named first": {2, func(id []string) []Line {
 			return []Line{{Line: id[1], Quantity: n(0)}, {Line: id[0], Options: pNut}}
 		}, []string{"1x1312", ""}, []Result{Removed, Changed}},
+		"one takes the other's choices while the other is raised": {2, func(id []string) []Line {
+			return []Line{{Line: id[0], Options: pNut}, {Line: id[1], Quantity: n(5)}}
+		}, []string{"1x1312", "5x1312"}, []Result{Changed, Changed}},
 		"a swap": {2, func(id []string) []Line {
 			return []Line{{Line: id[0], Options: pNut}, {Line: id[1], Options: pSoy}}
 		}, []string{"1x1312", "2x1311"}, []Result{Changed, Changed}},
