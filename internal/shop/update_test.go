@@ -524,3 +524,15 @@ func TestARefusalAfterAnEmptyingIsSettledByTheBasket(t *testing.T) {
 		})
 	}
 }
+
+func TestAChangeThatNeverLeftIsNotCalledSent(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.update(t, noodles, Line{ItemID: tea})
+	// A line id that is not in Yandex's form never reaches a request.
+	e.editCart(true, func(cart map[string]any) { cart["items"].([]any)[0].(map[string]any)["id"] = "a/b" })
+	out := e.update(t, noodles, Line{Line: "a/b", Quantity: n(0)})
+	if out.Sent || out.Outcomes[0].Result != Refused {
+		t.Error(out.Sent, out.Outcomes[0])
+	}
+}

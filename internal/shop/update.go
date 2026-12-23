@@ -274,9 +274,10 @@ func (u *update) settle(l *lineState) {
 // reading of the basket, which tells whether the change was made; so is a refused sign-in, which also
 // stops the call.
 func (u *update) send(ctx context.Context, token string, l *lineState, sent *bool, have **yandex.Cart, write func() (*yandex.Cart, error)) error {
-	*sent, u.sent = true, true
+	*sent = true
 	after, err := write()
 	*have = after
+	u.sent = u.sent || !errors.Is(err, yandex.ErrNotSent) && !errors.Is(err, yandex.ErrInvalidID)
 	var st *yandex.StatusError
 	switch {
 	case err == nil:
