@@ -65,7 +65,7 @@ func TestAPhonesBrowserIsNeitherRecordedNorSent(t *testing.T) {
 
 func TestARecordWithABrowserFieldNoLongerKeptStillLoads(t *testing.T) {
 	s, _ := newStore(t)
-	old := `{"browser":{"user_agent":"` + madeUpAgent + `","screen_width":1000,"screen_height":700,"color_depth":32,` +
+	old := `{"browser":{"user_agent":"` + madeUpAgent + `","screen_width":1000,"screen_height":700,"color_depth":32,` + //nolint:misspell // as it was stored
 		`"time_zone_offset":-60,"time_zone_name":"Europe/Berlin"}}`
 	sealed, err := s.v.Seal([]byte(old), []byte("aa"))
 	if err != nil {
