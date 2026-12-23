@@ -43,11 +43,12 @@ var keptCookies = []string{"PHPSESSID", "_yasc"}
 
 // login is what is kept in memory for one person between calls. Its fields are guarded by Client.mu.
 type login struct {
-	cookies      map[string]string
-	limiter      *limiter
-	session      string // X-Client-Session
-	since, last  time.Time
-	stillChecked bool // Yandex has confirmed the login since the session began
+	cookies     map[string]string // nil where none are kept
+	limiter     *limiter
+	session     string // X-Client-Session
+	since, last time.Time
+	checked     time.Time // when the last good check began; zero when there is none to rely on
+	doubts      int       // how many times a check has stopped counting
 }
 
 // Format keeps the cookies out of anything that prints a login.
@@ -57,12 +58,13 @@ func (l *login) stale(now time.Time) bool {
 	return l.session == "" || now.Sub(l.last) >= sessionIdle || now.Sub(l.since) >= sessionAge
 }
 
-// loginFor gives what is kept for the identity's person, under its login key, or under its device id
-// while the login is not known yet. Callers hold c.mu.
-func (c *Client) loginFor(id Identity) *login {
-	key := id.LoginKey
+// loginFor gives what is kept for the person with that login key. Without a key nothing is kept: each
+// such call gets a client session of its own and no cookies, and they all share one pace.
+func (c *Client) loginFor(key string) *login {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if key == "" {
-		key = "device " + id.DeviceID
+		return &login{limiter: c.unknown}
 	}
 	l := c.logins[key]
 	if l == nil {
@@ -72,15 +74,26 @@ func (c *Client) loginFor(id Identity) *login {
 	return l
 }
 
+// doubt stops the last check counting, and any check now under way.
+func (l *login) doubt() {
+	l.checked = time.Time{}
+	l.doubts++
+}
+
+// use marks a call now, beginning a new client session if the old one is over.
+func (l *login) use(now time.Time) {
+	if l.stale(now) {
+		l.session, l.since = NewDeviceID(), now
+		l.doubt()
+	}
+	l.last = now
+}
+
 // begin renews the person's client session if it is over, and gives it with the Cookie header of a call.
 func (c *Client) begin(l *login, token string) (session, cookie string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := c.now()
-	if l.stale(now) {
-		l.session, l.since, l.stillChecked = NewDeviceID(), now, false
-	}
-	l.last = now
+	l.use(c.now())
 	cookie = token
 	for _, name := range keptCookies {
 		if v := l.cookies[name]; v != "" {
@@ -95,9 +108,11 @@ func (c *Client) keep(l *login, set []*http.Cookie) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, k := range set {
+		// Max-Age, where there is one, overrides Expires.
+		expired := k.MaxAge < 0 || k.MaxAge == 0 && !k.Expires.IsZero() && !k.Expires.After(c.now())
 		switch {
-		case !slices.Contains(keptCookies, k.Name):
-		case k.MaxAge < 0 || k.Value == "" || len(k.Value) > maxCookie || !cookieValue.MatchString(k.Value):
+		case l.cookies == nil || !slices.Contains(keptCookies, k.Name):
+		case expired || k.Value == "" || len(k.Value) > maxCookie || !cookieValue.MatchString(k.Value):
 			delete(l.cookies, k.Name)
 		default:
 			l.cookies[k.Name] = k.Value

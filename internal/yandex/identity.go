@@ -16,7 +16,7 @@ type Identity struct {
 
 	DeviceID string // from NewDeviceID, one for each Yandex login
 	// LoginKey is what Launch gave for this person; empty before it is known. Cookies, the client
-	// session and the pace are kept under it.
+	// session and the pace are kept under it; a call without one keeps nothing.
 	LoginKey string
 }
 
@@ -67,7 +67,8 @@ func (c *Client) identity(ctx context.Context) Identity {
 		id = std
 	}
 	if id.DeviceID == "" {
-		id.DeviceID = c.deviceID
+		// One shared by all of them would tell Yandex that they are one person.
+		id.DeviceID = NewDeviceID()
 	}
 	return id
 }

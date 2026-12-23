@@ -70,13 +70,16 @@ func TestSuccessesThatCarryNothingToRead(t *testing.T) {
 		out  any
 		ok   bool
 	}{
-		{"204", answer(204, ""), layout, &answerA{}, true},
+		{"204 where an answer is due", answer(204, ""), layout, &answerA{}, false},
+		{"empty where an answer is due", answer(200, ""), layout, &answerA{}, false},
+		{"204 where that is expected", answer(204, ""), empty, &answerA{}, true},
+		{"204 with nothing to read into", answer(204, ""), layout, nil, true},
 		{"empty where that is expected", answer(200, ""), empty, &answerA{}, true},
 		{"empty with nothing to read into", answer(200, ""), layout, nil, true},
 		{"a page with nothing to read into", answer(200, "<html>"), layout, nil, false},
 		{"a dish named captcha", answer(200, `{"name":"captcha burger"}`), layout, &answerA{}, true},
 	} {
-		if err := testClient(t, tc.h).do(ctx, tc.call, tc.out); (err == nil) != tc.ok {
+		if err := testClient(t, tc.h).do(ctx, tc.call, tc.out); (err == nil) != tc.ok || err != nil && !isTransient(err) {
 			t.Errorf("%s: %v", tc.name, err)
 		}
 	}
@@ -134,6 +137,9 @@ func TestARefusalKeepsYandexsWordsAndCodeButDoesNotPrintThem(t *testing.T) {
 		{`{"err":"` + strings.Repeat("ж", maxWords+50) + `"}`, strings.Repeat("ж", maxWords) + "…", ""},
 		{`{"err":"bad cookie made-up-value"}`, "", ""},
 		{`{"err":"bad visit visit-cookie"}`, "", ""},
+		{`{"code":"made-up-value"}`, "", ""},
+		{`{"code":"x.visit-cookie"}`, "", ""},
+		{`{"code":"www.somewhere.example"}`, "", ""},
 	} {
 		se := refusal(t, tc.body)
 		if se.Words() != tc.words || se.Code != tc.code || !se.Explained {
@@ -184,5 +190,40 @@ func TestNoErrorShowsAURLACookieOrABody(t *testing.T) {
 				t.Errorf("%s: the error shows %q: %s", name, bad, s)
 			}
 		}
+	}
+}
+
+func TestOnlyARequestThatNeverLeftSaysSo(t *testing.T) {
+	t.Parallel()
+	short := func(t *testing.T) context.Context {
+		ctx, cancel := context.WithTimeout(as("a"), 50*time.Millisecond)
+		t.Cleanup(cancel)
+		return ctx
+	}
+
+	paced := testClient(t, answer(200, `{}`), WithPace(0.001, 1))
+	if err := paced.do(as("a"), layout, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := paced.do(short(t), layout, nil); !errors.Is(err, ErrNotSent) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("cut short while waiting its turn: %v", err)
+	}
+	var refused *RefusedError
+	if err := paced.do(as("a"), request{Method: http.MethodPost, Path: "/api/v1/orders", Token: layout.Token}, nil); !errors.Is(err, ErrNotSent) || !errors.As(err, &refused) {
+		t.Errorf("not on the list: %v", err)
+	}
+
+	slow := testClient(t, func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	})
+	if err := slow.do(short(t), layout, nil); errors.Is(err, ErrNotSent) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("cut short while waiting for the answer: %v", err)
+	}
+
+	// The first of the two went out, so the whole call may have.
+	again := testClient(t, answer(409, ``), WithPace(0.001, 1))
+	if err := again.do(short(t), request{Method: http.MethodPost, Path: pathFullCarts, Token: layout.Token}, nil); errors.Is(err, ErrNotSent) || !isTransient(err) {
+		t.Errorf("cut short before the second send: %v", err)
 	}
 }

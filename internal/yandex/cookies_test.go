@@ -2,11 +2,14 @@ package yandex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestSessionTokenIsTheCookieHeader(t *testing.T) {
@@ -77,17 +80,106 @@ func TestOnlyTheTwoVisitCookiesAreKeptAndEachPersonGetsTheirOwn(t *testing.T) {
 	}
 }
 
-func TestPeopleNotYetKnownByLoginDoNotShareCookies(t *testing.T) {
+func TestPeopleNotYetKnownByLoginShareNothingYandexCouldTellThemBy(t *testing.T) {
 	t.Parallel()
-	var sent []string
-	c := testClient(t, cookieServer(&sent))
-	for _, device := range []string{"one", "two"} {
-		if err := c.do(WithIdentity(context.Background(), Identity{DeviceID: device}), layout, nil); err != nil {
-			t.Fatal(err)
+	for name, device := range map[string]func(who string) string{
+		"with a device id": func(who string) string { return "device-of-" + who },
+		"with none":        func(string) string { return "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			cookies, sessions, devices := map[string]string{}, map[string]string{}, map[string]string{}
+			reply := cookieServer(new([]string))
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				token, _, _ := strings.Cut(r.Header.Get("Cookie"), ";")
+				cookies[r.Header.Get("Cookie")] = token
+				sessions[r.Header.Get("X-Client-Session")] = token
+				devices[r.Header.Get("X-Device-Id")] = token
+				reply(w, r)
+			})
+			var wg sync.WaitGroup
+			for _, who := range []string{"alice", "bob"} {
+				wg.Go(func() {
+					call := layout
+					call.Token = "Session_id=" + who
+					for range 3 {
+						if err := c.do(WithIdentity(context.Background(), Identity{DeviceID: device(who)}), call, nil); err != nil {
+							t.Error(err)
+						}
+					}
+				})
+			}
+			wg.Wait()
+			for sent, token := range cookies {
+				if sent != token {
+					t.Errorf("sent %q", sent)
+				}
+			}
+			// Six calls, each with a client session of its own; a device id given is one a person.
+			if want := map[bool]int{true: 2, false: 6}[device("alice") != ""]; len(sessions) != 6 || len(devices) != want {
+				t.Errorf("%d client sessions, %d device ids", len(sessions), len(devices))
+			}
+			if len(c.logins) != 0 {
+				t.Errorf("%d records kept", len(c.logins))
+			}
+		})
+	}
+}
+
+func TestCallsWithNoLoginShareOnePace(t *testing.T) {
+	t.Parallel()
+	c := testClient(t, answer(200, `{}`), WithPace(0.001, 1))
+	if err := c.do(WithIdentity(context.Background(), Identity{DeviceID: "one"}), layout, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(WithIdentity(context.Background(), Identity{DeviceID: "two"}), 20*time.Millisecond)
+	defer cancel()
+	if err := c.do(ctx, layout, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the second did not wait: %v", err)
+	}
+}
+
+func TestForgetDuringACallLeavesNothing(t *testing.T) {
+	t.Parallel()
+	full := request{Method: http.MethodPost, Path: pathFullCarts, Token: layout.Token}
+	for name, status := range map[string]int{"answered": 200, "sent again": 409} {
+		var c *Client
+		c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			if status != 200 || name == "answered" {
+				c.Forget("a")
+			}
+			http.SetCookie(w, &http.Cookie{Name: "_yasc", Value: "v"})
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{}`)
+			status = 200
+		})
+		if err := c.do(as("a"), full, nil); err != nil || len(c.logins) != 0 {
+			t.Errorf("%s: err=%v kept=%d", name, err, len(c.logins))
 		}
 	}
-	if sent[1] != layout.Token {
-		t.Fatalf("second person sent %q", sent[1])
+}
+
+func TestACookieThatHasExpiredIsDropped(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
+	var sent []string
+	expires := now.Add(time.Hour)
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		sent = append(sent, r.Header.Get("Cookie"))
+		http.SetCookie(w, &http.Cookie{Name: "_yasc", Value: "v", Expires: expires})
+		_, _ = io.WriteString(w, `{}`)
+	}, WithClock(func() time.Time { return now }))
+	for range 3 {
+		if err := c.do(as("a"), layout, nil); err != nil {
+			t.Fatal(err)
+		}
+		expires = now.Add(-time.Hour)
+	}
+	if sent[1] != layout.Token+"; _yasc=v" || sent[2] != layout.Token {
+		t.Fatalf("sent %q", sent)
 	}
 }
 

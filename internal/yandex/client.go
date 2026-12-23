@@ -41,7 +41,6 @@ type Client struct {
 	rules      []rule
 	lang       string
 	version    string
-	deviceID   string // for a call whose identity has none
 	now        func() time.Time
 	rate       float64
 	burst      int
@@ -49,8 +48,9 @@ type Client struct {
 	large      chan struct{}
 	err        error
 
-	mu     sync.Mutex
-	logins map[string]*login
+	mu      sync.Mutex
+	logins  map[string]*login
+	unknown *limiter // the one pace of all the calls with no login key
 
 	stores storeMemory
 }
@@ -93,7 +93,7 @@ func WithOrdering() ClientOption {
 // host that is not a bare name makes every call fail.
 func New(host string, opts ...ClientOption) *Client {
 	c := &Client{site: "https://" + host, base: "https://" + host, rules: append([]rule(nil), baseRules...),
-		lang: "en", version: builtInVersion, deviceID: NewDeviceID(), now: time.Now,
+		lang: "en", version: builtInVersion, now: time.Now,
 		rate: paceRate, burst: paceBurst, large: make(chan struct{}, largeAtOnce), logins: map[string]*login{}}
 	if !hostRE.MatchString(host) {
 		c.err = errBadHost
@@ -101,6 +101,7 @@ func New(host string, opts ...ClientOption) *Client {
 	for _, o := range opts {
 		o(c)
 	}
+	c.unknown = newLimiter(c.rate, c.burst, c.now)
 	c.http = &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
@@ -136,58 +137,65 @@ type request struct {
 func (r request) Format(f fmt.State, _ rune) { _, _ = fmt.Fprintf(f, "%s %s", r.Method, r.Path) }
 
 // do makes the call and decodes the JSON answer into out (when not nil). The errors it gives hold no
-// URL, cookie, header or body.
+// URL, cookie, header or body, and match ErrNotSent when nothing was sent.
 func (c *Client) do(ctx context.Context, r request, out any) error {
 	// First, so that a call that is not allowed reads no cookie and sends nothing.
 	if !c.allowed(ctx, r.Method, r.Path, r.Query) {
-		return &RefusedError{Method: r.Method, Path: r.Path}
+		return notSent{&RefusedError{Method: r.Method, Path: r.Path}}
 	}
 	if c.err != nil {
-		return c.err
+		return notSent{c.err}
 	}
 	if r.Token == "" {
-		return ErrUnauthorized
+		return notSent{ErrUnauthorized}
 	}
 	if isCancel(r.Method, r.Path) {
 		r.Body = map[string]string{"reasonCode": "client.self.did_not_pay"}
 	}
-	err := c.send(ctx, r, out)
+	// Looked up once, so that a call still running when its login is forgotten does not bring it back.
+	id := c.identity(ctx)
+	person := c.loginFor(id.LoginKey)
+	err := c.send(ctx, id, person, r, out)
 	var te *TransientError
 	// The web app repeats this one call when Yandex answers that it conflicts.
 	if r.Path == pathFullCarts && errors.As(err, &te) && te.cause == answered(http.StatusConflict) {
-		return c.send(ctx, r, out)
+		// Where the second never left, the first still did.
+		if again := c.send(ctx, id, person, r, out); !errors.Is(again, ErrNotSent) {
+			err = again
+		}
+	}
+	if errors.Is(err, ErrUnauthorized) {
+		c.mu.Lock()
+		person.doubt()
+		c.mu.Unlock()
 	}
 	return err
 }
 
-func (c *Client) send(ctx context.Context, r request, out any) error {
+func (c *Client) send(ctx context.Context, id Identity, person *login, r request, out any) error {
 	var payload io.Reader
 	if r.Body != nil {
 		b, err := json.Marshal(r.Body)
 		if err != nil {
-			return errors.New("yandex: the request could not be written")
+			return notSent{errors.New("yandex: the request could not be written")}
 		}
 		payload = bytes.NewReader(b)
 	}
 	u, err := url.Parse(c.base)
 	if err != nil {
-		return errBadHost
+		return notSent{errBadHost}
 	}
 	u.Path = r.Path
 	u.RawQuery = r.Query.Encode()
 	req, err := http.NewRequestWithContext(ctx, r.Method, u.String(), payload)
 	if err != nil {
-		return errors.New("yandex: the request could not be made")
+		return notSent{errors.New("yandex: the request could not be made")}
 	}
 	// Without it the transport cannot send a body a second time on its own.
 	req.GetBody = nil
 
-	id := c.identity(ctx)
-	c.mu.Lock()
-	person := c.loginFor(id)
-	c.mu.Unlock()
 	if err := person.limiter.Wait(ctx); err != nil {
-		return err
+		return notSent{err}
 	}
 	session, cookie := c.begin(person, r.Token)
 	c.setHeaders(req.Header, id, r.Method, session, r.At)
@@ -247,15 +255,16 @@ func (c *Client) send(ctx context.Context, r request, out any) error {
 		return readRefusal(status, raw, secrets)
 	case len(raw) > answerLimit:
 		return &TransientError{Reason: "the answer is too large", cause: "yandex's answer was too large"}
-	case status == http.StatusNoContent:
-		return nil
 	}
 	body := bytes.TrimSpace(raw)
-	if len(body) == 0 && (out == nil || r.EmptyOK) {
-		return nil
+	if len(body) == 0 || status == http.StatusNoContent {
+		if out == nil || r.EmptyOK {
+			return nil
+		}
+		return &TransientError{Reason: "the answer is empty", cause: "yandex's answer was empty"}
 	}
 	// A page in place of an answer is no success, even where nothing is read from it.
-	if len(body) == 0 || body[0] != '{' && body[0] != '[' {
+	if body[0] != '{' && body[0] != '[' {
 		return &TransientError{Reason: "the answer is not JSON", cause: "yandex's answer was not JSON"}
 	}
 	if out == nil {

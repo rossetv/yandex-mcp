@@ -9,7 +9,11 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"time"
 )
+
+// A cookie that aged out is answered as an anonymous visitor's, so a check is not trusted for long.
+const checkedFor = 10 * time.Minute
 
 var passportUID = regexp.MustCompile(`^[1-9][0-9]{0,30}$`)
 
@@ -43,8 +47,16 @@ func (c *Client) Launch(ctx context.Context, token string) (string, error) {
 
 // CheckLogin asks Yandex whether the token is still signed in as loginKey. A cookie that aged out can
 // be answered as an anonymous visitor with a success, so a successful call alone says nothing. Another
-// login or none is ErrSignedOut, and what was kept for loginKey is dropped.
+// login or none is ErrSignedOut, and what was kept for loginKey is dropped. A success counts for
+// CheckDue only if nothing cast doubt on the login while it was under way.
 func (c *Client) CheckLogin(ctx context.Context, token, loginKey string) error {
+	l := c.loginFor(loginKey)
+	c.mu.Lock()
+	// Before the call, so that a session this check begins is not one that overtook it.
+	began := c.now()
+	l.use(began)
+	doubts := l.doubts
+	c.mu.Unlock()
 	got, err := c.Launch(ctx, token)
 	if err == nil && got != loginKey {
 		err = ErrSignedOut
@@ -55,20 +67,21 @@ func (c *Client) CheckLogin(ctx context.Context, token, loginKey string) error {
 	case err == nil:
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if l := c.logins[loginKey]; l != nil {
-			l.stillChecked = true
+		if c.logins[loginKey] == l && l.doubts == doubts {
+			l.checked = began
 		}
 	}
 	return err
 }
 
-// CheckDue reports whether CheckLogin has not succeeded since the login's client session began, or the
-// session is over and the next call begins another.
+// CheckDue reports whether the login needs CheckLogin: none has succeeded within the last ten minutes
+// and since the client session began and Yandex last refused a call, or the session is over.
 func (c *Client) CheckDue(loginKey string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	l := c.logins[loginKey]
-	return l == nil || !l.stillChecked || l.stale(c.now())
+	now := c.now()
+	return l == nil || l.stale(now) || now.Sub(l.checked) > checkedFor
 }
 
 // Addresses lists the delivery addresses saved in the account, marked with the login key of the

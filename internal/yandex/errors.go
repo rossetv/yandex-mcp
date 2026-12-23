@@ -27,6 +27,9 @@ var (
 	ErrCaptcha = errors.New("yandex: Yandex Eats asks for a robot check, which this server does not pass; try again later")
 	// ErrInvalidID means an id or slug is not in the form Yandex uses, so it never reaches a request.
 	ErrInvalidID = errors.New("yandex: not a valid id")
+	// ErrNotSent is matched, with errors.Is, only by the error of a call of which nothing left this
+	// process. Any other failure may have reached Yandex.
+	ErrNotSent = errors.New("yandex: the request was not sent")
 )
 
 // TransientError is a failure that may pass: a time-out, a 5xx, a 408, 409, 423 or 429, a redirect, a
@@ -40,6 +43,12 @@ func (e *TransientError) Error() string { return "yandex: temporary failure: " +
 
 // Cause is what a log may hold: fixed words, with at most a status code.
 func (e *TransientError) Cause() string { return e.cause }
+
+// notSent marks the error of a call of which nothing left, and reads as that error.
+type notSent struct{ error }
+
+func (e notSent) Unwrap() error        { return e.error }
+func (e notSent) Is(target error) bool { return target == ErrNotSent }
 
 // shapeError is an answer that was read but is not what Yandex sends.
 type shapeError struct{}
@@ -126,8 +135,8 @@ func readRefusal(status int, raw []byte, secrets []string) *StatusError {
 		_ = json.Unmarshal(m["code"], &s)
 		code = json.Number(s)
 	}
-	if codeRE.MatchString(code.String()) {
-		e.Code = code.String()
+	if s := code.String(); codeRE.MatchString(s) && !anyURL.MatchString(s) && !holdsAny(s, secrets) {
+		e.Code = s
 	}
 	var said []string
 	for _, k := range []string{"err", "message", "title"} {
@@ -152,13 +161,15 @@ func readRefusal(status int, raw []byte, secrets []string) *StatusError {
 		}
 	}
 	all := strings.Join(said, "; ")
-	for _, s := range secrets {
-		if s != "" && strings.Contains(all, s) {
-			return e
-		}
+	if holdsAny(all, secrets) {
+		return e
 	}
 	e.words = cleanWords(anyURL.ReplaceAllString(all, ""))
 	return e
+}
+
+func holdsAny(s string, secrets []string) bool {
+	return slices.ContainsFunc(secrets, func(secret string) bool { return secret != "" && strings.Contains(s, secret) })
 }
 
 func cleanWords(s string) string {

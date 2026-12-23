@@ -95,6 +95,72 @@ func TestCheckLoginAcceptsOnlyTheLinkedLogin(t *testing.T) {
 	}
 }
 
+func TestALoginIsDueForACheckAfterTenMinutesOrARefusal(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
+	status := 200
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"profile":{"passport_uid":"1"}}`)
+	}, WithClock(func() time.Time { return now }))
+	key := keyOf("1")
+	check := func() {
+		t.Helper()
+		if err := c.CheckLogin(as(key), layout.Token, key); err != nil || c.CheckDue(key) {
+			t.Fatalf("err=%v due=%v", err, c.CheckDue(key))
+		}
+	}
+	check()
+	now = now.Add(10 * time.Minute)
+	if c.CheckDue(key) {
+		t.Error("due within ten minutes")
+	}
+	now = now.Add(time.Second)
+	if !c.CheckDue(key) {
+		t.Error("not due after ten minutes")
+	}
+	check()
+	status = 401
+	if err := c.do(as(key), layout, nil); !errors.Is(err, ErrUnauthorized) || !c.CheckDue(key) {
+		t.Errorf("after a refused call: err=%v due=%v", err, c.CheckDue(key))
+	}
+}
+
+func TestACheckOvertakenByDoubtDoesNotCount(t *testing.T) {
+	t.Parallel()
+	key := keyOf("1")
+	for name, meanwhile := range map[string]func(c *Client, now *time.Time, status *int){
+		"a refused call": func(c *Client, _ *time.Time, status *int) {
+			*status = 401
+			_ = c.do(as(key), layout, nil)
+		},
+		"a new client session": func(c *Client, now *time.Time, _ *int) {
+			*now = now.Add(sessionIdle)
+			_ = c.do(as(key), layout, nil)
+		},
+		"forgotten": func(c *Client, _ *time.Time, _ *int) {
+			c.Forget(key)
+			_ = c.do(as(key), layout, nil)
+		},
+	} {
+		now := time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
+		status := 200
+		var c *Client
+		c = testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != pathLaunch {
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, `{}`)
+				return
+			}
+			meanwhile(c, &now, &status)
+			_, _ = io.WriteString(w, `{"profile":{"passport_uid":"1"}}`)
+		}, WithClock(func() time.Time { return now }))
+		if err := c.CheckLogin(as(key), layout.Token, key); err != nil || !c.CheckDue(key) {
+			t.Errorf("%s: err=%v due=%v", name, err, c.CheckDue(key))
+		}
+	}
+}
+
 func TestAddressesComeWhole(t *testing.T) {
 	t.Parallel()
 	c := testClient(t, answer(200, `[
