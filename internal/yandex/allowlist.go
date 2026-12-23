@@ -101,7 +101,8 @@ func (c *Client) allowed(ctx context.Context, method, path string, query url.Val
 		}
 	}
 	// Without the store it names, this call may empty more than one basket.
-	if method == http.MethodDelete && path == pathCarts && !query.Has("placeSlug") {
+	// Without soft_multi Yandex answers 204 and removes nothing.
+	if method == http.MethodDelete && path == pathCarts && (!query.Has("placeSlug") || query.Get("soft_multi") != "true") {
 		return false
 	}
 	if isCancel(method, path) {
