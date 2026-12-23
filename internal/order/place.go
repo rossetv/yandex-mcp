@@ -738,7 +738,9 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 				return Result{}, err
 			}
 			// Another process may follow the order, and then only it holds the bank's link.
-			if a.State == accounts.AttemptWaiting && !givingUp(a) && p.verifyURL(account, a.Key) == "" {
+			// Not while Yandex asks for a robot check or fewer calls: this reading is only for the link.
+			if a.State == accounts.AttemptWaiting && !givingUp(a) && p.verifyURL(account, a.Key) == "" &&
+				!p.Preparer.Accounts.Client().Held(rec.LoginKey) {
 				// A reading that fails leaves the answer without the link, as it was.
 				_, _, _ = p.readPayment(ctx, account, a)
 				// A cancel may have gone out meanwhile, after which nobody is to approve.

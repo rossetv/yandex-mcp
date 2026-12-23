@@ -778,3 +778,31 @@ func TestPlaceSaysTheDeliveryTimeExpectedAsTheOrderWasSent(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckPaymentReadsNothingWhileYandexHoldsTheLoginBack(t *testing.T) {
+	e := newEnv(t)
+	e.dev.SetPayment(devyandex.Payment{Script: devyandex.NeverApproved})
+	e.placed(e.quoted())
+	read := 0
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != paymentPath {
+			return false
+		}
+		read++
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		return true
+	})
+	check := func(want int) {
+		t.Helper()
+		res, err := e.p.CheckPayment(ctx, person)
+		must(t, err)
+		if res.Status != StatusWaiting || read != want {
+			t.Fatalf("status %s after %d readings, want %d", res.Status, read, want)
+		}
+	}
+	check(1)
+	check(1)
+	e.advance(2 * time.Minute)
+	check(2)
+}
