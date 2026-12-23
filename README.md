@@ -22,6 +22,8 @@ It covers Kazakhstan; other countries' sites are [a setting](docs/settings.md) n
 - [On your own computer](docs/own-computer.md): four commands, for you alone.
 - [Hosted](docs/hosting.md): for claude.ai, your phone, or several people.
 
+Either way you paste two cookies that [sign in to your whole Yandex account](docs/linking.md): mail, files, taxi and payments too.
+
 ## Documents
 
 | To | Read |
