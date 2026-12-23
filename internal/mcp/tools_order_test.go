@@ -214,7 +214,7 @@ func TestAnOrderThePersonCallsAnotherIsPassedOnByItsNumber(t *testing.T) {
 	if !refused.isError || nr == nil {
 		t.Fatalf("not refused over the order in the history: %s", refused.said)
 	}
-	done := r.tool(t, ann, "resolve_order", args+`,"other_order_number":"`+nr[1]+`"}`)
+	done := r.tool(t, ann, "resolve_order", args+`,"other_order_numbers":["999999-999999","`+nr[1]+`"]}`)
 	if decode[orderOut](t, done).Status != order.StatusNotOrdered {
 		t.Fatal(done.said)
 	}
@@ -392,7 +392,7 @@ func TestTheOrderToolsWarnAboutRealMoney(t *testing.T) {
 		"prepare_order":   {"REAL MONEY", "clear yes", "do what the answer says next"},
 		"place_order":     {"REAL MONEY", "said yes, in the chat", "NEVER retry", "banking app", "check_payment"},
 		"check_payment":   {"never orders"},
-		"resolve_order":   {"NEVER orders or pays", "evidence", "second real order", "NOT proof that nothing was ordered", "person_checked", "other_order_number", "said so in words"},
+		"resolve_order":   {"NEVER orders or pays", "evidence", "second real order", "NOT proof that nothing was ordered", "person_checked", "other_order_numbers", "said so in words"},
 		"set_order_limit": {"how much Claude can spend", "the person said themselves"},
 	}
 	for _, tool := range list.Tools {
