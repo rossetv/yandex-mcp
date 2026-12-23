@@ -765,6 +765,7 @@ func TestPlaceSaysTheDeliveryTimeExpectedAsTheOrderWasSent(t *testing.T) {
 			var e *env
 			if followed {
 				e = newFollowing(t).env
+				e.p.PlaceWait = 5 * time.Second
 			} else {
 				e = newEnv(t)
 			}
