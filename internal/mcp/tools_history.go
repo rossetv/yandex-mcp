@@ -385,6 +385,9 @@ func oneOrder(ctx context.Context, c *Call, token, number string, newest []yande
 	for _, row := range d.Lines {
 		v.Untrusted.Rows = append(v.Untrusted.Rows, shortened(row))
 	}
+	if i < 0 && known {
+		v.note("The total is not shown: the order is not in the newest orders of Yandex Eats' list.")
+	}
 	if !known {
 		v.note("Yandex Eats is not tracking it, so it is not on its way; its status is not in the newest orders.")
 	}

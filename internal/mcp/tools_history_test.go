@@ -174,3 +174,21 @@ func TestAListedOrderThatIsNotTrackedIsNotOnItsWay(t *testing.T) {
 		t.Errorf("%s %+v", got.said, all.Orders[0])
 	}
 }
+
+func TestATrackedOrderTheNewestPagesLackSaysWhyItHasNoTotal(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	all, _ := ask[historyOut](t, r, "order_history", `{"limit":20}`)
+	// A list that is late with the order.
+	r.on(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != "/eats/v1/orders-info/v1/orders" {
+			return false
+		}
+		_, _ = w.Write([]byte(`{"orders":[]}`))
+		return true
+	})
+	out, got := ask[trackOut](t, r, "track_order", `{"order_number":"`+all.Orders[0].Number+`"}`)
+	if o := out.Orders[0]; o.Total != nil || !strings.Contains(o.Problem, "total is not shown") {
+		t.Errorf("%s %+v", got.said, o)
+	}
+}
