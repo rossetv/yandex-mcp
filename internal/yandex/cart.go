@@ -92,7 +92,9 @@ type cartWire struct {
 	} `json:"place"`
 	Items         []cartLineWire `json:"items"`
 	PricesUpdated bool           `json:"is_prices_updated"`
-	Charges       []struct {
+	// A combo's shape was not recorded.
+	Combos  json.RawMessage `json:"combos"`
+	Charges []struct {
 		Title string `json:"title"`
 		Cost  string `json:"cost"`
 		Type  string `json:"type"`
@@ -252,15 +254,20 @@ func cartKind(business string) Kind {
 	return KindShop
 }
 
+func (w *cartWire) hasCombos() bool {
+	var combos []json.RawMessage
+	return json.Unmarshal(w.Combos, &combos) == nil && len(combos) > 0
+}
+
 // readCart turns Yandex's basket at slug into a Cart.
 func readCart(slug string, w *cartWire) (Cart, error) {
 	currency := w.Country.Currency.Code
 	out := Cart{ID: string(w.ID), Revision: string(w.Revision), Slug: slug, Kind: cartKind(w.Place.Business),
 		Brand: w.Place.Brand, StoreName: w.Place.Name, Currency: currency, Lines: []CartLine{},
-		PricesUpdated: w.PricesUpdated}
+		PricesUpdated: w.PricesUpdated, Combos: w.hasCombos()}
 	zero := Money{Currency: currency}
 	out.Subtotal, out.Delivery, out.Discount, out.Total, out.MinOrder = zero, zero, zero, zero, zero
-	if len(w.Items) == 0 {
+	if len(w.Items) == 0 && !out.Combos {
 		return out, nil
 	}
 	// Without the kind of store there is no telling which of a line's two ids is the item's.
@@ -358,8 +365,12 @@ func readCart(slug string, w *cartWire) (Cart, error) {
 	for _, x := range out.Charges {
 		rest -= x.Amount.Amount
 	}
-	if rest != 0 {
-		out.Charges = append(out.Charges, Charge{Title: "Not itemised by Yandex", Amount: Money{rest, currency}, Kind: ChargeOther})
+	left := "Not itemised by Yandex"
+	if out.Combos {
+		left = "Includes a combo this server cannot show"
+	}
+	if rest != 0 || out.Combos {
+		out.Charges = append(out.Charges, Charge{Title: left, Amount: Money{rest, currency}, Kind: ChargeOther})
 	}
 	return out, nil
 }
@@ -515,7 +526,7 @@ func (c *Client) EmptyCart(ctx context.Context, token string, at Point, slug str
 	if err != nil {
 		return sentAlready(err)
 	}
-	if len(left.Items) > 0 {
+	if len(left.Items) > 0 || left.hasCombos() {
 		return ErrNotEmptied
 	}
 	return nil
