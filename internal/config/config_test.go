@@ -39,7 +39,7 @@ func TestWebDefaults(t *testing.T) {
 	want := Config{
 		Mode: Web, Site: "https://yandex.example.test", Team: "example.cloudflareaccess.com",
 		AudienceSite: audA, AudienceMCP: audB,
-		Language: "en", MaxAccounts: 5, IdleAfter: 30 * 24 * time.Hour, PurgeAfter: 90 * 24 * time.Hour,
+		Host: "eda.yandex.kz", Language: "en", AppVersion: "26.54.3", MaxAccounts: 5, IdleAfter: 30 * 24 * time.Hour, PurgeAfter: 90 * 24 * time.Hour,
 		DataDir: "/data", KeyFile: "/run/secrets/yandex_mcp_key", Listen: ":8080", HealthListen: "127.0.0.1:8081",
 		Ordering: false, QuoteTTL: 300 * time.Second,
 	}
@@ -76,7 +76,7 @@ func TestLocalWithoutConfigFolderNeedsExplicitPaths(t *testing.T) {
 func TestOverridesAreRead(t *testing.T) {
 	env := webEnv()
 	for k, v := range map[string]string{
-		"LANGUAGE": "fi", "MAX_ACCOUNTS": "2", "IDLE_DAYS": "10", "PURGE_DAYS": "20", "DATA_DIR": "/x",
+		"HOST": "Eats.Yandex.com", "LANGUAGE": "ru", "APP_VERSION": "27.0.1", "MAX_ACCOUNTS": "2", "IDLE_DAYS": "10", "PURGE_DAYS": "20", "DATA_DIR": "/x",
 		"KEY_FILE": "/y", "LISTEN": ":1", "HEALTH_LISTEN": ":2", "ORDERING": "on", "QUOTE_SECONDS": "30",
 		"CLIENT_VERSION": "1.2.3-test",
 	} {
@@ -86,7 +86,7 @@ func TestOverridesAreRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Language != "fi" || c.MaxAccounts != 2 || c.IdleAfter != 240*time.Hour || c.PurgeAfter != 480*time.Hour ||
+	if c.Host != "eats.yandex.com" || c.Language != "ru" || c.AppVersion != "27.0.1" || c.MaxAccounts != 2 || c.IdleAfter != 240*time.Hour || c.PurgeAfter != 480*time.Hour ||
 		c.DataDir != "/x" || c.KeyFile != "/y" || c.Listen != ":1" || c.HealthListen != ":2" || !c.Ordering ||
 		c.QuoteTTL != 30*time.Second || c.ClientVersion != "1.2.3-test" {
 		t.Fatalf("got %+v", c)
@@ -109,6 +109,17 @@ func TestEachBadSettingIsRefused(t *testing.T) {
 		{"audience missing", Web, nil, "ACCESS_AUD_MCP", "ACCESS_AUD_MCP is missing"},
 		{"audiences equal", Web, map[string]string{"ACCESS_AUD_MCP": audA}, "", "is the same as"},
 		{"language upper", Local, map[string]string{"LANGUAGE": "EN"}, "", "LANGUAGE is wrong"},
+		{"language the site does not use", Local, map[string]string{"LANGUAGE": "fi"}, "", "LANGUAGE is wrong"},
+		{"host of another service", Local, map[string]string{"HOST": "yandex.example.com"}, "", "HOST is wrong"},
+		{"host that only starts like one", Local, map[string]string{"HOST": "eda.yandex.kz.example.com"}, "", "HOST is wrong"},
+		{"host with a scheme", Local, map[string]string{"HOST": "https://eda.yandex.kz"}, "", "HOST is wrong"},
+		{"host with a port", Local, map[string]string{"HOST": "eda.yandex.kz:443"}, "", "HOST is wrong"},
+		{"host with a path", Local, map[string]string{"HOST": "eda.yandex.kz/"}, "", "HOST is wrong"},
+		{"host with a trailing dot", Web, map[string]string{"HOST": "eda.yandex.kz."}, "", "HOST is wrong"},
+		{"app version with a letter", Local, map[string]string{"APP_VERSION": "26.54.3-x"}, "", "APP_VERSION is wrong"},
+		{"app version of dots", Local, map[string]string{"APP_VERSION": "..."}, "", "APP_VERSION is wrong"},
+		{"app version with a new line", Local, map[string]string{"APP_VERSION": "26.54.3\n"}, "", "APP_VERSION is wrong"},
+		{"app version too long", Local, map[string]string{"APP_VERSION": strings.Repeat("1", 21)}, "", "APP_VERSION is wrong"},
 		{"client version with a space", Local, map[string]string{"CLIENT_VERSION": "1.2 3"}, "", "CLIENT_VERSION is wrong"},
 		{"client version too long", Local, map[string]string{"CLIENT_VERSION": strings.Repeat("1", 41)}, "", "CLIENT_VERSION is wrong"},
 		{"accounts zero", Local, map[string]string{"MAX_ACCOUNTS": "0"}, "", "MAX_ACCOUNTS is wrong"},
@@ -132,6 +143,23 @@ func TestEachBadSettingIsRefused(t *testing.T) {
 				t.Fatalf("want error with %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestEveryKnownSiteCanBeChosen(t *testing.T) {
+	for _, host := range []string{"eda.yandex.kz", "eda.yandex.ru", "eda.yandex.by", "eda.yandex.kg", "eda.yandex.uz", "eats.yandex.com"} {
+		c, err := run(t, Local, map[string]string{"YANDEX_MCP_HOST": host})
+		if err != nil || c.Host != host {
+			t.Errorf("%s: got %q %v", host, c.Host, err)
+		}
+	}
+}
+
+func TestARefusedSiteIsAnsweredWithTheKnownOnes(t *testing.T) {
+	_, err := run(t, Local, map[string]string{"YANDEX_MCP_HOST": "yandex.example.com"})
+	if err == nil || !strings.Contains(err.Error(), "eda.yandex.kz") || !strings.Contains(err.Error(), "eats.yandex.com") ||
+		strings.Contains(err.Error(), "yandex.example.com") {
+		t.Fatalf("got %v", err)
 	}
 }
 

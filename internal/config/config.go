@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,9 +32,14 @@ var (
 	namePrefix   = regexp.MustCompile(`^[\s"']*(?:export\s+)?[A-Za-z_][A-Za-z0-9_-]+["']?\s*[=:]`)
 	teamForm     = regexp.MustCompile(`^([a-z0-9-]+\.)+cloudflareaccess\.com$`)
 	audienceForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	languageForm = regexp.MustCompile(`^[a-z]{2,3}$`)
+	languageForm = regexp.MustCompile(`^(en|ru|kk)$`)
 	versionForm  = regexp.MustCompile(`^[0-9A-Za-z.-]{1,40}$`)
+	appForm      = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
 )
+
+// The sites the sign-in cookie may be sent to; the first is the default. A closed list, so that a
+// mistyped or hostile setting cannot send it anywhere else.
+var hosts = []string{"eda.yandex.kz", "eda.yandex.ru", "eda.yandex.by", "eda.yandex.kg", "eda.yandex.uz", "eats.yandex.com"}
 
 // Config holds every setting. Access fields are empty in local mode.
 type Config struct {
@@ -43,7 +49,9 @@ type Config struct {
 	AudienceSite string
 	AudienceMCP  string
 
+	Host          string // the one Yandex Eats site the server talks to
 	Language      string
+	AppVersion    string // the version of Yandex Eats' web app the requests name
 	ClientVersion string // the web app version the requests name; empty: the built-in one
 	MaxAccounts   int
 	IdleAfter     time.Duration
@@ -109,9 +117,17 @@ func load(getenv func(string) string, userConfigDir func() (string, error), mode
 		}
 	}
 
+	c.Host = strings.ToLower(str("HOST", hosts[0]))
+	if !slices.Contains(hosts, c.Host) {
+		bad("YANDEX_MCP_HOST is wrong: it must be one of %s", strings.Join(hosts, ", "))
+	}
 	c.Language = str("LANGUAGE", "en")
 	if !languageForm.MatchString(c.Language) {
-		bad("YANDEX_MCP_LANGUAGE is wrong: it must be a short lower-case language code, such as en")
+		bad("YANDEX_MCP_LANGUAGE is wrong: it must be en, ru or kk")
+	}
+	c.AppVersion = str("APP_VERSION", "26.54.3")
+	if len(c.AppVersion) > 20 || !appForm.MatchString(c.AppVersion) {
+		bad("YANDEX_MCP_APP_VERSION is wrong: it must be at most 20 digits and dots, such as 26.54.3")
 	}
 	c.ClientVersion = str("CLIENT_VERSION", "")
 	if c.ClientVersion != "" && !versionForm.MatchString(c.ClientVersion) {
