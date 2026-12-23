@@ -30,9 +30,7 @@ func (c *Client) PaymentStatus(ctx context.Context, token, orderNr string) (Paym
 	}
 	var out struct {
 		Order struct {
-			Title       string `json:"title"`
-			Description string `json:"description"`
-			Order       struct {
+			Order struct {
 				ID string `json:"order_id"`
 			} `json:"order"`
 			Payment struct {
@@ -79,10 +77,9 @@ func (c *Client) PaymentStatus(ctx context.Context, token, orderNr string) (Paym
 		p.State = PaymentWaiting
 	}
 	var words string
-	if json.Unmarshal(out.Order.Payment.Error, &words) != nil || words == "" {
-		words = strings.TrimSpace(out.Order.Title + " " + out.Order.Description)
+	if json.Unmarshal(out.Order.Payment.Error, &words) == nil {
+		p.Words = cleanWords(words)
 	}
-	p.Words = cleanWords(words)
 	return p, time.Duration(max(out.Meta.CheckAfter, 0) * float64(time.Second)), nil
 }
 

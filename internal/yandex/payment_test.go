@@ -56,7 +56,22 @@ func TestAPaymentReadingThatCannotBeReadIsAnError(t *testing.T) {
 	}
 }
 
-func TestAPaymentGivesTheWordsThePauseAndTheBanksPage(t *testing.T) {
+// What the payment screen shows is not a bank's word on a payment.
+func TestOnlyTheErrorMessageIsGivenAsWhyAPaymentFailed(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]string{
+		paymentJSON(`"status":"error","error_message":"the card was declined"`, ``): "the card was declined",
+		paymentJSON(`"status":"error"`, ``):                                         "",
+		paymentJSON(`"status":"error","error_message":{"text":"no"}`, ``):           "",
+	} {
+		p, _, err := testClient(t, answer(200, body)).PaymentStatus(context.Background(), offerToken, madeUpOrderNr)
+		if err != nil || p.Words != want {
+			t.Errorf("%q, want %q, %v", p.Words, want, err)
+		}
+	}
+}
+
+func TestAPaymentGivesThePauseAndTheBanksPage(t *testing.T) {
 	t.Parallel()
 	read := func(link string) (Payment, time.Duration) {
 		t.Helper()
@@ -68,7 +83,7 @@ func TestAPaymentGivesTheWordsThePauseAndTheBanksPage(t *testing.T) {
 		return p, pause
 	}
 	const good = "https://trust-rs.yandex.kz/made-up?x=1"
-	if p, pause := read(good); p.VerifyURL != good || p.Words != "Made-up title" || pause != 1500*time.Millisecond {
+	if p, pause := read(good); p.VerifyURL != good || p.Words != "" || pause != 1500*time.Millisecond {
 		t.Errorf("%+v, %v", p, pause)
 	}
 	for _, link := range []string{

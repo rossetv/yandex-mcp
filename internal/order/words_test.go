@@ -26,7 +26,7 @@ func TestAnUnpaidOrderSaysWhyItWasNotPaid(t *testing.T) {
 		script       devyandex.Script
 		says, reason string
 	}{
-		"refused":   {devyandex.ErrorHeld, "refused the payment", "The bank declined the payment"},
+		"refused":   {devyandex.ErrorHeld, "refused it, or it was not approved in time", "The bank declined the payment"},
 		"late":      {devyandex.NeverApproved, "not approved within 15 minutes", ""},
 		"cancelled": {devyandex.Cancelled, "cancelled in Yandex Eats", ""},
 	} {
@@ -38,7 +38,7 @@ func TestAnUnpaidOrderSaysWhyItWasNotPaid(t *testing.T) {
 			if res.Status != StatusNotOrdered || !strings.Contains(notes, c.says) || res.Reason != c.reason {
 				t.Fatalf("%s, reason %q, notes %q", res.Status, res.Reason, notes)
 			}
-			if advised := strings.Contains(notes, "check the card, or to choose another"); advised != (name == "refused") {
+			if advised := strings.Contains(notes, "check the card or choose another"); advised != (name == "refused") {
 				t.Fatalf("notes %q", notes)
 			}
 		})

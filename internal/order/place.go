@@ -806,8 +806,9 @@ func unpaidNote(a accounts.Attempt) string {
 	}
 	switch a.Cause {
 	case causeRefused:
-		return "The bank or the card refused the payment, so the order was cancelled and nothing is ordered under it. " +
-			"Tell the person to check the card, or to choose another, before trying again."
+		return "The payment did not go through: the bank or the card refused it, or it was not approved in time. " +
+			"The order was cancelled and nothing is ordered under it. If the person did not decline it or miss the prompt, " +
+			"they should check the card or choose another before trying again."
 	case causeUnapproved:
 		return "The payment was not approved within 15 minutes, so the order was cancelled and nothing is ordered under it."
 	case causeCancelled:
