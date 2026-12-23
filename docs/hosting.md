@@ -27,7 +27,7 @@ docker compose -f deploy/docker-compose.example.yml up -d
 
 **4. Each person links Yandex.** Open your site and follow its three steps, then add `https://yandex.example.com/mcp`, with your own host, in Claude under Settings → Connectors → Add custom connector.
 
-The steps ask for two cookies, `Session_id` and `sessionid2`, from a browser signed in to Yandex Eats. **They sign in to the whole Yandex account**: mail, files, taxi and payments too. The server keeps them encrypted and sends them to the Yandex Eats site and nowhere else. Signing out of Yandex in that browser, or changing the password, ends them; the site then says "Sign-in expired" and asks for new ones. [More on what is guarded](../SECURITY.md).
+The steps ask for two cookies, `Session_id` and `sessionid2`, from a browser signed in to Yandex Eats. **They sign in to the whole Yandex account**: mail, files, taxi and payments too. The server keeps them encrypted and sends them to the Yandex Eats site and nowhere else. Unlinking on the site deletes this server's copy. Signing out of Yandex in that browser, or changing the password, may end the cookies, but this has not been checked. When a sign-in does end, the site says "Sign-in expired" and asks for new ones. [More on what is guarded](../SECURITY.md).
 
 ## What Yandex Eats sees
 

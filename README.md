@@ -38,7 +38,7 @@ claude mcp add yandex --scope user -- "$PWD/bin/yandex-mcp" stdio
 > [!IMPORTANT]
 > **These two cookies sign in to your whole Yandex account**, not only Yandex Eats: mail, files, taxi and payments too. The
 > server keeps them encrypted and sends them to the Yandex Eats site and nowhere else. Signing out of Yandex in that
-> browser, or changing your password, ends them; then you link again.
+> browser, or changing your password, may end them, but this has not been checked.
 
 In Claude Desktop, add it to the config file instead: the command is the full path of `bin/yandex-mcp`, with the argument `stdio`.
 
