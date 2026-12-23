@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/rossetv/yandex-mcp/internal/devyandex"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 func numbers(orders []orderView) []string {
@@ -130,5 +133,44 @@ func TestAListedOrderWhoseTrackingCannotBeReadIsStillTold(t *testing.T) {
 	o := out.Orders[0]
 	if o.Total == nil || o.OnItsWay || !strings.Contains(o.Problem, "live status could not be read") || len(o.Untrusted.Lines) == 0 {
 		t.Errorf("%s %+v", got.said, o)
+	}
+}
+
+func TestAnOrderIsOnItsWayOnlyWhenBothTheListAndTheTrackingSaySo(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		listed, onItsWay bool
+		status           string
+		want             bool
+	}{
+		"listed as tracked":       {true, true, "call_center_confirmed", true},
+		"listed as tracked, over": {true, true, "delivered", false},
+		"listed with no tracking": {true, false, "some_old_word", false},
+		"not listed yet":          {false, false, "call_center_confirmed", true},
+	} {
+		v := orderView{OnItsWay: c.onItsWay}
+		v.live("yandex.example.com", c.listed, yandex.Tracking{Number: "261208-00000001", Status: c.status})
+		if v.OnItsWay != c.want {
+			t.Errorf("%s: %v", name, v.OnItsWay)
+		}
+	}
+}
+
+func TestAListedOrderThatIsNotTrackedIsNotOnItsWay(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.fill(t, ann)
+	r.yandex.SetCheckout(devyandex.Checkout{KeepBasket: true})
+	placed := decode[orderOut](t, r.place(t, ann, r.prepare(t, ann, grocer)))
+	r.on(func(w http.ResponseWriter, req *http.Request) bool {
+		if !strings.Contains(req.URL.Path, "tracking") {
+			return false
+		}
+		w.WriteHeader(http.StatusNotFound)
+		return true
+	})
+	all, got := ask[historyOut](t, r, "order_history", `{}`)
+	if all.Orders[0].Number != placed.OrderNumber || all.Orders[0].OnItsWay {
+		t.Errorf("%s %+v", got.said, all.Orders[0])
 	}
 }

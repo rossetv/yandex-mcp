@@ -117,9 +117,10 @@ func (v *orderView) note(problem string) {
 	v.Problem = strings.TrimSpace(v.Problem + " " + problem)
 }
 
-// live adds what Yandex Eats tracks of an order.
-func (v *orderView) live(host string, t yandex.Tracking) {
-	v.OnItsWay = t.Status != "delivered" && t.Status != "cancelled"
+// live adds what Yandex Eats tracks of an order, which listed says its list has too.
+func (v *orderView) live(host string, listed bool, t yandex.Tracking) {
+	// The status words are guesses, so a list that follows no tracking of the order is believed over them.
+	v.OnItsWay = (!listed || v.OnItsWay) && t.Status != "delivered" && t.Status != "cancelled"
 	v.Link = orderLink(host, t.Number)
 	v.Untrusted.Arrival, v.Untrusted.Words = shortened(t.Arrival), shortened(t.Words)
 	if v.Untrusted.Status == "" {
@@ -154,6 +155,7 @@ func addLive(ctx context.Context, c *Call, token string, orders []orderView) err
 			continue
 		}
 		if read == maxLive {
+			v.OnItsWay = false
 			v.note(pastLive)
 			continue
 		}
@@ -163,10 +165,12 @@ func addLive(ctx context.Context, c *Call, token string, orders []orderView) err
 		case errors.Is(err, yandex.ErrUnauthorized), errors.Is(err, yandex.ErrSignedOut):
 			return err
 		case untracked(err):
+			v.OnItsWay = false
 		case err != nil:
+			v.OnItsWay = false
 			v.note(noLiveStatus)
 		default:
-			v.live(c.d.Host, t)
+			v.live(c.d.Host, true, t)
 		}
 	}
 	return nil
@@ -344,7 +348,7 @@ func oneOrder(ctx context.Context, c *Call, token, number string, newest []yande
 	t, err := client.Track(ctx, token, number)
 	switch {
 	case err == nil:
-		v.live(c.d.Host, t)
+		v.live(c.d.Host, i >= 0, t)
 	case signInRefused(err) || ctx.Err() != nil || i < 0 && !untracked(err):
 		return v, err
 	case i >= 0:
