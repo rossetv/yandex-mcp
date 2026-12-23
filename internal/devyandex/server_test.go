@@ -30,6 +30,17 @@ func start(t *testing.T) (*Server, visitor) {
 	return s, visitor{t: t, url: ts.URL, client: &http.Client{Jar: jar}, session: SessionA}
 }
 
+// newBrowser is the same visitor with no cookies kept from before.
+func (v visitor) newBrowser() visitor {
+	v.t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	v.client = &http.Client{Jar: jar}
+	return v
+}
+
 func (v visitor) as(session string) visitor {
 	v.session = session
 	return v

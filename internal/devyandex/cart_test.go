@@ -218,9 +218,13 @@ func TestAnAnonymousCartHangsOffTheVisitCookie(t *testing.T) {
 	t.Parallel()
 	_, v := start(t)
 	v = v.as("")
+	other := v.newBrowser()
 	v.add(north, "1001", 1, "")
 	if n := len(v.cart(north).Cart.Items); n != 1 {
 		t.Errorf("%d lines", n)
+	}
+	if n := len(other.cart(north).Cart.Items); n != 0 {
+		t.Errorf("another visitor sees %d lines", n)
 	}
 }
 
