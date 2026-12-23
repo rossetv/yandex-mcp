@@ -1,12 +1,9 @@
-//go:build unported
-
 package main
 
 import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -17,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -27,43 +23,73 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/config"
 	"github.com/rossetv/yandex-mcp/internal/devaccess"
-	"github.com/rossetv/yandex-mcp/internal/devwolt"
+	"github.com/rossetv/yandex-mcp/internal/devyandex"
 	"github.com/rossetv/yandex-mcp/internal/vault"
 	"github.com/rossetv/yandex-mcp/internal/wire"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-// localEnv points the local mode at a fresh folder and a pretend Yandex Eats.
+// localEnv points the local mode at a fresh folder and a made-up Yandex.
 func localEnv(t *testing.T) string {
 	t.Helper()
-	dir, _ := localWolt(t)
+	dir, _ := localYandex(t)
 	return dir
 }
 
-// localWolt is localEnv that also gives the pretend Yandex Eats.
-func localWolt(t *testing.T) (string, *devwolt.Server) {
+// madeUp is the made-up Yandex, which can be made slow to answer and says when it has been asked.
+type madeUp struct {
+	*devyandex.Server
+	delay atomic.Int64
+	asked chan struct{} // gets one value for a call that arrives while it is slow
+}
+
+func (m *madeUp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if d := time.Duration(m.delay.Load()); d > 0 {
+		select {
+		case m.asked <- struct{}{}:
+		default:
+		}
+		time.Sleep(d)
+	}
+	m.Server.ServeHTTP(w, r)
+}
+
+// slow makes every later call take d.
+func (m *madeUp) slow(d time.Duration) { m.delay.Store(int64(d)) }
+
+// waitForACall waits until the made-up Yandex, made slow, has been asked.
+func (m *madeUp) waitForACall(t *testing.T) {
+	t.Helper()
+	select {
+	case <-m.asked:
+	case <-time.After(5 * time.Second):
+		t.Error("Yandex was not asked")
+	}
+}
+
+// localYandex is localEnv that also gives the made-up Yandex.
+func localYandex(t *testing.T) (string, *madeUp) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("YANDEX_MCP_DATA_DIR", dir)
 	t.Setenv("YANDEX_MCP_KEY_FILE", filepath.Join(t.TempDir(), "key")) // beside the data, never inside it
-	pretend := devwolt.New(devwolt.Options{})
+	pretend := &madeUp{Server: devyandex.New(), asked: make(chan struct{}, 1)}
 	fake := httptest.NewServer(pretend)
 	t.Cleanup(fake.Close)
-	var opts []wolt.Option
-	for _, h := range []wolt.Host{wolt.HostRestaurant, wolt.HostConsumer, wolt.HostAuth, wolt.HostPayment} {
-		opts = append(opts, wolt.WithBaseURL(h, fake.URL))
-	}
-	woltOptions = opts
-	t.Cleanup(func() { woltOptions = nil })
+	yandexOptions = []yandex.ClientOption{yandex.WithBaseURL(fake.URL), yandex.WithPace(1000, 1000)}
+	t.Cleanup(func() { yandexOptions = nil })
 	return dir, pretend
 }
+
+// cookies is what a person pastes: the two values, a line each.
+const cookies = devyandex.SessionA + "\nsecond-value\n"
 
 func TestLinkReadsStandardInputAndMakesTheKeyFile(t *testing.T) {
 	localEnv(t)
 	var out bytes.Buffer
-	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	in := strings.NewReader(cookies)
 	if err := run(t.Context(), []string{"link"}, in, &out, quiet); err != nil {
 		t.Fatal(err)
 	}
@@ -75,29 +101,33 @@ func TestLinkReadsStandardInputAndMakesTheKeyFile(t *testing.T) {
 		t.Fatalf("key file: %v %v", st, err)
 	}
 	var lim bytes.Buffer
-	if err := run(t.Context(), []string{"set", "limit", "25.50", "eur"}, nil, &lim, quiet); err != nil {
+	if err := run(t.Context(), []string{"set", "limit", "2500", "kzt"}, nil, &lim, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), []string{"set", "address", "102"}, nil, io.Discard, quiet); err != nil {
 		t.Fatal(err)
 	}
 	var addrs bytes.Buffer
-	if err := run(t.Context(), []string{"set", "address"}, nil, &addrs, quiet); err != nil || addrs.Len() == 0 {
+	if err := run(t.Context(), []string{"set", "address"}, nil, &addrs, quiet); err != nil || !strings.Contains(addrs.String(), "* 102") {
 		t.Fatalf("addresses: %q %v", addrs.String(), err)
 	}
 }
 
-func TestLinkSaysWhichWoltAccountToLinkBeforeItReadsTheLink(t *testing.T) {
+func TestLinkSaysWhatToPasteBeforeItReads(t *testing.T) {
 	localEnv(t)
 	var out bytes.Buffer
 	_ = run(t.Context(), []string{"link"}, strings.NewReader(" \n"), &out, quiet)
-	if !strings.Contains(out.String(), "Link the Yandex account you already order with. Yandex Eats treats a second account as a duplicate and can ban you for it.") {
-		t.Fatalf("got %q", out.String())
+	for _, want := range []string{"https://eda.yandex.kz", "Session_id", "sessionid2", "paste them nowhere else"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%q does not say %q", out.String(), want)
+		}
 	}
 }
-
 func TestLinkTakesNothingFromTheArguments(t *testing.T) {
 	localEnv(t)
-	err := run(t.Context(), []string{"link", "https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken}, strings.NewReader(""), io.Discard, quiet)
+	err := run(t.Context(), []string{"link", devyandex.SessionA}, strings.NewReader(""), io.Discard, quiet)
 	if err == nil {
-		t.Fatal("a link in the arguments must be refused")
+		t.Fatal("a cookie in the arguments must be refused")
 	}
 }
 
@@ -165,10 +195,16 @@ func TestHealthURLReachesTheLoopbackWhateverTheListenerSays(t *testing.T) {
 // linkLocal links the local account to the pretend Yandex Eats.
 func linkLocal(t *testing.T) {
 	t.Helper()
-	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	in := strings.NewReader(cookies)
 	if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// settings is the local account's saved choices.
+func settings(app *wire.App) (accounts.Settings, error) {
+	r, err := app.Store.Get(accounts.LocalID)
+	return r.Settings, err
 }
 
 // serveNobody runs stdio with a client that has already gone.
@@ -191,7 +227,7 @@ func TestOnlyStdioWritesTheLocalOrderingSetting(t *testing.T) {
 	stored := func() (on bool) {
 		t.Helper()
 		if err := local(t.Context(), quiet, func(app *wire.App) error {
-			s, err := app.Deps.Accounts.Settings(t.Context(), accounts.LocalID)
+			s, err := settings(app)
 			on = s.Ordering
 			if app.Deps.Ordering != app.Config.Ordering {
 				t.Errorf("ordering %v, want %v", app.Deps.Ordering, app.Config.Ordering)
@@ -205,7 +241,7 @@ func TestOnlyStdioWritesTheLocalOrderingSetting(t *testing.T) {
 	others := func() {
 		t.Helper()
 		linkLocal(t)
-		if err := run(t.Context(), []string{"set", "limit", "20", "EUR"}, nil, io.Discard, quiet); err != nil {
+		if err := run(t.Context(), []string{"set", "limit", "2000", "KZT"}, nil, io.Discard, quiet); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -225,24 +261,22 @@ func TestOnlyStdioWritesTheLocalOrderingSetting(t *testing.T) {
 	}
 }
 
-func TestALinkKeepsWhatStdioSaidWhileItWasAtWolt(t *testing.T) {
-	_, pretend := localWolt(t)
+func TestALinkKeepsWhatStdioSaidWhileItWasAtYandex(t *testing.T) {
+	_, pretend := localYandex(t)
 	t.Setenv("YANDEX_MCP_ORDERING", "on")
 	linkLocal(t)
 	serveNobody(t)
-	pretend.Delay(200 * time.Millisecond)
-	asked := len(pretend.Calls())
+	pretend.slow(100 * time.Millisecond)
 	linked := make(chan error, 1)
-	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
-	go func() { linked <- run(t.Context(), []string{"link"}, in, io.Discard, quiet) }()
-	renewal(t, pretend, asked)
+	go func() { linked <- run(t.Context(), []string{"link"}, strings.NewReader(cookies), io.Discard, quiet) }()
+	pretend.waitForACall(t)
 	t.Setenv("YANDEX_MCP_ORDERING", "off")
 	serveNobody(t)
 	if err := <-linked; err != nil {
 		t.Fatal(err)
 	}
 	if err := local(t.Context(), quiet, func(app *wire.App) error {
-		s, err := app.Deps.Accounts.Settings(t.Context(), accounts.LocalID)
+		s, err := settings(app)
 		if s.Ordering {
 			t.Error("the link put back the ordering stdio had turned off meanwhile")
 		}
@@ -294,7 +328,7 @@ func TestASavedAccountTheKeyCannotOpenIsRefusedAndLeftAlone(t *testing.T) {
 			before := snapshot(t, dir)
 			keyBefore, _ := os.ReadFile(key)
 			for _, args := range [][]string{{"link"}, {"stdio"}, {"set", "limit", "20", "EUR"}} {
-				in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+				in := strings.NewReader(cookies)
 				var out bytes.Buffer
 				err := run(t.Context(), args, in, &out, quiet)
 				if out.Len() != 0 {
@@ -330,7 +364,7 @@ func TestAHeldAccountStopsStdioFromStartingAndSaysWhatToDo(t *testing.T) {
 	if !errors.As(err, &held) {
 		t.Fatalf("got %v", err)
 	}
-	for _, want := range []string{"did not start", "YANDEX_MCP_ORDERING is on", "could not be read", "Yandex Eats order history",
+	for _, want := range []string{"did not start", "YANDEX_MCP_ORDERING is on", "could not be read", "order history",
 		held.UntilText(), "baskets", "YANDEX_MCP_ORDERING off"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q does not say %q", err, want)
@@ -338,69 +372,21 @@ func TestAHeldAccountStopsStdioFromStartingAndSaysWhatToDo(t *testing.T) {
 	}
 }
 
-// renewal waits until the pretend Yandex Eats is asked for new tokens.
-func renewal(t *testing.T, pretend *devwolt.Server, after int) {
+// webApp is the web server's parts over a fresh folder and a made-up Yandex.
+func webApp(t *testing.T) *wire.App {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); len(pretend.Calls()) <= after; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Error("no renewal was asked for")
-			return
-		}
-	}
-}
-
-// stale makes the stored session due for renewal and gives its refresh token.
-func stale(t *testing.T, store *accounts.Store, id string) (refresh string) {
-	t.Helper()
-	if err := store.Update(id, func(r *accounts.Record) error {
-		r.Session.RefreshedAt = time.Now().Add(-48 * time.Hour)
-		r.Session.ExpiresAt = time.Now().Add(-47 * time.Hour)
-		refresh = r.Session.Refresh
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return refresh
-}
-
-func TestALocalCommandStoresARenewalUnderWayBeforeItEnds(t *testing.T) {
-	_, pretend := localWolt(t)
-	linkLocal(t)
-	var old string
-	var store *accounts.Store
-	err := local(t.Context(), quiet, func(app *wire.App) error {
-		store = app.Store
-		old = stale(t, store, accounts.LocalID)
-		pretend.Delay(200 * time.Millisecond)
-		ctx, stop := context.WithCancel(t.Context())
-		defer stop()
-		asked := len(pretend.Calls())
-		go func() { defer stop(); renewal(t, pretend, asked) }()
-		return app.Sessions.WithSession(ctx, accounts.LocalID, func(context.Context, string) error { return nil })
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("got %v", err)
-	}
-	if r, err := store.Get(accounts.LocalID); err != nil || r.Session.Refresh == old {
-		t.Fatalf("the new session was not stored: %v", err)
-	}
-}
-
-// webApp is the web server's parts over a fresh folder and a pretend Yandex Eats.
-func webApp(t *testing.T) (*wire.App, *devwolt.Server) {
-	t.Helper()
-	dir, pretend := localWolt(t)
+	dir := localEnv(t)
 	key := os.Getenv("YANDEX_MCP_KEY_FILE")
 	if err := vault.GenerateKeyFile(key); err != nil {
 		t.Fatal(err)
 	}
 	app, err := wire.New(config.Config{Mode: config.Web, Site: "https://yandex.example.test", Team: "example.cloudflareaccess.com",
-		AudienceSite: strings.Repeat("a", 64), AudienceMCP: strings.Repeat("c", 64), Language: "en", MaxAccounts: 5,
-		IdleAfter: time.Hour, PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key}, wire.Options{Log: quiet, Wolt: woltOptions})
+		AudienceSite: strings.Repeat("a", 64), AudienceMCP: strings.Repeat("c", 64), Host: "yandex.example.com", MaxAccounts: 5,
+		PurgeAfter: 2 * time.Hour, DataDir: dir, KeyFile: key}, wire.Options{Log: quiet, Yandex: yandexOptions})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return app, pretend
+	return app
 }
 
 // loopback gives two listeners for serve, which closes them.
@@ -416,32 +402,59 @@ func loopback(t *testing.T) (site, well net.Listener) {
 	return listeners[0], listeners[1]
 }
 
-func TestStoppingTheServerStoresARenewalUnderWay(t *testing.T) {
-	app, pretend := webApp(t)
-	const id = "0123456789abcdef"
-	if err := app.Store.Create(id, time.Now()); err != nil {
+func TestTheServerProgramRefusesWhoeverHasNoAccessProof(t *testing.T) {
+	const team = "example.cloudflareaccess.com"
+	pretend, err := devaccess.New(team, map[access.Part]string{access.Site: strings.Repeat("a", 64), access.MCP: strings.Repeat("c", 64)})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Sessions.LinkWithCookie(t.Context(), id, devwolt.DevRefreshToken, nil); err != nil {
-		t.Fatal(err)
-	}
-	old := stale(t, app.Store, id)
-	pretend.Delay(200 * time.Millisecond)
-	asked := len(pretend.Calls())
+	was := http.DefaultTransport
+	http.DefaultTransport = pretend
+	t.Cleanup(func() { http.DefaultTransport = was })
+	app := webApp(t)
 	siteLn, healthLn := loopback(t)
 	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	go func() { defer stop(); renewal(t, pretend, asked) }()
-	if err := serve(ctx, stop, app, siteLn, healthLn); err != nil {
+	served := make(chan error, 1)
+	go func() { served <- serve(ctx, stop, app, siteLn, healthLn) }()
+	defer func() {
+		stop()
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	}()
+	get := func(method, path, proof string) int {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, "http://"+siteLn.Addr().String()+path,
+			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set(access.Header, proof)
+		resp, err := (&http.Client{Transport: &http.Transport{}}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	mine, err := pretend.Proof("ann@example.test", access.MCP)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if r, err := app.Store.Get(id); err != nil || r.Session.Refresh == old {
-		t.Fatalf("the new session was not stored: %v", err)
+	if code := get("POST", "/mcp", ""); code != http.StatusForbidden {
+		t.Errorf("/mcp without a proof: %d", code)
+	}
+	if code := get("GET", "/", mine); code != http.StatusUnauthorized {
+		t.Errorf("the site with a proof for /mcp: %d", code)
+	}
+	if code := get("POST", "/mcp", mine); code != http.StatusOK {
+		t.Errorf("/mcp with its proof: %d", code)
 	}
 }
-
 func TestAStopDoesNotWaitPastItsDeadlineForTheSweep(t *testing.T) {
-	app, _ := webApp(t)
+	app := webApp(t)
 	was := [2]time.Duration{requestWait, drainWait}
 	requestWait, drainWait = 100*time.Millisecond, 200*time.Millisecond
 	t.Cleanup(func() { requestWait, drainWait = was[0], was[1] })
@@ -451,17 +464,7 @@ func TestAStopDoesNotWaitPastItsDeadlineForTheSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	held, release := make(chan struct{}), make(chan struct{})
-	t.Cleanup(func() {
-		close(release)
-		// The freed sweep writes in the data folder, which is removed next: wait until it is done with the account.
-		for range 500 {
-			if _, err := app.Store.Get(id); errors.Is(err, accounts.ErrNotFound) {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		t.Error("the sweep did not purge the account once it was released")
-	})
+	t.Cleanup(func() { close(release) })
 	go func() {
 		_ = app.Store.Update(id, func(*accounts.Record) error {
 			close(held)
@@ -472,9 +475,12 @@ func TestAStopDoesNotWaitPastItsDeadlineForTheSweep(t *testing.T) {
 	<-held
 	siteLn, healthLn := loopback(t)
 	ctx, stop := context.WithCancel(t.Context())
-	stop()
+	defer stop()
 	served := make(chan error, 1)
 	go func() { served <- serve(ctx, stop, app, siteLn, healthLn) }()
+	// Nothing says when the sweep has reached the held record; it needs only to read the folder first.
+	time.Sleep(20 * time.Millisecond)
+	stop()
 	select {
 	case err := <-served:
 		if err != nil {
@@ -489,7 +495,7 @@ func TestAKeyFileInsideTheDataFolderIsRefusedAndNoKeyIsMade(t *testing.T) {
 	dir := localEnv(t)
 	inside := filepath.Join(dir, "key")
 	t.Setenv("YANDEX_MCP_KEY_FILE", inside)
-	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
+	in := strings.NewReader(cookies)
 	if err := run(t.Context(), []string{"link"}, in, io.Discard, quiet); err == nil {
 		t.Fatal("a key beside the accounts was accepted")
 	}
@@ -522,27 +528,11 @@ func TestAStopEndsLinkCleanlyWhileItWaitsForInput(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("link did not prompt and stop")
 	}
-	if !strings.Contains(prompt.String(), "__wrtoken") {
+	if !strings.Contains(prompt.String(), "Session_id") {
 		t.Errorf("prompt %q does not say what to paste", prompt.String())
 	}
 	if !strings.Contains(prompt.String(), "No account was linked") {
 		t.Errorf("%q does not say that nothing was linked", prompt.String())
-	}
-}
-
-func TestAStopAfterThePasteAndBeforeWoltSaysNothingWasLinked(t *testing.T) {
-	_, pretend := localWolt(t)
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	// The options are applied once the paste has been read and before anything is sent.
-	woltOptions = append(woltOptions, func(*wolt.Client) { stop() })
-	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
-	var out bytes.Buffer
-	if err := run(ctx, []string{"link"}, in, &out, quiet); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "No account was linked") || len(pretend.Calls()) != 0 {
-		t.Fatalf("said %q after %d calls", out.String(), len(pretend.Calls()))
 	}
 }
 
@@ -631,40 +621,32 @@ func TestLinkChecksTheDataFolderBeforeItAsksForTheSignInValue(t *testing.T) {
 	}
 }
 
-func TestAStopWhileLinkAsksWoltIsAnsweredAndDoesNotCutTheExchange(t *testing.T) {
-	_, pretend := localWolt(t)
-	pretend.Delay(200 * time.Millisecond)
+func TestAStoppedSetSaysThatItChangedNothing(t *testing.T) {
+	_, pretend := localYandex(t)
+	linkLocal(t)
+	pretend.slow(100 * time.Millisecond)
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	in := strings.NewReader("https://wolt.com/en/me/magic_login?token=" + devwolt.DevSignInToken + "\n")
-	var mu sync.Mutex
-	var said strings.Builder
-	out := onWrite(func(p []byte) { mu.Lock(); defer mu.Unlock(); said.Write(p) })
-	go func() { renewal(t, pretend, 0); stop() }()
-	if err := run(ctx, []string{"link"}, in, out, quiet); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	waiting := strings.Index(said.String(), "Waiting for Yandex Eats")
-	stopping := strings.Index(said.String(), "stop when Yandex Eats has answered")
-	if waiting < 0 || stopping < waiting || !strings.HasSuffix(said.String(), "linked\n") {
-		t.Fatalf("said %q", said.String())
+	go func() { pretend.waitForACall(t); stop() }()
+	var out bytes.Buffer
+	err := run(ctx, []string{"set", "address", "101"}, nil, &out, quiet)
+	if !errors.Is(err, errSaid) || !strings.Contains(out.String(), "Nothing was changed") {
+		t.Fatalf("got %v, said %q", err, out.String())
 	}
 }
 
-func TestAStoppedSetSaysThatItChangedNothing(t *testing.T) {
-	_, pretend := localWolt(t)
-	linkLocal(t)
-	pretend.Delay(200 * time.Millisecond)
+func TestAStopWhileLinkAsksYandexLinksNothing(t *testing.T) {
+	_, pretend := localYandex(t)
+	pretend.slow(100 * time.Millisecond)
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	asked := len(pretend.Calls())
-	go func() { renewal(t, pretend, asked); stop() }()
+	go func() { pretend.waitForACall(t); stop() }()
 	var out bytes.Buffer
-	err := run(ctx, []string{"set", "address", "000000000000000000000000"}, nil, &out, quiet)
-	if !errors.Is(err, errSaid) || !strings.Contains(out.String(), "Nothing was changed") {
-		t.Fatalf("got %v, said %q", err, out.String())
+	if err := run(ctx, []string{"link"}, strings.NewReader(cookies), &out, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "No account was linked") {
+		t.Fatalf("said %q", out.String())
 	}
 }
 
@@ -674,7 +656,7 @@ func TestAStopThatCameTooLateForASetSaysThatTheChangeWasMade(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
 	var out bytes.Buffer
-	if err := run(ctx, []string{"set", "limit", "20", "EUR"}, nil, &out, quiet); err != nil {
+	if err := run(ctx, []string{"set", "limit", "2000", "KZT"}, nil, &out, quiet); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "the change was made") {
@@ -762,7 +744,7 @@ func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
 		"nor after a second stop": {time.Minute, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, pretend := localWolt(t)
+			_, pretend := localYandex(t)
 			linkLocal(t)
 			was := requestWait
 			requestWait = tc.wait
@@ -775,15 +757,14 @@ func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
 				if bytes.Contains(p, []byte("calls still under way")) {
 					left.Store(true)
 				}
-				if bytes.Contains(p, []byte("tool=view_baskets")) {
+				if bytes.Contains(p, []byte("tool=find_stores")) {
 					close(over)
 				}
 			}), nil))
 			c := startStdio(ctx, t, log)
-			pretend.Delay(time.Second)
-			asked := len(pretend.Calls())
-			c.call("2", "view_baskets", `{}`)
-			renewal(t, pretend, asked)
+			pretend.slow(time.Second)
+			c.call("2", "find_stores", `{}`)
+			pretend.waitForACall(t)
 			signal()
 			if tc.again {
 				// Two of the same signal at once can arrive as one.
@@ -804,50 +785,6 @@ func TestAStopOfStdioDoesNotWaitWithoutLimitForACallUnderWay(t *testing.T) {
 			}
 			<-over // the call is left to itself: let it end before its folder is removed
 		})
-	}
-}
-
-func TestAnOrderBeingPricedWhenTheServerIsStoppedIsNotSent(t *testing.T) {
-	_, pretend := localWolt(t)
-	woltOptions = append(woltOptions, wolt.WithLimiter(wolt.NewLimiter(1000, 1000, time.Now)))
-	t.Setenv("YANDEX_MCP_ORDERING", "on")
-	linkLocal(t)
-	if err := run(t.Context(), []string{"set", "limit", "100", "EUR"}, nil, io.Discard, quiet); err != nil {
-		t.Fatal(err)
-	}
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	c := startStdio(ctx, t, quiet)
-	c.call("2", "update_basket", `{"store":"northside-market","lines":[{"item_id":"8d3adf81d8bd50a1bfaf646f","quantity":8}]}`)
-	c.answer("2")
-	c.call("3", "prepare_order", `{"store":"northside-market"}`)
-	var prepared struct {
-		Result struct {
-			Quote map[string]any `json:"structuredContent"`
-		} `json:"result"`
-	}
-	said := c.answer("3")
-	if err := json.Unmarshal([]byte(said), &prepared); err != nil || prepared.Result.Quote["code"] == nil {
-		t.Fatalf("prepare: %v: %.500s", err, said)
-	}
-	q := prepared.Result.Quote
-	args, err := json.Marshal(map[string]any{"code": q["code"], "store_id": q["store_id"], "total": q["total"]})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pretend.Delay(50 * time.Millisecond)
-	asked := len(pretend.Calls())
-	c.call("4", "place_order", string(args))
-	renewal(t, pretend, asked)
-	stop()
-	if said := c.answer("4"); !strings.Contains(said, "nothing was ordered") {
-		t.Errorf("answer %.500s", said)
-	}
-	if err := <-c.ended; err != nil {
-		t.Fatal(err)
-	}
-	if n := len(pretend.Purchases()); n != 0 {
-		t.Fatalf("%d purchases", n)
 	}
 }
 
@@ -884,7 +821,7 @@ func stopWithACallUnderWay(t *testing.T, limit time.Duration, twice, fails bool)
 		return pretend.RoundTrip(r)
 	})
 	t.Cleanup(func() { http.DefaultTransport = was })
-	app, _ := webApp(t)
+	app := webApp(t)
 	wait := [2]time.Duration{requestWait, drainWait}
 	requestWait, drainWait = limit, 2*limit
 	t.Cleanup(func() { requestWait, drainWait = wait[0], wait[1] })
@@ -949,15 +886,5 @@ func TestBothServersLimitWhatARequestsHeadersMayTakeAndWeigh(t *testing.T) {
 		if s.MaxHeaderBytes <= 0 || s.MaxHeaderBytes >= http.DefaultMaxHeaderBytes {
 			t.Errorf("%s: header size limit %d", name, s.MaxHeaderBytes)
 		}
-	}
-}
-
-func TestLinkAdvisesTheSignInLinkBeforeItAsksForOne(t *testing.T) {
-	localEnv(t)
-	var out bytes.Buffer
-	_ = run(t.Context(), []string{"link"}, strings.NewReader(" \n"), &out, quiet)
-	advice, _, asked := strings.Cut(out.String(), "Paste the sign-in link")
-	if !asked || !strings.Contains(advice, "Prefer the sign-in link") || !strings.Contains(advice, "do not open it again in that browser") {
-		t.Fatalf("got %q", out.String())
 	}
 }

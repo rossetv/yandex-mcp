@@ -1,11 +1,9 @@
-//go:build unported
-
-// Command yandex-mcp lets Claude search Yandex Eats stores and build baskets in a person's Yandex account.
+// Command yandex-mcp lets Claude shop on Yandex Eats with a person's own Yandex account.
 //
 //	yandex-mcp                          serves the site and /mcp for several people behind Cloudflare Access
 //	yandex-mcp health                   asks the running server whether it is well, and exits 0 or 1
 //	yandex-mcp stdio                    serves one local account over standard input and output
-//	yandex-mcp link                     links the local account: reads a sign-in link or the refresh cookie from standard input
+//	yandex-mcp link                     links the local account: reads the two sign-in cookies from standard input
 //	yandex-mcp set address [id]         chooses the local account's delivery address, or lists the choices
 //	yandex-mcp set card [id]            chooses the local account's card, or lists the choices
 //	yandex-mcp set limit <amount> <cur> sets the local account's spending limit per order
@@ -33,28 +31,29 @@ import (
 	"github.com/rossetv/yandex-mcp/internal/accounts"
 	"github.com/rossetv/yandex-mcp/internal/config"
 	"github.com/rossetv/yandex-mcp/internal/mcp"
+	"github.com/rossetv/yandex-mcp/internal/shop"
 	"github.com/rossetv/yandex-mcp/internal/site"
 	"github.com/rossetv/yandex-mcp/internal/vault"
 	"github.com/rossetv/yandex-mcp/internal/wire"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 // Both count from the stop, and docker stop kills after 10 seconds: requests under way get requestWait
-// to be answered and recorded, and sign-ins being renewed have until drainWait to be stored.
+// to be answered and recorded, and the sweep of idle accounts has until drainWait to finish.
 // Variables so that a test need not wait that long.
 var (
 	requestWait = 8 * time.Second
 	drainWait   = 9500 * time.Millisecond
 )
 
-// maxInput bounds what link reads: a pasted link or cookie is far smaller.
 // softMemoryLimit makes the collector work harder before the heap grows past it.
 const softMemoryLimit = 64 << 20
 
+// maxInput bounds what link reads: the two pasted cookies are far smaller.
 const maxInput = 16 << 10
 
-// woltOptions is empty in the program; tests put a pretend Yandex Eats in its place.
-var woltOptions []wolt.Option
+// yandexOptions is empty in the program; tests put a made-up Yandex in its place.
+var yandexOptions []yandex.ClientOption
 
 const usage = "yandex-mcp takes no arguments, or one of: health, stdio, link, set address|card [id], set limit <amount> <currency>"
 
@@ -160,7 +159,7 @@ func start(ctx context.Context, log *slog.Logger) error {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions, Stop: ctx.Done()})
+	app, err := wire.New(cfg, wire.Options{Log: log, Yandex: yandexOptions})
 	if err != nil {
 		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
 			return fmt.Errorf("%w: YANDEX_MCP_KEY_FILE names that file; %s", err, vault.KeyRemedy)
@@ -231,21 +230,12 @@ func serve(ctx context.Context, stop context.CancelFunc, app *wire.App, siteLn, 
 	if well.Shutdown(closing) != nil {
 		_ = well.Close()
 	}
-	// The sweep may be stuck on a record: drain first, and give up on the sweep at the same deadline.
-	drain(draining, app)
 	select {
 	case <-kept:
 	case <-draining.Done():
 	}
 	app.Log.Info("stopped")
 	return err
-}
-
-// drain waits for sign-ins being renewed to be stored: Yandex Eats may already have retired the old one.
-func drain(ctx context.Context, app *wire.App) {
-	if err := app.Sessions.Drain(ctx); err != nil {
-		app.Log.Error("stopping while a sign-in is still being renewed: that account may need linking again", "err", err)
-	}
 }
 
 // health asks the running server, for the image's health check, which has no shell to do it with.
@@ -292,7 +282,7 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	if err := keyLost(cfg); err != nil {
 		return err
 	}
-	app, err := wire.New(cfg, wire.Options{Log: log, Wolt: woltOptions, Stop: ctx.Done()})
+	app, err := wire.New(cfg, wire.Options{Log: log, Yandex: yandexOptions})
 	if err != nil {
 		if _, statErr := os.Stat(cfg.KeyFile); errors.Is(statErr, os.ErrNotExist) {
 			return fmt.Errorf("%w: run yandex-mcp link first", err)
@@ -306,18 +296,6 @@ func local(ctx context.Context, log *slog.Logger, fn func(*wire.App) error) erro
 	if err := app.Store.Create(accounts.LocalID, time.Now()); err != nil {
 		return err
 	}
-	// The drain's deadline counts from the stop, or from the end of the command when nothing stopped it.
-	draining, over := context.WithCancel(context.WithoutCancel(ctx))
-	onSecondSignal(ctx, over)
-	limit := func() { time.AfterFunc(drainWait, over) }
-	unhook := context.AfterFunc(ctx, limit)
-	defer func() {
-		if unhook() {
-			limit()
-		}
-		drain(draining, app)
-		over()
-	}()
 	return fn(app)
 }
 
@@ -392,7 +370,7 @@ func stdio(ctx context.Context, app *wire.App) error {
 	}
 }
 
-// link reads one sign-in link or refresh cookie from in, never from the arguments, which others can see.
+// link reads the two cookie values from in, a line each, never from the arguments, which others can see.
 func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) error {
 	cfg, err := config.Load(config.Local)
 	if err != nil {
@@ -406,7 +384,7 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 			return err
 		}
 	}
-	// The sign-in value works once only: find a bad key or data folder before asking for it, not after.
+	// Find a bad key or data folder before asking for the cookies, not after.
 	early := cfg
 	early.Ordering = false // nothing about orders is touched before the paste
 	checked, err := wire.New(early, wire.Options{Log: log})
@@ -416,16 +394,11 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	if err := canOpen(cfg, checked.Store); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(out, "Link the Yandex account you already order with. Yandex Eats treats a second account as a duplicate and can ban you for it."); err != nil {
+	if _, err := fmt.Fprintf(out, "Link the Yandex account you already order with. Sign in to https://%s in a browser and copy the values "+
+		"of its two cookies, Session_id and sessionid2. They open that account: paste them nowhere else.\n"+
+		"Paste the value of Session_id, press Enter, paste the value of sessionid2, press Enter and then Ctrl-D.\n", cfg.Host); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(out, "Prefer the sign-in link: it gives this server a sign-in of its own. A pasted cookie uses up that browser's sign-in: close Yandex Eats there and do not open it again in that browser, or Yandex Eats may end this link."); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(out, "Paste the sign-in link, or the value of the __wrtoken cookie, then press Enter and Ctrl-D."); err != nil {
-		return err
-	}
-	// Said only while nothing has been sent: after that, a stop cannot tell whether the account was linked.
 	unlinked := func() { _, _ = fmt.Fprintln(out, "Stopped. No account was linked.") }
 	text, err := readInput(ctx, in)
 	if ctx.Err() != nil {
@@ -435,40 +408,25 @@ func link(ctx context.Context, in io.Reader, out io.Writer, log *slog.Logger) er
 	if err != nil {
 		return err
 	}
-	pasted := strings.TrimSpace(string(text))
-	if pasted == "" {
-		return errors.New("paste the sign-in link, or the value of the __wrtoken cookie, on standard input")
+	// sessionid2 may be left out.
+	values := strings.Fields(string(text))
+	if len(values) == 0 || len(values) > 2 {
+		return errors.New("paste the value of Session_id and then of sessionid2, a line each, on standard input")
 	}
+	values = append(values, "")
 	return local(ctx, log, func(app *wire.App) error {
-		if err := ctx.Err(); err != nil {
-			unlinked()
-			return err
-		}
-		do := app.Sessions.LinkWithCookie
-		if strings.HasPrefix(pasted, "https://") {
-			do = app.Sessions.LinkWithSignInLink
-		}
 		if _, err := fmt.Fprintln(out, "Waiting for Yandex Eats..."); err != nil {
 			return err
 		}
-		// The exchange goes on through a stop, so say why the command has not ended yet.
-		told := make(chan struct{})
-		unhook := context.AfterFunc(ctx, func() {
-			defer close(told)
-			_, _ = fmt.Fprintln(out, "The command will stop when Yandex Eats has answered: the sign-in value works once only.")
-		})
-		err := do(ctx, accounts.LocalID, pasted, nil)
-		if !unhook() {
-			<-told
-		}
-		msg := "linked"
-		switch {
-		case errors.Is(err, accounts.ErrLinkUnchecked):
-			msg = "linked, but Yandex Eats could not be reached to check it"
-		case err != nil:
+		if err := app.Sessions.LinkWithCookie(ctx, accounts.LocalID, values[0], values[1], nil); err != nil {
+			// The link is saved in one last step, so a stopped one has saved nothing.
+			if ctx.Err() != nil {
+				unlinked()
+				return ctx.Err()
+			}
 			return err
 		}
-		_, err = fmt.Fprintln(out, msg)
+		_, err = fmt.Fprintln(out, "linked")
 		return err
 	})
 }
@@ -504,13 +462,13 @@ func set(ctx context.Context, app *wire.App, args []string, out io.Writer) error
 			if a.ID == ch.ChosenID {
 				mark = "*"
 			}
-			_, _ = fmt.Fprintf(out, "%s %s  %s %s\n", mark, a.ID, a.Name, a.Label)
+			_, _ = fmt.Fprintf(out, "%s %s  %s\n", mark, a.ID, a.Title)
 		}
 		return nil
 	case args[0] == "address" && len(args) == 2:
 		return s.ChooseAddress(ctx, accounts.LocalID, args[1])
 	case args[0] == "card" && len(args) == 1:
-		ch, err := s.Cards(ctx, accounts.LocalID)
+		ch, err := s.Cards(ctx, accounts.LocalID, shop.Cards(s, accounts.LocalID))
 		if err != nil {
 			return err
 		}
@@ -522,18 +480,18 @@ func set(ctx context.Context, app *wire.App, args []string, out io.Writer) error
 			if c.ID == ch.ChosenID {
 				mark = "*"
 			}
-			_, _ = fmt.Fprintf(out, "%s %s  %s ending %s\n", mark, c.ID, c.Scheme, c.Last4)
+			_, _ = fmt.Fprintf(out, "%s %s  %s\n", mark, c.ID, c.Label)
 		}
 		return nil
 	case args[0] == "card" && len(args) == 2:
-		return s.ChooseCard(ctx, accounts.LocalID, args[1])
+		return s.ChooseCard(ctx, accounts.LocalID, args[1], shop.Cards(s, accounts.LocalID))
 	case args[0] == "limit" && len(args) == 3:
 		cur := strings.ToUpper(args[2])
 		amount, ok := site.ParseAmount(args[1], cur)
 		if !ok {
-			return errors.New("the limit is an amount such as 25.50 and a currency such as EUR")
+			return errors.New("the limit is an amount such as 2500 and a currency such as KZT")
 		}
-		m := wolt.Money{Amount: amount, Currency: cur}
+		m := yandex.Money{Amount: amount, Currency: cur}
 		if err := accounts.ValidateLimit(m); err != nil {
 			return err
 		}
