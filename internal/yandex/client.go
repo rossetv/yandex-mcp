@@ -246,12 +246,13 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 	switch {
 	case isCaptcha(raw):
 		return ErrCaptcha
-	case status == http.StatusUnauthorized, status == http.StatusForbidden && r.Path == pathLaunch:
+	case status == http.StatusUnauthorized:
 		return ErrUnauthorized
 	case status >= 300 && status < 400:
 		return &TransientError{Reason: fmt.Sprintf("unexpected redirect (status %d)", status), cause: answered(status)}
 	case status == http.StatusRequestTimeout, status == http.StatusConflict, status == http.StatusLocked,
-		status == http.StatusTooManyRequests, status < 200, status >= 500:
+		status == http.StatusTooManyRequests, status < 200, status >= 500,
+		status == http.StatusForbidden && r.Path == pathLaunch:
 		return &TransientError{Reason: fmt.Sprintf("status %d", status), cause: answered(status)}
 	case status >= 400:
 		secrets := append([]string{session, id.DeviceID}, cookieValues(r.Token)...)

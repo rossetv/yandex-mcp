@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -23,6 +24,9 @@ var (
 	ErrUnauthorized = errors.New("yandex: the sign-in was not accepted")
 	// ErrSignedOut means the session is no longer signed in as the linked login.
 	ErrSignedOut = errors.New("yandex: the session is signed out")
+	// ErrForbidden means Yandex refused the login check with a 403. It says nothing of the cookie, since a
+	// block on the server's address answers the same.
+	ErrForbidden = errors.New("yandex: Yandex Eats is refusing this server for now; try again later")
 	// ErrCaptcha means Yandex asked to prove that a person is there. It is never got round.
 	ErrCaptcha = errors.New("yandex: Yandex Eats asks for a robot check, which this server does not pass; try again later")
 	// ErrInvalidID means an id or slug is not in the form Yandex uses, so it never reaches a request.
@@ -33,14 +37,19 @@ var (
 	ErrNotSent = errors.New("yandex: the request was not sent")
 )
 
-// TransientError is a failure that may pass: a time-out, a 5xx, a 408, 409, 423 or 429, a redirect, a
-// page that is not JSON. For a call that changes something, whether it happened is not known.
+// TransientError is a failure that may pass: a time-out, a 5xx, a 408, 409, 423 or 429, a 403 on the
+// login check, a redirect, a page that is not JSON. For a call that changes something, whether it happened is not known.
 type TransientError struct {
 	Reason string
 	cause  string
 }
 
 func (e *TransientError) Error() string { return "yandex: temporary failure: " + e.Reason }
+
+// Is matches ErrForbidden. Only the login check's 403 is a TransientError; elsewhere it is a StatusError.
+func (e *TransientError) Is(target error) bool {
+	return target == ErrForbidden && e.cause == answered(http.StatusForbidden)
+}
 
 // Cause is what a log may hold: fixed words, with at most a status code.
 func (e *TransientError) Cause() string { return e.cause }

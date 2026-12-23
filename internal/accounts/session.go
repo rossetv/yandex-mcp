@@ -279,7 +279,8 @@ func (s *Sessions) LinkWithCookie(ctx context.Context, id, sessionID, sessionID2
 }
 
 func linkError(err error) error {
-	if refused(err) {
+	// A cookie that Yandex has never been seen to accept is not saved on a 403 either.
+	if refused(err) || errors.Is(err, yandex.ErrForbidden) {
 		return ErrLinkRefused
 	}
 	return fmt.Errorf("accounts: could not sign in at Yandex Eats: %w", err)

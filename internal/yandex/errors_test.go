@@ -27,7 +27,9 @@ func TestEachKindOfFailureIsTold(t *testing.T) {
 		is   func(error) bool
 	}{
 		{"401", layout, answer(401, `{}`), func(e error) bool { return errors.Is(e, ErrUnauthorized) }},
-		{"403 on launch", launch, answer(403, `{}`), func(e error) bool { return errors.Is(e, ErrUnauthorized) }},
+		{"403 on launch", launch, answer(403, `{}`), func(e error) bool {
+			return errors.Is(e, ErrForbidden) && isTransient(e) && !errors.Is(e, ErrUnauthorized)
+		}},
 		{"403 elsewhere", layout, answer(403, `{}`), isStatus},
 		{"404", layout, answer(404, `[]`), isStatus},
 		{"408", layout, answer(408, ``), isTransient},

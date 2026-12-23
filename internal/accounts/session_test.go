@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -155,6 +156,7 @@ func TestACookieThatDoesNotSignInIsNotSaved(t *testing.T) {
 		"anonymous answer":   {"dev-aged", nil, ErrLinkRefused},
 		"malformed":          {"two words", nil, ErrBadCookie},
 		"launch is down":     {devyandex.SessionB, func() { e.dev.FailNext(launchPath, http.StatusBadGateway) }, nil},
+		"launch forbidden":   {devyandex.SessionB, func() { e.dev.FailNext(launchPath, http.StatusForbidden) }, ErrLinkRefused},
 		"addresses are down": {devyandex.SessionB, func() { e.dev.FailNext(addressesPath, http.StatusBadGateway) }, nil},
 		"addresses refused":  {devyandex.SessionB, func() { e.dev.FailNext(addressesPath, http.StatusUnauthorized) }, ErrLinkRefused},
 	} {
@@ -303,6 +305,53 @@ func TestAPassingFaultOrACaptchaNeverExpires(t *testing.T) {
 	}
 	if r := e.state(t); r.State != Linked {
 		t.Fatalf("state %v", r.State)
+	}
+}
+
+func TestAForbiddenCheckKeepsTheLink(t *testing.T) {
+	e := newEnv(t).linked(t)
+	limit := yandex.Money{Amount: 5000, Currency: "EUR"}
+	e.edit(t, e.id, func(r *Record) {
+		r.Settings = Settings{AddressID: "101", CardID: "made-up-card", Ordering: true, Limit: &limit}
+	})
+	before := e.state(t)
+	kept := func(when string, err error) {
+		t.Helper()
+		var passing *yandex.TransientError
+		if !errors.As(err, &passing) || !errors.Is(err, yandex.ErrForbidden) || errors.Is(err, ErrExpired) ||
+			errors.Is(err, yandex.ErrUnauthorized) {
+			t.Errorf("%s: err = %v, want a passing refusal of the server", when, err)
+		}
+		r := e.state(t)
+		if r.State != Linked || r.Session == nil || *r.Session != *before.Session || !reflect.DeepEqual(r.Settings, before.Settings) {
+			t.Fatalf("%s: the link changed: %v %+v", when, r.State, r.Settings)
+		}
+	}
+
+	// Each call asks once and no more, however often Yandex refuses.
+	for range 3 {
+		launches := e.launches()
+		e.dev.FailNext(launchPath, http.StatusForbidden)
+		kept("due check", e.use(func(context.Context, string) error {
+			t.Error("fn ran unchecked")
+			return nil
+		}))
+		if n := e.launches() - launches; n != 1 {
+			t.Fatalf("%d checks for one refused call", n)
+		}
+	}
+	if err := e.use(e.read); err != nil {
+		t.Fatalf("once Yandex answers again: %v", err)
+	}
+
+	kept("check after a refused call", e.use(func(context.Context, string) error {
+		e.dev.FailNext(launchPath, http.StatusForbidden)
+		return yandex.ErrUnauthorized
+	}))
+
+	e.dev.FailNext(launchPath, http.StatusUnauthorized)
+	if err := e.sess.WithFreshSession(context.Background(), e.id, nothing); !errors.Is(err, ErrExpired) {
+		t.Errorf("a 401 on the check: err = %v", err)
 	}
 }
 
