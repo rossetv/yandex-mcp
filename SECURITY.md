@@ -20,7 +20,7 @@ The server holds two cookies that sign in to a person's whole Yandex account.
 
 - Whoever runs the server has the key, so they can open the accounts on it. Link only on a server whose operator you trust.
 - On a hosted site, the cookies you paste pass through Cloudflare on their way to the server.
-- Unlinking deletes the server's copy but does not sign you out at Yandex. If a cookie may have leaked, change your Yandex password and sign out on all devices in Yandex's settings; whether this ends the cookie has not been checked.
+- Unlinking deletes the server's copy (but [not one set aside](docs/hosting.md#if-the-key-is-lost-or-changed) as unreadable) and does not sign you out at Yandex. If a cookie may have leaked, change your Yandex password and sign out on all devices in Yandex's settings; whether this ends the cookie has not been checked.
 - On your own computer there is no unlink. To remove the stored cookies, delete the `yandex-mcp` folder in your config folder (`~/Library/Application Support` on macOS, `~/.config` on Linux), or the folder `YANDEX_MCP_DATA_DIR` names. That also forgets any order whose outcome is unclear, so check Yandex Eats first.
 - Text from stores is marked for Claude as data, not instructions. That lowers the risk of a hostile store name and does not remove it.
 
