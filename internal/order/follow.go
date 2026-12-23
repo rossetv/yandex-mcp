@@ -1,17 +1,509 @@
 package order
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/vault"
 	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 // Follow starts following one attempt that is waiting for its payment, or whose outcome is unknown.
+// It returns at once and reads nothing itself, so it may be called under the store's lock.
 func (p *Placer) Follow(account, key string) {
 	if p.follow != nil {
 		p.follow(account, key)
 	}
+}
+
+const (
+	// minPace and maxPace bound the time between two looks at an order, so that it is never asked
+	// about more often than Yandex's own page asks.
+	minPace = 3 * time.Second
+	maxPace = 10 * time.Second
+	// errorApart is how long a refused payment has to stand before the order is given up.
+	errorApart = 5 * time.Second
+	// afterCancel is how long an order is read on for what a cancel did to it.
+	afterCancel = time.Minute
+	// lookFor is how long an order that Yandex gave no number for is looked for.
+	lookFor = 10 * time.Minute
+	// emptyWithin bounds the emptying of an ordered basket.
+	emptyWithin = time.Minute
+	// rescanEvery is how often the records are gone through for an order that nobody follows.
+	rescanEvery = time.Minute
+	// giveOver is the wait after which there is nothing more for this process to do.
+	giveOver time.Duration = -1
+)
+
+// What the record says, on a waiting attempt, of the one cancel that was sent for it. It is saved
+// before the cancel leaves, so that no restart sends a second one.
+const (
+	cancelAsked    = "cancel sent" // and no clear answer
+	cancelAccepted = "cancel accepted"
+	cancelRefused  = "cancel refused"
+)
+
+const (
+	notPaid       = "not paid"
+	notPaidGiven  = "not paid, given up"
+	paidCancelled = "the order was cancelled and may be paid all the same: look in the Yandex Eats app and at the bank"
+)
+
+// Follower reads the payment of each order that is waiting, until it is settled or left unknown. One
+// process at a time follows an order, among all that share the data folder.
+type Follower struct {
+	p     *Placer
+	store *accounts.Store
+	dir   string // of the records, and of the lease files beside them
+	ctx   context.Context
+	stop  context.CancelFunc
+
+	mu      sync.Mutex
+	running map[string]bool // by account and attempt key
+	wg      sync.WaitGroup
+	// sleep waits d, and reports false if the follower is to stop instead.
+	sleep  func(time.Duration) bool
+	rescan time.Duration
+}
+
+// StartFollowing follows what p.Follow names from now on, and takes up what is on record already: orders
+// waiting or of unknown outcome, and ordered baskets still to be emptied. Call it once, after
+// accounts.Store.MarkStaleSending, with p's store and the data folder that was made with. It stops when
+// p.Stop closes or Close is called. The follower works even where an error is returned, and goes
+// through the records again every minute.
+func StartFollowing(p *Placer, store *accounts.Store, dataDir string) (*Follower, error) {
+	f := newFollower(p, store, dataDir)
+	return f, f.start()
+}
+
+func newFollower(p *Placer, store *accounts.Store, dataDir string) *Follower {
+	ctx, stop := context.WithCancel(context.Background())
+	f := &Follower{p: p, store: store, dir: filepath.Join(dataDir, "accounts"), ctx: ctx, stop: stop, running: map[string]bool{},
+		rescan: rescanEvery}
+	f.sleep = func(d time.Duration) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(d):
+			return true
+		}
+	}
+	serverStops := p.Stop
+	go func() {
+		select {
+		case <-serverStops:
+			stop()
+		case <-ctx.Done():
+		}
+	}()
+	p.follow = f.follow
+	return f
+}
+
+func (f *Follower) start() error {
+	err := f.takeUp(true)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctx.Err() != nil {
+		return err
+	}
+	f.wg.Add(1)
+	// An order can be left with nobody on it: its record did not open, or its process died.
+	go func() {
+		defer f.wg.Done()
+		tick := time.NewTicker(f.rescan)
+		defer tick.Stop()
+		for {
+			select {
+			case <-f.ctx.Done():
+				return
+			case <-tick.C:
+				if err := f.takeUp(false); err != nil {
+					slog.Warn("order: the records could not be listed", "error", accounts.Pathless(err))
+				}
+			}
+		}
+	}()
+	return err
+}
+
+// takeUp follows every order on record that still wants it, and with baskets every basket to be emptied.
+func (f *Follower) takeUp(baskets bool) error {
+	ids, err := f.store.List()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		rec, err := f.store.Get(id)
+		if err != nil {
+			continue // the next rescan tries it again
+		}
+		for _, a := range rec.Attempts {
+			if a.State == accounts.AttemptWaiting || a.State == accounts.AttemptSending || f.sought(a) || baskets && a.State == accounts.AttemptPlaced && a.BasketPending {
+				f.follow(id, a.Key)
+			}
+		}
+	}
+	return nil
+}
+
+// sought is true of an attempt without a number whose order is still looked for.
+func (f *Follower) sought(a accounts.Attempt) bool {
+	since := a.FinishedAt
+	if since.IsZero() {
+		since = a.StartedAt
+	}
+	return a.State == accounts.AttemptUnknown && a.OrderNr == "" && f.p.now().Sub(since) < lookFor
+}
+
+// Close stops following, and waits for what is under way until ctx ends.
+func (f *Follower) Close(ctx context.Context) error {
+	f.mu.Lock()
+	f.stop()
+	f.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		f.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// follow returns at once and leaves the record to another goroutine: its caller holds the store's lock.
+func (f *Follower) follow(account, key string) {
+	id := account + "." + key
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctx.Err() != nil || f.running[id] {
+		return
+	}
+	f.running[id] = true
+	f.wg.Add(1)
+	go func() {
+		defer f.wg.Done()
+		defer func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			delete(f.running, id)
+		}()
+		f.leased(account, key, filepath.Join(f.dir, id+".follow"))
+	}()
+}
+
+// leased follows the attempt while holding its lease file, which the system frees if the process dies.
+func (f *Follower) leased(account, key, path string) {
+	type lease struct {
+		unlock func()
+		err    error
+	}
+	for {
+		got := make(chan lease, 1)
+		go func() {
+			unlock, err := vault.Lock(path)
+			got <- lease{unlock, err}
+		}()
+		var l lease
+		select {
+		case l = <-got:
+		case <-f.ctx.Done():
+			// The wait for another process's lock cannot be broken off, so it is handed back when it comes.
+			go func() {
+				if l := <-got; l.err == nil {
+					l.unlock()
+				}
+			}()
+			return
+		}
+		if l.err != nil {
+			logUnrecorded(account, "who follows an order", l.err)
+			if !f.sleep(maxPace) {
+				return
+			}
+			continue
+		}
+		defer l.unlock()
+		if f.run(account, key) {
+			// A settled attempt never changes again, so nobody needs its lease.
+			_ = os.Remove(path + ".lock")
+		}
+		return
+	}
+}
+
+// watch is what a follower remembers of one order between two readings.
+type watch struct {
+	refusedSince time.Time // of the readings saying error, one after another
+	cancelSince  time.Time // when this process began to read for what the cancel did
+}
+
+// run acts on the record as it stands, again and again, until there is nothing left to follow. It
+// reports whether the attempt is settled for good.
+func (f *Follower) run(account, key string) (settled bool) {
+	var w watch
+	for f.ctx.Err() == nil {
+		wait, settled := f.step(account, key, &w)
+		if settled {
+			return true
+		}
+		if wait == giveOver || wait > 0 && !f.sleep(wait) {
+			break
+		}
+	}
+	return false
+}
+
+// step acts once. It gives how long to wait before the next step, or giveOver.
+func (f *Follower) step(account, key string, w *watch) (wait time.Duration, settled bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			slog.Error("order: following an order failed", "account", accounts.ShortID(account), "panic", fmt.Sprintf("%T", v))
+			f.overdue(account, key)
+			wait, settled = maxPace, false
+		}
+	}()
+	rec, err := f.p.Attempts.Get(account)
+	switch {
+	case errors.Is(err, accounts.ErrNotFound):
+		return giveOver, false
+	case err != nil:
+		return maxPace, false
+	}
+	a := accounts.FindAttempt(&rec, key)
+	switch {
+	case a == nil:
+		return giveOver, false
+	case a.State == accounts.AttemptWaiting:
+		return f.read(account, *a, w), false
+	case a.State == accounts.AttemptSending:
+		return f.sending(account, *a), false
+	case f.sought(*a):
+		return f.look(account, *a), false
+	case a.State == accounts.AttemptPlaced && a.BasketPending:
+		ctx, cancel := context.WithTimeout(f.ctx, emptyWithin)
+		defer cancel()
+		// Left pending, it blocks the store until the next order there empties it.
+		if err := f.p.EmptyOrdered(ctx, account, key); err != nil {
+			slog.Warn("order: an ordered basket is not emptied", "account", accounts.ShortID(account))
+			return giveOver, false
+		}
+		return giveOver, true
+	}
+	return giveOver, a.State == accounts.AttemptPlaced || a.State == accounts.AttemptFailed
+}
+
+// sending leaves alone an order that may still be on its way, since its sender may yet record what
+// came of it, and after that takes it for one whose outcome nobody will.
+func (f *Follower) sending(account string, a accounts.Attempt) time.Duration {
+	left := a.StartedAt.Add(orDefault(f.p.SendTimeout, DefaultSendTimeout) + sendGrace).Sub(f.p.now())
+	if left > 0 {
+		return min(left, maxPace)
+	}
+	return f.leave(account, a, "")
+}
+
+// overdue leaves unknown an order that following keeps failing on past its deadline: waiting, it would
+// block every store.
+func (f *Follower) overdue(account, key string) {
+	rec, err := f.p.Attempts.Get(account)
+	if err != nil {
+		return
+	}
+	a := accounts.FindAttempt(&rec, key)
+	if a != nil && a.State == accounts.AttemptWaiting && f.p.now().Sub(a.Deadline) > afterCancel {
+		f.leave(account, *a, "")
+	}
+}
+
+// signedOut is true where Yandex can no longer be asked as the login that made the order.
+func signedOut(err error) bool {
+	return errors.Is(err, errOtherLogin) || errors.Is(err, accounts.ErrExpired) || errors.Is(err, accounts.ErrNotLinked) ||
+		errors.Is(err, yandex.ErrSignedOut)
+}
+
+// read takes one reading of a waiting order's payment and does what it calls for. It gives how long to
+// wait before the record is looked at again.
+func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Duration {
+	p, c := f.p, f.p.Preparer.Accounts.Client()
+	start := p.now()
+	var pay yandex.Payment
+	var pause time.Duration
+	var perr error
+	err := p.Preparer.Accounts.WithSession(f.ctx, account, func(ctx context.Context, token string) error {
+		rec, err := p.Attempts.Get(account)
+		if err != nil {
+			return err
+		}
+		if a.Login != "" && rec.LoginKey != a.Login {
+			return errOtherLogin
+		}
+		pay, pause, perr = c.PaymentStatus(ctx, token, a.OrderNr)
+		return perr
+	})
+	// A call broken off by stopping says nothing of the order.
+	if f.ctx.Err() != nil {
+		return 0
+	}
+	if signedOut(err) {
+		return f.leave(account, a, "")
+	}
+	if err != nil {
+		pay, perr = yandex.Payment{}, err
+	}
+	reading := ReadingOf(pay, perr)
+	cancelled := perr == nil && pay.State == yandex.PaymentCancelled
+	if perr == nil {
+		p.SetVerifyURL(account, a.Key, pay.VerifyURL)
+	}
+	wait := min(max(pause, minPace), maxPace)
+
+	if a.Outcome != "" { // the cancel was sent
+		if w.cancelSince.IsZero() {
+			w.cancelSince = start
+		}
+		switch {
+		case cancelled && a.Outcome == cancelAccepted:
+			return f.settle(account, a, accounts.AttemptFailed, notPaidGiven)
+		case cancelled:
+			return f.settle(account, a, accounts.AttemptFailed, notPaid)
+		case reading == ReadingPaid && a.Outcome == cancelRefused:
+			return f.settle(account, a, accounts.AttemptPlaced, "")
+		case reading == ReadingPaid:
+			return f.leave(account, a, paidCancelled)
+		case start.Sub(w.cancelSince) >= afterCancel:
+			return f.leave(account, a, "")
+		}
+		return wait
+	}
+
+	switch {
+	case reading == ReadingPaid:
+		return f.settle(account, a, accounts.AttemptPlaced, "")
+	case cancelled:
+		return f.settle(account, a, accounts.AttemptFailed, notPaid)
+	case !start.Before(a.Deadline):
+		if reading == ReadingUnpaid {
+			return f.giveUp(account, a)
+		}
+		return f.leave(account, a, "")
+	case perr != nil || pay.State != yandex.PaymentRefused:
+		w.refusedSince = time.Time{}
+	case w.refusedSince.IsZero():
+		w.refusedSince = start
+		return errorApart
+	case start.Sub(w.refusedSince) >= errorApart:
+		return f.giveUp(account, a)
+	}
+	return wait
+}
+
+// settle ends a waiting attempt; a write that fails is tried again after a wait.
+func (f *Follower) settle(account string, a accounts.Attempt, to accounts.AttemptState, outcome string) time.Duration {
+	if _, _, err := f.p.Settle(account, a, to, outcome, ""); err != nil {
+		return maxPace
+	}
+	return 0
+}
+
+// leave makes an open attempt unknown, for the person to settle.
+func (f *Follower) leave(account string, a accounts.Attempt, outcome string) time.Duration {
+	now := f.p.now()
+	if _, err := f.p.Attempts.ChangeAttempt(account, a.Key, a.State, a.OrderNr, func(x *accounts.Attempt) {
+		x.State, x.FinishedAt, x.Outcome = accounts.AttemptUnknown, now, outcome
+	}); err != nil {
+		logUnrecorded(account, "that an order is unknown", err)
+		return maxPace
+	}
+	f.p.forgetURL(account, a.Key)
+	return 0
+}
+
+// giveUp sends the one cancel of a waiting attempt's order, under a sign-in checked just before. An
+// order for which it could not be sent is left unknown.
+func (f *Follower) giveUp(account string, a accounts.Attempt) time.Duration {
+	// Stopping does not break off a cancel on its way: its answer is worth having.
+	ctx, done := context.WithTimeout(context.WithoutCancel(f.ctx), DefaultSendTimeout)
+	defer done()
+	note := func(to string) (bool, error) {
+		return f.p.Attempts.ChangeAttempt(account, a.Key, a.State, a.OrderNr, func(x *accounts.Attempt) { x.Outcome = to })
+	}
+	var sent, moved bool
+	var cerr error
+	err := f.p.ofLogin(ctx, account, a, func(ctx context.Context, token string) error {
+		if sent || f.ctx.Err() != nil {
+			return nil
+		}
+		applied, err := note(cancelAsked)
+		if err != nil || !applied {
+			moved = err == nil
+			return err
+		}
+		sent = true
+		cerr = f.p.Preparer.Accounts.Client().CancelUnpaid(yandex.WithGiveUp(ctx, a.OrderNr), token, a.OrderNr)
+		return cerr
+	})
+	switch {
+	case !sent && (moved || f.ctx.Err() != nil):
+		return 0
+	case !sent || signedOut(err):
+		return f.leave(account, a, "")
+	}
+	var refused *yandex.StatusError
+	answer := cancelAsked
+	switch {
+	case cerr == nil:
+		answer = cancelAccepted
+	case errors.As(cerr, &refused) || errors.Is(cerr, yandex.ErrNotSent):
+		answer = cancelRefused
+	}
+	// Unrecorded, the cancel counts as unanswered, under which nothing is called paid.
+	if _, err := note(answer); err != nil {
+		logUnrecorded(account, "the answer to a cancel", err)
+	}
+	return minPace
+}
+
+// look asks Yandex for the order it gave no number for, and takes it to be the attempt's only if both
+// its basket and its total are. Finding none proves nothing.
+func (f *Follower) look(account string, a accounts.Attempt) time.Duration {
+	p, c := f.p, f.p.Preparer.Accounts.Client()
+	var found *yandex.AwaitingOrder
+	err := p.ofLogin(f.ctx, account, a, func(ctx context.Context, token string) (err error) {
+		found, err = c.AwaitingPayment(ctx, token, a.Total.Currency)
+		return err
+	})
+	if f.ctx.Err() == nil && signedOut(err) {
+		// A later start looks again, if there is still time and the login is back.
+		return giveOver
+	}
+	if err != nil || found == nil || a.BasketID == "" || found.CartID != a.BasketID || found.Total == nil || *found.Total != a.Total {
+		return maxPace
+	}
+	rec, err := p.Attempts.Get(account)
+	if err != nil || slices.ContainsFunc(rec.Attempts, func(x accounts.Attempt) bool { return x.OrderNr == found.Number }) {
+		return maxPace
+	}
+	deadline := p.now().Add(payWithin)
+	if _, err := p.Attempts.ChangeAttempt(account, a.Key, a.State, "", func(x *accounts.Attempt) {
+		x.State, x.OrderNr, x.Deadline, x.FinishedAt, x.Outcome = accounts.AttemptWaiting, found.Number, deadline, time.Time{}, ""
+	}); err != nil {
+		logUnrecorded(account, "that an order was found", err)
+		return maxPace
+	}
+	return 0
 }
 
 // Reading is what one look at an order's payment says of the person's money.

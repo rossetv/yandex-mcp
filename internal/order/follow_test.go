@@ -1,0 +1,725 @@
+package order
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rossetv/yandex-mcp/internal/accounts"
+	"github.com/rossetv/yandex-mcp/internal/devyandex"
+	"github.com/rossetv/yandex-mcp/internal/vault"
+)
+
+const paymentPath = "/eats/v1/eats-payments/v1/order/tracking"
+
+// following is an env whose attempts are really followed, on the settable clock: a wait between two
+// readings moves it on at once.
+type following struct {
+	*env
+	dir string
+	f   *Follower
+
+	// woke, when set, is run after each wait, with how many there were.
+	woke  func(n int)
+	waits []time.Duration
+}
+
+func newFollowing(t *testing.T) *following {
+	t.Helper()
+	e := &following{env: newEnv(t), dir: t.TempDir()}
+	// The same person on a store whose folder the test knows.
+	e.open()
+	must(t, e.store.Create(person, noon))
+	e.link(devyandex.SessionA)
+	e.p.Preparer.Accounts, e.p.Attempts = e.sessions, e.store
+	e.f = e.follower(e.p)
+	return e
+}
+
+// open makes a store and sessions over the data folder, as a process does when it starts.
+func (e *following) open() {
+	e.t.Helper()
+	v, err := vault.New([]byte("0123456789abcdef0123456789abcdef"))
+	must(e.t, err)
+	client := e.sessions.Client()
+	e.store = accounts.New(v, e.dir, 5)
+	e.sessions = accounts.NewSessions(e.store, client, accounts.Config{Now: e.clock})
+}
+
+func (e *following) follower(p *Placer) *Follower {
+	f := newFollower(p, e.store, e.dir)
+	n := 0
+	f.sleep = func(d time.Duration) bool {
+		e.advance(d)
+		e.mu.Lock()
+		e.waits = append(e.waits, d)
+		n++
+		woke, now := e.woke, n
+		e.mu.Unlock()
+		if woke != nil {
+			woke(now)
+		}
+		return f.ctx.Err() == nil
+	}
+	e.t.Cleanup(func() { _ = f.Close(context.Background()) })
+	return f
+}
+
+// idle waits until the follower has nothing left to follow.
+func (e *following) idle(f *Follower) {
+	e.t.Helper()
+	eventually(e.t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.running) == 0
+	})
+}
+
+// order places two cups of tea whose payment goes as pay says.
+func (e *following) order(pay devyandex.Payment) {
+	e.t.Helper()
+	e.dev.SetPayment(pay)
+	e.placed(e.quoted())
+}
+
+// settled places such an order and follows it to the end.
+func (e *following) settled(pay devyandex.Payment) accounts.Attempt {
+	e.t.Helper()
+	e.order(pay)
+	e.idle(e.f)
+	return e.only()
+}
+
+func (e *following) cancels() int {
+	n := 0
+	for _, c := range e.dev.Calls() {
+		if c.Method == http.MethodPost && strings.HasSuffix(c.Path, "/cancel") {
+			n++
+		}
+	}
+	return n
+}
+
+func (e *following) readings() int { return e.dev.Count("POST", paymentPath) }
+
+// basketKept is whether the ordered basket is still there.
+func (e *following) basketKept() bool {
+	e.t.Helper()
+	id, err := e.line(noodles, tea)
+	must(e.t, err)
+	return id != ""
+}
+
+func (e *following) keepBasket() { e.dev.SetCheckout(devyandex.Checkout{KeepBasket: true}) }
+
+func want(t *testing.T, a accounts.Attempt, state accounts.AttemptState, outcome string) {
+	t.Helper()
+	if a.State != state || a.Outcome != outcome {
+		t.Fatalf("state %q, outcome %q; want %q, %q", a.State, a.Outcome, state, outcome)
+	}
+}
+
+func TestFollowPaidAfterTheBankPlacesAndEmpties(t *testing.T) {
+	e := newFollowing(t)
+	e.keepBasket()
+	var link string
+	e.woke = func(int) {
+		if url := e.p.verifyURL(person, e.only().Key); url != "" {
+			link = url
+		}
+	}
+	a := e.settled(devyandex.Payment{Script: devyandex.BankApproval})
+	want(t, a, accounts.AttemptPlaced, "")
+	if a.BasketPending || e.basketKept() || e.cancels() != 0 {
+		t.Fatalf("pending %v, kept %v, cancels %d", a.BasketPending, e.basketKept(), e.cancels())
+	}
+	if !strings.HasPrefix(link, "https://trust-rs.yandex.kz/") || e.p.verifyURL(person, a.Key) != "" {
+		t.Fatalf("link while waiting %q", link)
+	}
+	if slices.Min(e.waits) < 3*time.Second {
+		t.Fatalf("read too often: %v", e.waits)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "accounts", person+"."+a.Key+".follow.lock")); !os.IsNotExist(err) {
+		t.Fatalf("lease left: %v", err)
+	}
+}
+
+func TestFollowPaidAtOncePlaces(t *testing.T) {
+	e := newFollowing(t)
+	want(t, e.settled(devyandex.Payment{Script: devyandex.PaidAtOnce}), accounts.AttemptPlaced, "")
+}
+
+func TestFollowLeavesAChangedBasketAlone(t *testing.T) {
+	e := newFollowing(t)
+	e.keepBasket()
+	e.woke = func(n int) {
+		if n == 1 {
+			e.add(noodles, tea, 7)
+		}
+	}
+	a := e.settled(devyandex.Payment{Script: devyandex.BankApproval})
+	want(t, a, accounts.AttemptPlaced, "")
+	if !a.BasketPending || !e.basketKept() {
+		t.Fatalf("pending %v, kept %v", a.BasketPending, e.basketKept())
+	}
+}
+
+func TestGiveUpAnOrderNeverApprovedOnlyPastItsDeadline(t *testing.T) {
+	e := newFollowing(t)
+	e.keepBasket()
+	var early bool
+	e.woke = func(int) { early = early || e.cancels() > 0 && e.clock().Before(noon.Add(payWithin)) }
+	a := e.settled(devyandex.Payment{Script: devyandex.NeverApproved})
+	want(t, a, accounts.AttemptFailed, "not paid, given up")
+	if early || e.cancels() != 1 || !e.basketKept() {
+		t.Fatalf("early %v, cancels %d, basket kept %v", early, e.cancels(), e.basketKept())
+	}
+}
+
+func TestGiveUpAPaymentRefusedTwiceFiveSecondsApart(t *testing.T) {
+	e := newFollowing(t)
+	var cancelledAt time.Time
+	e.on(func(_ http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/cancel") {
+			cancelledAt = e.clock()
+		}
+		return false
+	})
+	want(t, e.settled(devyandex.Payment{Script: devyandex.ErrorHeld}), accounts.AttemptFailed, "not paid, given up")
+	// pending, a wait of 3 s, error, 5 s, error again
+	if e.cancels() != 1 || cancelledAt != noon.Add(8*time.Second) {
+		t.Fatalf("cancels %d at %v after %v", e.cancels(), cancelledAt.Sub(noon), e.waits)
+	}
+}
+
+func TestFollowPlacesAPaymentRefusedOnceAndThenPaid(t *testing.T) {
+	e := newFollowing(t)
+	want(t, e.settled(devyandex.Payment{Script: devyandex.ErrorThenDone}), accounts.AttemptPlaced, "")
+	if e.cancels() != 0 {
+		t.Fatal("cancelled")
+	}
+}
+
+func TestFollowTellsACancelledOrderAsNotPaid(t *testing.T) {
+	e := newFollowing(t)
+	want(t, e.settled(devyandex.Payment{Script: devyandex.Cancelled}), accounts.AttemptFailed, "not paid")
+	if e.cancels() != 0 {
+		t.Fatal("cancelled by us")
+	}
+}
+
+func TestGiveUpNeverOnAStatusNobodyKnows(t *testing.T) {
+	e := newFollowing(t)
+	want(t, e.settled(devyandex.Payment{Script: devyandex.UnknownStatus}), accounts.AttemptUnknown, "")
+	if e.cancels() != 0 || e.clock().Before(noon.Add(payWithin)) {
+		t.Fatalf("cancels %d, left at %v", e.cancels(), e.clock())
+	}
+}
+
+func TestGiveUpNeverWhenTheReadingFailsAtTheDeadline(t *testing.T) {
+	e := newFollowing(t)
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved, FailReadingsAfter: 10 * time.Minute}),
+		accounts.AttemptUnknown, "")
+	if e.cancels() != 0 {
+		t.Fatal("cancelled without knowing")
+	}
+}
+
+func TestGiveUpAnsweredAndThenPaidIsUnknown(t *testing.T) {
+	e := newFollowing(t)
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved, Cancel: devyandex.CancelAcceptedPaid}),
+		accounts.AttemptUnknown, paidCancelled)
+	if e.cancels() != 1 {
+		t.Fatal(e.cancels())
+	}
+}
+
+func TestGiveUpRefusedAndThenPaidPlaces(t *testing.T) {
+	e := newFollowing(t)
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved, Cancel: devyandex.CancelRefusedPaid}),
+		accounts.AttemptPlaced, "")
+	if e.cancels() != 1 {
+		t.Fatal(e.cancels())
+	}
+}
+
+func TestGiveUpRefusedAndStillUnpaidIsUnknownAfterAMinute(t *testing.T) {
+	e := newFollowing(t)
+	a := e.settled(devyandex.Payment{Script: devyandex.NeverApproved, Cancel: devyandex.CancelRefused})
+	want(t, a, accounts.AttemptUnknown, "")
+	if e.cancels() != 1 || e.clock().Sub(a.Deadline) < time.Minute {
+		t.Fatalf("cancels %d, left %v past the deadline", e.cancels(), e.clock().Sub(a.Deadline))
+	}
+}
+
+func TestGiveUpWithNoClearAnswerNeverCallsTheOrderPlaced(t *testing.T) {
+	e := newFollowing(t)
+	// The cancel reaches Yandex, which answers that the order was paid, and the answer is lost.
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/cancel") {
+			return false
+		}
+		e.dev.ServeHTTP(httptest.NewRecorder(), r)
+		w.WriteHeader(http.StatusBadGateway)
+		return true
+	})
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved, Cancel: devyandex.CancelRefusedPaid}),
+		accounts.AttemptUnknown, paidCancelled)
+}
+
+func TestFollowFindsAnOrderWhoseAnswerWasLost(t *testing.T) {
+	e := newFollowing(t)
+	e.dev.LoseOrderAnswer(500, 2*time.Minute)
+	a := e.settled(devyandex.Payment{Script: devyandex.BankApproval})
+	want(t, a, accounts.AttemptPlaced, "")
+	if a.OrderNr == "" || e.posts() != 1 {
+		t.Fatalf("number %q, orders sent %d", a.OrderNr, e.posts())
+	}
+}
+
+func TestFollowStopsLookingForAnOrderNeverListed(t *testing.T) {
+	e := newFollowing(t)
+	e.dev.LoseOrderAnswer(500, devyandex.NeverListed)
+	a := e.settled(devyandex.Payment{Script: devyandex.BankApproval})
+	want(t, a, accounts.AttemptUnknown, "")
+	if a.OrderNr != "" || e.cancels() != 0 || e.readings() != 0 {
+		t.Fatalf("number %q, cancels %d, readings %d", a.OrderNr, e.cancels(), e.readings())
+	}
+	if d := e.clock().Sub(noon); d < lookFor || d > lookFor+maxPace {
+		t.Fatalf("looked for %v", d)
+	}
+}
+
+func TestFollowTakesNoOrderThatDiffersInBasketOrTotal(t *testing.T) {
+	for name, body := range map[string]func(a accounts.Attempt) string{
+		"total": func(a accounts.Attempt) string {
+			return `{"order_nr":"261223-00000099","cart":{"id":"` + a.BasketID + `","decimal_total":"1"}}`
+		},
+		"basket": func(a accounts.Attempt) string {
+			return `{"order_nr":"261223-00000099","cart":{"id":"another","decimal_total":"` + strconv.FormatInt(a.Total.Amount/100, 10) + `"}}`
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newFollowing(t)
+			e.dev.LoseOrderAnswer(500, devyandex.NeverListed)
+			var listed string
+			e.on(func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != "/api/v1/orders/awaiting-payment" || e.posts() == 0 {
+					return false
+				}
+				if listed == "" {
+					listed = body(e.only())
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(listed))
+				return true
+			})
+			a := e.settled(devyandex.Payment{})
+			want(t, a, accounts.AttemptUnknown, "")
+			if a.OrderNr != "" {
+				t.Fatalf("took %q", a.OrderNr)
+			}
+		})
+	}
+}
+
+func TestGiveUpNeverOnceSignedOut(t *testing.T) {
+	for name, at := range map[string]int{"early": 2, "as the deadline passes": 300} {
+		t.Run(name, func(t *testing.T) {
+			e := newFollowing(t)
+			e.woke = func(n int) {
+				if n == at {
+					e.dev.AgeOut(devyandex.SessionA)
+				}
+			}
+			want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptUnknown, "")
+			if e.cancels() != 0 {
+				t.Fatal("cancelled")
+			}
+			// Told at once, not only when the deadline comes.
+			if late := e.clock().Sub(noon.Add(time.Duration(at) * minPace)); late > maxPace {
+				t.Fatalf("left unknown %v after the sign-out", late)
+			}
+		})
+	}
+}
+
+func TestFollowReadsNothingOnceAnotherLoginIsLinked(t *testing.T) {
+	e := newFollowing(t)
+	var before int
+	e.woke = func(n int) {
+		if n == 2 {
+			// An order made with another login than the one linked, and not yet moved.
+			e.edit(func(a *accounts.Attempt) { a.Login = "another" })
+			before = e.readings()
+		}
+	}
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptUnknown, "")
+	if e.readings() != before || e.cancels() != 0 {
+		t.Fatalf("readings %d after %d, cancels %d", e.readings(), before, e.cancels())
+	}
+}
+
+// interrupted places an order and stops the follower at its second wait, leaving the order waiting.
+func (e *following) interrupted(pay devyandex.Payment) {
+	e.t.Helper()
+	e.woke = func(n int) {
+		if n == 2 {
+			e.f.stop()
+		}
+	}
+	a := e.settled(pay)
+	e.woke = nil
+	if a.State != accounts.AttemptWaiting {
+		e.t.Fatalf("not left waiting: %+v", a)
+	}
+}
+
+// restart is a new process over the same data folder.
+func (e *following) restart() *Follower {
+	e.t.Helper()
+	f := e.follower(e.newProcess())
+	must(e.t, f.start())
+	return f
+}
+
+func (e *following) newProcess() *Placer {
+	e.open()
+	return &Placer{Preparer: &Preparer{Accounts: e.sessions, Quotes: &Quotes{Now: e.clock}}, Attempts: e.store, Now: e.clock}
+}
+
+func TestFollowAWaitingOrderAgainAfterARestart(t *testing.T) {
+	e := newFollowing(t)
+	e.interrupted(devyandex.Payment{Script: devyandex.BankApproval})
+	e.idle(e.restart())
+	want(t, e.only(), accounts.AttemptPlaced, "")
+}
+
+func TestGiveUpAnOrderFoundUnpaidPastItsDeadline(t *testing.T) {
+	e := newFollowing(t)
+	e.interrupted(devyandex.Payment{Script: devyandex.ErrorHeld})
+	e.advance(time.Hour)
+	// One reading past the deadline that says error is enough.
+	e.idle(e.restart())
+	want(t, e.only(), accounts.AttemptFailed, "not paid, given up")
+}
+
+func TestFollowReadsFirstAnOrderFoundPastItsDeadline(t *testing.T) {
+	e := newFollowing(t)
+	e.interrupted(devyandex.Payment{Script: devyandex.BankApproval})
+	// The order was paid while nobody followed it.
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != paymentPath {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"order":{"payment":{"status":"done"}}}`))
+		return true
+	})
+	e.advance(time.Hour)
+	e.idle(e.restart())
+	want(t, e.only(), accounts.AttemptPlaced, "")
+	if e.cancels() != 0 {
+		t.Fatal("a paid order was cancelled")
+	}
+}
+
+func TestGiveUpSendsNoSecondCancelAfterARestart(t *testing.T) {
+	e := newFollowing(t)
+	e.woke = func(int) {
+		if e.cancels() == 1 {
+			e.f.stop()
+		}
+	}
+	a := e.settled(devyandex.Payment{Script: devyandex.NeverApproved, Cancel: devyandex.CancelRefused})
+	want(t, a, accounts.AttemptWaiting, cancelRefused)
+	e.woke = nil
+	e.idle(e.restart())
+	want(t, e.only(), accounts.AttemptUnknown, "")
+	if e.cancels() != 1 {
+		t.Fatal(e.cancels())
+	}
+}
+
+func TestFollowEmptiesAtStartTheBasketOfAPlacedOrder(t *testing.T) {
+	e := newFollowing(t)
+	e.keepBasket()
+	e.woke = func(n int) {
+		if n == 1 {
+			e.on(func(w http.ResponseWriter, r *http.Request) bool {
+				if r.Method != http.MethodDelete {
+					return false
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				return true
+			})
+		}
+	}
+	a := e.settled(devyandex.Payment{Script: devyandex.BankApproval})
+	if !a.BasketPending {
+		t.Fatalf("%+v", a)
+	}
+	e.woke = nil
+	e.on(nil)
+	e.idle(e.restart())
+	if e.only().BasketPending || e.basketKept() {
+		t.Fatal("still there")
+	}
+}
+
+func TestFollowIsDoneByOneProcessAtATime(t *testing.T) {
+	e := newFollowing(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	e.woke = func(n int) {
+		if n == 1 {
+			close(entered)
+			<-release
+		}
+	}
+	e.order(devyandex.Payment{Script: devyandex.NeverApproved})
+	<-entered
+	e.woke = nil
+	before := e.readings()
+	other := e.restart()
+	// Long enough for the second to read, were nothing holding it back.
+	time.Sleep(20 * time.Millisecond)
+	if e.readings() != before {
+		t.Error("the second process read while the first held the order")
+	}
+	close(release)
+	e.idle(e.f)
+	e.idle(other)
+	want(t, e.only(), accounts.AttemptFailed, "not paid, given up")
+	if e.cancels() != 1 {
+		t.Fatal(e.cancels())
+	}
+}
+
+func TestFollowIsTakenOverWhenTheFirstProcessStops(t *testing.T) {
+	e := newFollowing(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	e.woke = func(n int) {
+		if n == 1 {
+			close(entered)
+			<-release
+		}
+	}
+	e.order(devyandex.Payment{Script: devyandex.BankApproval})
+	<-entered
+	e.woke = nil
+	other := e.restart()
+	e.f.stop()
+	close(release)
+	e.idle(e.f)
+	e.idle(other)
+	want(t, e.only(), accounts.AttemptPlaced, "")
+}
+
+func TestFollowStopsWithTheServerWhileWaiting(t *testing.T) {
+	e := newFollowing(t)
+	stop := make(chan struct{})
+	e.p.Stop = stop
+	f := newFollower(e.p, e.store, e.dir) // waits in real time
+	e.order(devyandex.Payment{Script: devyandex.NeverApproved})
+	close(stop)
+	e.idle(f)
+	ctx, done := context.WithTimeout(ctx, time.Second)
+	defer done()
+	must(t, f.Close(ctx))
+	want(t, e.only(), accounts.AttemptWaiting, "")
+}
+
+// eventually waits, in real time, for what another goroutine is to do.
+func eventually(t *testing.T, done func() bool) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); !done(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never happened")
+		}
+	}
+}
+
+func TestFollowReturnsAtOnce(t *testing.T) {
+	e := newFollowing(t)
+	release := make(chan struct{})
+	e.woke = func(int) { <-release }
+	e.order(devyandex.Payment{Script: devyandex.BankApproval})
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		// A second follower of the same folder has to wait for the first: its caller must not.
+		f := e.follower(e.p)
+		f.follow(person, e.only().Key)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Error("Follow blocked its caller")
+	}
+	close(release)
+}
+
+func TestFollowTakesUpAWaitingOrderWhenAProcessStarts(t *testing.T) {
+	e := newFollowing(t)
+	e.p.follow = nil // the process that placed it died before following
+	e.order(devyandex.Payment{Script: devyandex.PaidAtOnce})
+	p := e.newProcess()
+	f, err := StartFollowing(p, e.store, e.dir)
+	must(t, err)
+	eventually(t, func() bool { return e.only().State == accounts.AttemptPlaced })
+	must(t, f.Close(ctx))
+}
+
+func TestFollowTakesUpAnOrderThatNoProcessWasToldOf(t *testing.T) {
+	e := newFollowing(t)
+	f := e.follower(e.newProcess())
+	f.rescan = 5 * time.Millisecond
+	must(t, f.start())
+	e.p.follow = nil
+	e.order(devyandex.Payment{Script: devyandex.PaidAtOnce})
+	eventually(t, func() bool { return e.only().State == accounts.AttemptPlaced })
+}
+
+// faulty is a store that fails as the test says.
+type faulty struct {
+	AttemptStore
+	get    func() error
+	change func(to accounts.Attempt)
+}
+
+func (s faulty) Get(id string) (accounts.Record, error) {
+	if s.get != nil {
+		if err := s.get(); err != nil {
+			return accounts.Record{}, err
+		}
+	}
+	return s.AttemptStore.Get(id)
+}
+
+func (s faulty) ChangeAttempt(id, key string, from accounts.AttemptState, nr string, change func(*accounts.Attempt)) (bool, error) {
+	if s.change != nil {
+		var to accounts.Attempt
+		change(&to)
+		s.change(to)
+	}
+	return s.AttemptStore.ChangeAttempt(id, key, from, nr, change)
+}
+
+// waiting is an order placed and left waiting, with nobody following it yet.
+func (e *following) waiting(pay devyandex.Payment) accounts.Attempt {
+	e.t.Helper()
+	e.p.follow = nil
+	e.order(pay)
+	a := e.only()
+	if a.State != accounts.AttemptWaiting {
+		e.t.Fatalf("not waiting: %+v", a)
+	}
+	return a
+}
+
+func TestFollowGoesOnAfterARecordThatWouldNotOpen(t *testing.T) {
+	e := newFollowing(t)
+	a := e.waiting(devyandex.Payment{Script: devyandex.BankApproval})
+	p := e.newProcess()
+	failures := 3
+	p.Attempts = faulty{AttemptStore: e.store, get: func() error {
+		if failures > 0 {
+			failures--
+			return accounts.ErrUnreadable
+		}
+		return nil
+	}}
+	f := e.follower(p)
+	f.follow(person, a.Key)
+	e.idle(f)
+	want(t, e.only(), accounts.AttemptPlaced, "")
+}
+
+func TestFollowGoesOnAfterAPanic(t *testing.T) {
+	e := newFollowing(t)
+	a := e.waiting(devyandex.Payment{Script: devyandex.PaidAtOnce})
+	p := e.newProcess()
+	panics := 1
+	p.Attempts = faulty{AttemptStore: e.store, change: func(accounts.Attempt) {
+		if panics > 0 {
+			panics--
+			panic("boom")
+		}
+	}}
+	f := e.follower(p)
+	f.follow(person, a.Key)
+	e.idle(f)
+	want(t, e.only(), accounts.AttemptPlaced, "")
+}
+
+func TestFollowLeavesUnknownWhatItKeepsFailingOn(t *testing.T) {
+	e := newFollowing(t)
+	a := e.waiting(devyandex.Payment{Script: devyandex.PaidAtOnce})
+	p := e.newProcess()
+	p.Attempts = faulty{AttemptStore: e.store, change: func(to accounts.Attempt) {
+		if to.State == accounts.AttemptPlaced {
+			panic("boom")
+		}
+	}}
+	f := e.follower(p)
+	f.follow(person, a.Key)
+	e.idle(f)
+	want(t, e.only(), accounts.AttemptUnknown, "")
+	if e.clock().Before(a.Deadline) || e.cancels() != 0 {
+		t.Fatalf("left at %v, cancels %d", e.clock(), e.cancels())
+	}
+}
+
+func TestFollowLeavesAnOrderBeingSentAloneForFiftySeconds(t *testing.T) {
+	e := newFollowing(t)
+	e.put(accounts.Attempt{Key: "k", Store: noodles, State: accounts.AttemptSending, Total: kzt(1200), StartedAt: noon})
+	calls := len(e.dev.Calls())
+	var held accounts.AttemptState
+	var asked int
+	e.woke = func(int) {
+		if e.clock().Before(noon.Add(50 * time.Second)) {
+			held, asked = e.only().State, len(e.dev.Calls())-calls
+		}
+	}
+	e.p.Follow(person, "k")
+	e.idle(e.f)
+	if held != accounts.AttemptSending || asked != 0 {
+		t.Fatalf("before 50 s: %q, asked %d times", held, asked)
+	}
+	// Then it is looked for like any order of unclear outcome, and never cancelled.
+	want(t, e.only(), accounts.AttemptUnknown, "")
+	if e.only().FinishedAt != noon.Add(50*time.Second) || len(e.dev.Calls()) == calls || e.cancels() != 0 {
+		t.Fatalf("made unknown at %v, asked %d times", e.only().FinishedAt.Sub(noon), len(e.dev.Calls())-calls)
+	}
+}
+
+func TestFollowEmptiesTheBasketThoughTheEndCouldNotBeReadBack(t *testing.T) {
+	e := newFollowing(t)
+	e.keepBasket()
+	a := e.waiting(devyandex.Payment{Script: devyandex.PaidAtOnce})
+	p := e.newProcess()
+	var written bool
+	p.Attempts = faulty{AttemptStore: e.store,
+		change: func(to accounts.Attempt) { written = written || to.State == accounts.AttemptPlaced },
+		get: func() error {
+			if written {
+				written = false
+				return accounts.ErrUnreadable
+			}
+			return nil
+		}}
+	f := e.follower(p)
+	f.follow(person, a.Key)
+	e.idle(f)
+	want(t, e.only(), accounts.AttemptPlaced, "")
+	if e.only().BasketPending || e.basketKept() {
+		t.Fatal("basket still there")
+	}
+}
