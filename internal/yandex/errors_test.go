@@ -165,6 +165,7 @@ func TestNoErrorShowsAURLACookieOrABody(t *testing.T) {
 	for name, c := range map[string]*Client{
 		"unreachable": New(testHost, WithBaseURL(gone.URL)),
 		"slow":        slow,
+		"cut off":     testClient(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }),
 		"refused":     testClient(t, answer(400, `{"payload":"hidden-body"}`)),
 		"broken":      testClient(t, answer(500, `hidden-body`)),
 		"a page":      testClient(t, answer(200, `hidden-body`)),
