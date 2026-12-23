@@ -1,3 +1,5 @@
+//go:build unported
+
 // Package wire builds the parts of the server and joins them, for both programs that run it: the real one
 // and the development one. It reads no environment: the caller hands it the settings.
 package wire

@@ -1,3 +1,5 @@
+//go:build unported
+
 package main
 
 import (

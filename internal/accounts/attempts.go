@@ -4,9 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"time"
 
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 // AttemptState is how far an order attempt got.
@@ -14,10 +15,19 @@ type AttemptState string
 
 const (
 	AttemptSending AttemptState = "sending"
+	// AttemptWaiting is an order that exists and is not yet paid: the bank may be asking the person.
+	AttemptWaiting AttemptState = "waiting"
 	AttemptPlaced  AttemptState = "placed"
 	AttemptFailed  AttemptState = "failed"
 	AttemptUnknown AttemptState = "unknown"
 )
+
+// moves are the changes of state an attempt may make; placed and failed are final.
+var moves = map[AttemptState][]AttemptState{
+	AttemptSending: {AttemptWaiting, AttemptFailed, AttemptUnknown},
+	AttemptWaiting: {AttemptPlaced, AttemptFailed, AttemptUnknown},
+	AttemptUnknown: {AttemptWaiting, AttemptPlaced, AttemptFailed},
+}
 
 // Attempt is one try at placing an order. It lives in the account record so a
 // restart cannot forget a purchase that may have gone through.
@@ -25,17 +35,20 @@ type Attempt struct {
 	Key   string `json:"key"` // AttemptKey of the order code
 	Store string `json:"store"`
 	// StoreName is the store's name as the person saw it, for telling them which order is unsettled.
-	StoreName string     `json:"store_name,omitempty"`
-	Total     wolt.Money `json:"total"`
-	BasketID  string     `json:"basket_id,omitempty"` // the Yandex Eats basket the order was made from
+	StoreName string       `json:"store_name,omitempty"`
+	Total     yandex.Money `json:"total"`
+	BasketID  string       `json:"basket_id,omitempty"` // the Yandex Eats basket the order was made from
 	// BasketPending is set on a placed attempt while its basket is not known to be gone.
 	BasketPending bool         `json:"basket_pending,omitempty"`
 	State         AttemptState `json:"state"`
 	StartedAt     time.Time    `json:"started_at"`
 	FinishedAt    time.Time    `json:"finished_at,omitzero"`
-	OrderID       string       `json:"order_id,omitempty"`
-	Outcome       string       `json:"outcome,omitempty"`
-	// Login is LoginKey of the Yandex login that the order was made with: what Yandex Eats answers under another
+	// OrderNr is Yandex's number of the order, once it is known.
+	OrderNr string `json:"order_nr,omitempty"`
+	// Deadline is when a waiting order is given up if it is still unpaid.
+	Deadline time.Time `json:"deadline,omitzero"`
+	Outcome  string    `json:"outcome,omitempty"`
+	// Login is the LoginKey of the Yandex login that the order was made with: what Yandex Eats answers under another
 	// one says nothing of this attempt. Empty when it was not known.
 	Login string `json:"login,omitempty"`
 	// Evidence is what an unclear outcome was settled on, in the caller's words.
@@ -43,33 +56,79 @@ type Attempt struct {
 }
 
 var (
+	// ErrOrderInFlight means an order, at any store, is still being sent or waits for its payment.
+	ErrOrderInFlight = errors.New("accounts: an earlier order is still being sent or is waiting for the bank")
+	// ErrBadMove means an attempt was to change in a way that no attempt may.
+	ErrBadMove = errors.New("accounts: an order attempt cannot change that way")
 	// ErrStoreUnsettled means an earlier order at the store may have gone through and is not settled.
 	ErrStoreUnsettled = errors.New("accounts: an earlier order at this store is not settled")
 	// ErrBasketOrdered means the basket was already ordered and is not known to be gone since.
-	ErrBasketOrdered = errors.New("accounts: this basket was already ordered")
+	ErrBasketOrdered = errors.New("accounts: this basket was already ordered, or the last order's basket is still to be emptied")
 	// ErrCodeUsed means an attempt was already made with this code.
 	ErrCodeUsed = errors.New("accounts: this order code was already used")
 )
 
 // BeginAttempt records a as a new Sending attempt, and is the only way one is added. Call it in
 // the same Update that is to keep it, so the check and the write cannot be split. It refuses when
-// the store has a Sending or Unknown attempt, when a placed attempt was made from the same basket
-// and that basket is not known to be gone (a basket with the id of one known gone is a new one),
-// or when the code was used.
+// the code was used; when any store has a Sending or Waiting attempt; when this store has an Unknown
+// one, or a placed one whose basket is not known to be gone; and when a placed attempt at another
+// store was made from the same basket and that is not known to be gone.
 func BeginAttempt(rec *Record, a Attempt) error {
+	if FindAttempt(rec, a.Key) != nil {
+		return ErrCodeUsed
+	}
 	for _, b := range rec.Attempts {
 		switch {
-		case b.Key == a.Key:
-			return ErrCodeUsed
-		case b.Store == a.Store && (b.State == AttemptSending || b.State == AttemptUnknown):
+		case b.State == AttemptSending || b.State == AttemptWaiting:
+			return ErrOrderInFlight
+		case b.Store == a.Store && b.State == AttemptUnknown:
 			return ErrStoreUnsettled
-		case b.orderedFrom(a.BasketID):
+		case b.State == AttemptPlaced && b.BasketPending && (b.Store == a.Store || b.orderedFrom(a.BasketID)):
 			return ErrBasketOrdered
 		}
 	}
 	a.State = AttemptSending
 	rec.Attempts = append(rec.Attempts, a)
 	return nil
+}
+
+// ChangeAttempt is the compare-and-set on an attempt: change is applied only if the attempt with this
+// key is still in the state from and still has this order number ("" for none), and applied says whether
+// it was. A change of state outside the allowed ones is ErrBadMove and writes nothing, as is one of
+// Key, Store or a known order number. An attempt becomes Waiting only when it gets its number and a
+// deadline in the same change.
+func (s *Store) ChangeAttempt(id, key string, from AttemptState, orderNr string, change func(*Attempt)) (applied bool, err error) {
+	err = s.Update(id, func(r *Record) error {
+		a := FindAttempt(r, key)
+		if a == nil || a.State != from || a.OrderNr != orderNr {
+			return errNoChange
+		}
+		next := *a
+		change(&next)
+		if !mayBecome(*a, next) {
+			return ErrBadMove
+		}
+		*a = next
+		return nil
+	})
+	if errors.Is(err, errNoChange) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func mayBecome(a, next Attempt) bool {
+	switch {
+	case next.Key != a.Key || next.Store != a.Store || a.OrderNr != "" && next.OrderNr != a.OrderNr:
+		return false
+	case next.State == a.State:
+		return true
+	case !slices.Contains(moves[a.State], next.State):
+		return false
+	case next.State == AttemptWaiting:
+		return a.OrderNr == "" && next.OrderNr != "" && !next.Deadline.IsZero()
+	}
+	return true
 }
 
 // orderedFrom reports whether a is a placed attempt made from the basket with this id, which is
@@ -93,31 +152,6 @@ func BasketOrdered(rec *Record, basketID string) bool {
 func AttemptKey(code string) string {
 	sum := sha256.Sum256([]byte(code))
 	return hex.EncodeToString(sum[:])
-}
-
-// LoginKey is the hex SHA-256 of Yandex Eats' id of a login, or "" for none; the id itself is never stored.
-func LoginKey(userID string) string {
-	if userID == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(userID))
-	return hex.EncodeToString(sum[:])
-}
-
-// DeviceID is the device id that orders of the login with this key are sent with: the pasted one when
-// there is one, else one made on first use. A new one for each order would look to Yandex Eats' fraud check
-// like one card used from many devices.
-func DeviceID(rec *Record, login string) string {
-	if rec.Pasted != nil {
-		return rec.Pasted.ID
-	}
-	if rec.Devices[login] == "" {
-		if rec.Devices == nil {
-			rec.Devices = map[string]string{}
-		}
-		rec.Devices[login] = wolt.NewDeviceID()
-	}
-	return rec.Devices[login]
 }
 
 // FindAttempt returns the attempt with this key, or nil. The pointer aims into rec.
@@ -145,8 +179,8 @@ func MarkStaleSending(rec *Record, now time.Time) bool {
 	return changed
 }
 
-// PruneAttempts drops Placed and Failed attempts finished more than keepFor ago. Sending and
-// Unknown ones stay until they are settled, as does a placed one whose basket may still be there:
+// PruneAttempts drops Placed and Failed attempts finished more than keepFor ago. Sending, Waiting
+// and Unknown ones stay until they are settled, as does a placed one whose basket may still be there:
 // BeginAttempt allows one unsettled attempt per store, so they stay few.
 func PruneAttempts(rec *Record, now time.Time, keepFor time.Duration) {
 	kept := rec.Attempts[:0]

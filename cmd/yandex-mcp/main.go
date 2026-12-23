@@ -1,3 +1,5 @@
+//go:build unported
+
 // Command yandex-mcp lets Claude search Yandex Eats stores and build baskets in a person's Yandex account.
 //
 //	yandex-mcp                          serves the site and /mcp for several people behind Cloudflare Access

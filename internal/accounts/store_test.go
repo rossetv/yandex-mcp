@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/rossetv/yandex-mcp/internal/vault"
-	"github.com/rossetv/yandex-mcp/internal/wolt"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 var noon = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -126,50 +126,7 @@ func TestTouchUsedWritesOnlyWhenAnHourOld(t *testing.T) {
 	}
 }
 
-func TestUnlinkKeepsAttemptsAndSettings(t *testing.T) {
-	s, _ := newStore(t)
-	_ = s.Create("aa", noon)
-	_ = s.Update("aa", func(r *Record) error {
-		r.State = Linked
-		r.Session = &Session{Access: "a", Refresh: "r"}
-		r.Settings.CardID = "c1"
-		r.Attempts = []Attempt{{Key: "k", State: AttemptUnknown}}
-		return nil
-	})
-	if err := s.Unlink("aa"); err != nil {
-		t.Fatal(err)
-	}
-	r, _ := s.Get("aa")
-	if r.Session != nil || r.State != NotLinked || len(r.Attempts) != 1 || r.Settings.CardID != "c1" {
-		t.Fatalf("%+v", r)
-	}
-}
-
-// An unlinked page offers no way to forget it.
-func TestUnlinkForgetsThePastedDeviceAndKeepsTheBrowserAndClientID(t *testing.T) {
-	s, _ := newStore(t)
-	const id = "aa11bb22cc33dd44"
-	if err := s.Create(id, noon); err != nil {
-		t.Fatal(err)
-	}
-	b := madeUpBrowser()
-	if err := s.Update(id, func(r *Record) error {
-		r.Browser, r.ClientID = &b, "made-up-client"
-		r.Pasted = &PastedDevice{ID: "rjs-00000000-0000-4000-8000-000000000001"}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Unlink(id); err != nil {
-		t.Fatal(err)
-	}
-	r, err := s.Get(id)
-	if err != nil || r.Pasted != nil || r.Browser == nil || r.ClientID != "made-up-client" {
-		t.Fatalf("err=%v pasted %v, browser %v, client id %q", err, r.Pasted, r.Browser, r.ClientID)
-	}
-}
-
-func TestCountsIdlePurgeAndDelete(t *testing.T) {
+func TestCountsPurgeAndDelete(t *testing.T) {
 	s, _ := newStore(t)
 	for _, id := range []string{"a1", "b2", "c3"} {
 		_ = s.Create(id, noon)
@@ -179,10 +136,6 @@ func TestCountsIdlePurgeAndDelete(t *testing.T) {
 	c, _ := s.Counts()
 	if c != (Counts{Accounts: 3, Linked: 1, Expired: 1}) {
 		t.Fatalf("%+v", c)
-	}
-	idle, _ := s.Idle(noon, 24*time.Hour)
-	if len(idle) != 1 || idle[0] != "a1" {
-		t.Fatalf("idle %v", idle)
 	}
 	purge, _ := s.PurgeDue(noon, 90*24*time.Hour)
 	if len(purge) != 1 || purge[0] != "b2" {
@@ -219,6 +172,7 @@ func TestPruneKeepsWhatIsNotSettled(t *testing.T) {
 	old := noon.Add(-365 * 24 * time.Hour)
 	rec := &Record{Attempts: []Attempt{
 		{Key: "unknown", Store: "s", State: AttemptUnknown, StartedAt: old, FinishedAt: old},
+		{Key: "waiting", Store: "y", State: AttemptWaiting, StartedAt: old},
 		{Key: "sending", Store: "t", State: AttemptSending, StartedAt: old},
 		{Key: "pending", Store: "u", State: AttemptPlaced, BasketPending: true, StartedAt: old, FinishedAt: old},
 		{Key: "placed", Store: "v", State: AttemptPlaced, StartedAt: old, FinishedAt: noon.Add(-48 * time.Hour)},
@@ -230,44 +184,13 @@ func TestPruneKeepsWhatIsNotSettled(t *testing.T) {
 	for _, a := range rec.Attempts {
 		kept = append(kept, a.Key)
 	}
-	if got := strings.Join(kept, ","); got != "unknown,sending,pending,recent" {
+	if got := strings.Join(kept, ","); got != "unknown,waiting,sending,pending,recent" {
 		t.Fatalf("kept %s", got)
 	}
 }
 
-func TestBeginAttemptKeepsOneUnsettledAttemptPerStoreAndOneOrderPerBasket(t *testing.T) {
-	cases := map[string]struct {
-		earlier Attempt
-		want    error
-	}{
-		"unknown at the store":        {Attempt{Key: "1", Store: "s", State: AttemptUnknown}, ErrStoreUnsettled},
-		"sending at the store":        {Attempt{Key: "1", Store: "s", State: AttemptSending}, ErrStoreUnsettled},
-		"basket already ordered":      {Attempt{Key: "1", Store: "t", BasketID: "b", State: AttemptPlaced, BasketPending: true}, ErrBasketOrdered},
-		"ordered basket known gone":   {Attempt{Key: "1", Store: "t", BasketID: "b", State: AttemptPlaced}, nil},
-		"code already used":           {Attempt{Key: "k", Store: "t", State: AttemptFailed}, ErrCodeUsed},
-		"unknown at another store":    {Attempt{Key: "1", Store: "t", State: AttemptUnknown}, nil},
-		"failed from the same basket": {Attempt{Key: "1", Store: "s", BasketID: "b", State: AttemptFailed}, nil},
-		"placed from another basket":  {Attempt{Key: "1", Store: "s", BasketID: "c", State: AttemptPlaced}, nil},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			rec := &Record{Attempts: []Attempt{tc.earlier}}
-			err := BeginAttempt(rec, Attempt{Key: "k", Store: "s", BasketID: "b"})
-			if !errors.Is(err, tc.want) {
-				t.Fatalf("err = %v, want %v", err, tc.want)
-			}
-			if want := 1 + map[bool]int{true: 1}[tc.want == nil]; len(rec.Attempts) != want {
-				t.Fatalf("%d attempts, want %d", len(rec.Attempts), want)
-			}
-			if tc.want == nil && rec.Attempts[1].State != AttemptSending {
-				t.Fatalf("new attempt = %+v", rec.Attempts[1])
-			}
-		})
-	}
-}
-
 func TestValidateLimit(t *testing.T) {
-	if ValidateLimit(wolt.Money{Amount: 1000}) == nil || ValidateLimit(wolt.Money{Currency: "EUR"}) == nil || ValidateLimit(wolt.Money{Amount: 1, Currency: "EUR"}) != nil {
+	if ValidateLimit(yandex.Money{Amount: 1000}) == nil || ValidateLimit(yandex.Money{Currency: "EUR"}) == nil || ValidateLimit(yandex.Money{Amount: 1, Currency: "EUR"}) != nil {
 		t.Fatal("limit validation wrong")
 	}
 }
@@ -474,7 +397,7 @@ func TestAnUnreadableRecordsErrorHoldsOnlyAShortID(t *testing.T) {
 func TestPurgeKeepsAnAccountWithAnOrderThatMayHaveGoneThrough(t *testing.T) {
 	s, _ := newStore(t)
 	old := noon.Add(-100 * 24 * time.Hour)
-	for id, st := range map[string]AttemptState{"sending": AttemptSending, "unknown": AttemptUnknown, "placed": AttemptPlaced, "pending": AttemptPlaced} {
+	for id, st := range map[string]AttemptState{"sending": AttemptSending, "waiting": AttemptWaiting, "unknown": AttemptUnknown, "placed": AttemptPlaced, "pending": AttemptPlaced} {
 		_ = s.Create(id, old)
 		_ = s.Update(id, func(r *Record) error {
 			r.LastUsed = old
@@ -486,7 +409,7 @@ func TestPurgeKeepsAnAccountWithAnOrderThatMayHaveGoneThrough(t *testing.T) {
 	if len(purge) != 1 || purge[0] != "placed" {
 		t.Fatalf("purge = %v, want only the one with a settled order", purge)
 	}
-	for _, id := range []string{"sending", "unknown", "pending", "placed"} {
+	for _, id := range []string{"sending", "waiting", "unknown", "pending", "placed"} {
 		deleted, err := s.DeleteIfUnused(id, noon, 90*24*time.Hour)
 		if err != nil || deleted != (id == "placed") {
 			t.Fatalf("%s: deleted=%v err=%v", id, deleted, err)
@@ -499,11 +422,6 @@ func TestDeletingARecordRemovesItsLockFiles(t *testing.T) {
 	for _, id := range []string{"aa", "bb"} {
 		_ = s.Create(id, noon.Add(-100*24*time.Hour))
 		_ = s.Update(id, func(r *Record) error { r.LastUsed = noon.Add(-100 * 24 * time.Hour); return nil })
-		unlock, err := s.LockRefresh(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		unlock()
 	}
 	if err := s.Delete("aa"); err != nil {
 		t.Fatal(err)

@@ -1,3 +1,5 @@
+//go:build unported
+
 // Package site serves the one page where a person links their Yandex account and sets how Claude may use it.
 //
 // The page only reads. Each form on it posts to a handler another file adds with Site.Handle; the paths and

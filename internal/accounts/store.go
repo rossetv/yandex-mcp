@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rossetv/yandex-mcp/internal/vault"
+	"github.com/rossetv/yandex-mcp/internal/yandex"
 )
 
 // LocalID is the id used in local mode.
@@ -61,15 +62,18 @@ const (
 	Expired   State = "expired"
 )
 
-// Session holds Yandex tokens.
+// Session is the person's Yandex cookie: the two values they pasted.
 type Session struct {
-	Access      string    `json:"access"`
-	Refresh     string    `json:"refresh"`
-	ExpiresAt   time.Time `json:"expires_at"`
-	RefreshedAt time.Time `json:"refreshed_at"`
-	// RefreshTried is when a keep-alive refresh last failed, so a failing one is not retried every sweep.
-	RefreshTried time.Time `json:"refresh_tried,omitzero"`
+	SessionID  string    `json:"session_id"`
+	SessionID2 string    `json:"session_id2,omitempty"`
+	SavedAt    time.Time `json:"saved_at"`
 }
+
+// Format keeps the cookie out of anything that prints a record.
+func (Session) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte("session")) }
+
+// token is the Cookie header value that the client's calls take.
+func (s Session) token() (string, error) { return yandex.SessionToken(s.SessionID, s.SessionID2) }
 
 // Record is everything kept for one person. The email is not in it.
 type Record struct {
@@ -80,14 +84,13 @@ type Record struct {
 	Session  *Session  `json:"session,omitempty"`
 	Settings Settings  `json:"settings"`
 	Attempts []Attempt `json:"attempts,omitempty"`
-	// Devices are the device ids that orders are sent with, by LoginKey of the Yandex login they pay from.
+	// LoginKey is the Yandex login last linked, as the client's Launch gave it.
+	LoginKey string `json:"login_key,omitempty"`
+	// Devices are the device ids, one by LoginKey of each Yandex login: a new one at every link would look to
+	// Yandex's fraud check like one card used from many devices.
 	Devices map[string]string `json:"devices,omitempty"`
 	// Browser is the person's own, so it outlives the link.
 	Browser *Browser `json:"browser,omitempty"`
-	// ClientID is the web app's id for this browser, new at each link so that two Yandex accounts never share one.
-	ClientID string `json:"client_id,omitempty"`
-	// Pasted, when set, replaces the per-login device ids of orders.
-	Pasted *PastedDevice `json:"pasted_device,omitempty"`
 }
 
 // Counts are numbers only, for the health check.
@@ -106,8 +109,6 @@ type Store struct {
 	max int
 	mu  sync.Mutex // guards mus
 	mus map[string]*idMutex
-	// onRemove, when set, is told of each record this Store deletes.
-	onRemove func(id string)
 }
 
 // idMutex is a per-id mutex that is dropped from the map once nobody holds or waits for it.
@@ -138,27 +139,6 @@ func validID(id string) bool {
 }
 
 func (s *Store) path(id string) string { return filepath.Join(s.dir, id+".json") }
-
-// refreshPath is the file whose lock is held across a token refresh, so two processes do not both spend one refresh token.
-func (s *Store) refreshPath(id string) string { return filepath.Join(s.dir, id+".refresh") }
-
-// LockRefresh takes the refresh lock of id, waiting until it is free, and returns the function that frees it.
-func (s *Store) LockRefresh(id string) (func(), error) {
-	if !validID(id) {
-		return nil, ErrBadID
-	}
-	// Callers in this process queue here, so only one of them waits on the file.
-	release := s.lockID(id + ".refresh")
-	unlock, err := vault.Lock(s.refreshPath(id))
-	if err != nil {
-		release()
-		return nil, err
-	}
-	return func() {
-		unlock()
-		release()
-	}, nil
-}
 
 // lockID takes the in-process lock for id and returns the function that frees it.
 func (s *Store) lockID(id string) func() {
@@ -352,15 +332,6 @@ func (s *Store) TouchUsed(id string, now time.Time) error {
 	})
 }
 
-// Unlink drops the session and any pasted device id. Attempts, settings and the recorded browser stay.
-func (s *Store) Unlink(id string) error {
-	return s.Update(id, func(r *Record) error {
-		r.Session, r.Pasted = nil, nil
-		r.State = NotLinked
-		return nil
-	})
-}
-
 // Delete removes a record. A missing one is not an error.
 func (s *Store) Delete(id string) error {
 	if !validID(id) {
@@ -378,17 +349,12 @@ func (s *Store) Delete(id string) error {
 	return s.remove(id)
 }
 
-// remove deletes a record and its lock files; the caller holds the record's locks.
+// remove deletes a record and its lock file; the caller holds the record's locks.
 func (s *Store) remove(id string) error {
 	if err := os.Remove(s.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	for _, f := range []string{s.path(id) + ".lock", s.refreshPath(id) + ".lock"} {
-		_ = os.Remove(f)
-	}
-	if s.onRemove != nil {
-		s.onRemove(id)
-	}
+	_ = os.Remove(s.path(id) + ".lock")
 	return nil
 }
 
@@ -476,17 +442,6 @@ func (s *Store) Counts() (Counts, error) {
 	return c, err
 }
 
-// Idle lists linked accounts not used for idleAfter; they get no keep-alive.
-func (s *Store) Idle(now time.Time, idleAfter time.Duration) ([]string, error) {
-	var out []string
-	err := s.each(func(r Record) {
-		if r.State == Linked && now.Sub(r.LastUsed) > idleAfter {
-			out = append(out, r.ID)
-		}
-	})
-	return out, err
-}
-
 // purgeable is true for a record unused for purgeAfter that has no order that may have gone through:
 // that record (or a placed one whose basket may still be there) is what stops a second order, so it
 // stays however long it is idle.
@@ -495,7 +450,7 @@ func purgeable(r Record, now time.Time, purgeAfter time.Duration) bool {
 		return false
 	}
 	for _, a := range r.Attempts {
-		if a.State == AttemptSending || a.State == AttemptUnknown || (a.State == AttemptPlaced && a.BasketPending) {
+		if a.State == AttemptSending || a.State == AttemptWaiting || a.State == AttemptUnknown || (a.State == AttemptPlaced && a.BasketPending) {
 			return false
 		}
 	}

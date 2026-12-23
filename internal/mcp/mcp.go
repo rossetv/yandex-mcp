@@ -1,3 +1,5 @@
+//go:build unported
+
 // Package mcp lets each person's Claude search Yandex Eats stores and build baskets in that person's own Yandex
 // account, and, only where ordering is on, place an order they agreed to. Each call runs as the account of
 // whoever the Access proof (or, in local mode, the one local account) names.

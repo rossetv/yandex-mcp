@@ -1,3 +1,5 @@
+//go:build unported
+
 // Command dev runs the whole web app on this machine with nothing real behind it: a pretend Cloudflare
 // Access signs a made-up person in, and a pretend Yandex Eats answers with made-up stores. Run it with
 // "go run ./cmd/dev" and open the address it prints. It listens on the loopback address only.
