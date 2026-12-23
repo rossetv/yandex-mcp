@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 const (
@@ -213,13 +214,21 @@ func holds(text string, words []string) bool {
 	return true
 }
 
-// nameFirst puts the items that hold every word in their name first, and otherwise keeps their order.
+// nameFirst puts the items whose name starts with the words or holds each as a whole word first, then
+// those that hold every word somewhere in their name, and otherwise keeps their order.
 func nameFirst(items []Item, words []string) []Item {
+	phrase := strings.Join(words, " ")
 	rank := func(it Item) int {
-		if holds(strings.ToLower(it.Name), words) {
+		name := strings.ToLower(it.Name)
+		parts := strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		whole := func(w string) bool { return slices.Contains(parts, w) }
+		switch {
+		case strings.HasPrefix(name, phrase) || !slices.ContainsFunc(words, func(w string) bool { return !whole(w) }):
 			return 0
+		case holds(name, words):
+			return 1
 		}
-		return 1
+		return 2
 	}
 	slices.SortStableFunc(items, func(a, b Item) int { return rank(a) - rank(b) })
 	return items

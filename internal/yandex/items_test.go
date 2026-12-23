@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -166,5 +167,23 @@ func TestALongListOfSearchesSlowsDownAfterTheTenth(t *testing.T) {
 	_, _, err := search("tea")
 	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrNotSent) || sent.Load() != 10 {
 		t.Errorf("the eleventh: %v, %d sent", err, sent.Load())
+	}
+}
+
+func TestNamesThatStartWithOrHoldTheWordsWholeComeFirst(t *testing.T) {
+	t.Parallel()
+	named := func(names ...string) (items []Item) {
+		for _, n := range names {
+			items = append(items, Item{Name: n})
+		}
+		return items
+	}
+	got := nameFirst(named("Шоколад с молоком", "Крем", "Коктейль Молоко, 1 л", "Молокосодержащий напиток", "Печенье на молоке"), []string{"молоко"})
+	want := named("Коктейль Молоко, 1 л", "Молокосодержащий напиток", "Шоколад с молоком", "Крем", "Печенье на молоке")
+	if !reflect.DeepEqual(got, want) {
+		for _, it := range got {
+			t.Log(it.Name)
+		}
+		t.Error("wrong order")
 	}
 }
