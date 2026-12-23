@@ -1,6 +1,7 @@
 package order
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -101,6 +102,17 @@ func TestPrepareRefuses(t *testing.T) {
 				t.Fatal("a code was kept")
 			}
 		})
+	}
+}
+
+func TestABasketUnderTheMinimumIsToldTheAmountMissing(t *testing.T) {
+	e := newEnv(t)
+	e.add(noodles, tea, 1)
+	_, err := e.p.Prepare(ctx, person, noodles, false)
+	refused(t, err, "not prepared", "this store's minimum is "+moneyText(kzt(2000)), "more is needed")
+	var r *Refusal
+	if !errors.As(err, &r) || strings.Contains(r.Advice, "try later") || e.p.Preparer.Quotes.Len() != 0 {
+		t.Fatalf("%+v, %d codes", r, e.p.Preparer.Quotes.Len())
 	}
 }
 
