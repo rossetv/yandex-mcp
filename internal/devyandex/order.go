@@ -21,7 +21,8 @@ type order struct {
 	place           *place
 	cart            map[string]any // as it was when ordered
 	items           []*item
-	total           int // what the person pays
+	quantities      []int // of each of items
+	total           int   // what the person pays
 	created, listed time.Time
 	hidden          bool // never listed as awaiting payment
 	steps           []step
@@ -204,6 +205,7 @@ func (s *Server) createOrder(c *call) (int, any) {
 	made.cart["decimal_total"] = money(o.cost)
 	for _, l := range k.lines {
 		made.items = append(made.items, l.item)
+		made.quantities = append(made.quantities, l.quantity)
 	}
 	if s.payment.Script == PaidAtOnce {
 		made.over = "done"

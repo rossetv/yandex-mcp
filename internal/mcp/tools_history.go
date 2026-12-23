@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -25,12 +26,14 @@ const (
 func registerHistory(r *registry) {
 	readTool(r, "order_history",
 		"List the person's recent Yandex Eats orders, newest first: store, date, status in Yandex Eats' words, total and the names of what was in it "+
-			"(no quantities). When older orders remain it gives next_cursor; pass that as cursor for them. For an order on its way it adds the live "+
+			"(no quantities; different_items counts the kinds of thing, not how many of each). Before ordering the same again, read the order "+
+			"with track_order and its order_number, which gives its lines. When older orders remain it gives next_cursor; pass that as cursor for them. For an order on its way it adds the live "+
 			"status, expected arrival and a link to follow it. The list can be thin or late: an order missing from it is NOT proof that nothing was ordered.",
 		orderHistory)
 	readTool(r, "track_order",
 		"Check orders' live status in Yandex Eats' words, expected arrival, store, total and a link that opens each in Yandex Eats. "+
-			"Give an order_number from order_history, or leave it out for every order on its way.",
+			"Give an order_number from order_history, or leave it out for every order on its way. With a number it also gives that order's lines, "+
+			"for a past order too.",
 		trackOrder)
 }
 
@@ -41,24 +44,33 @@ type historyIn struct {
 
 // orderText is what Yandex Eats wrote about an order.
 type orderText struct {
-	Store   string   `json:"store_name,omitempty"`
-	Status  string   `json:"status,omitempty"`
-	Placed  string   `json:"placed,omitempty"`
-	Arrival string   `json:"expected_arrival,omitempty"`
-	Words   string   `json:"arrival_note,omitempty"`
-	Items   []string `json:"items,omitempty"`
-	Rows    []string `json:"details,omitempty"` // the sums and the like, of one order's details
+	Store   string      `json:"store_name,omitempty"`
+	Status  string      `json:"status,omitempty"`
+	Placed  string      `json:"placed,omitempty"`
+	Arrival string      `json:"expected_arrival,omitempty"`
+	Words   string      `json:"arrival_note,omitempty"`
+	Items   []string    `json:"items,omitempty"`
+	Lines   []orderLine `json:"lines,omitempty"`   // of one order's details
+	Rows    []string    `json:"details,omitempty"` // the sums and the like, of one order's details
+}
+
+// orderLine is one line of an order, in Yandex Eats' words; what it does not give is left out.
+type orderLine struct {
+	Name        string `json:"name"`
+	Amount      string `json:"amount,omitempty"`
+	Price       string `json:"price,omitempty"`
+	Replacement bool   `json:"replacement,omitempty"`
 }
 
 type orderView struct {
-	Number    string    `json:"order_number"`
-	Store     string    `json:"store,omitempty"` // what search_items and update_basket take as store
-	OnItsWay  bool      `json:"on_its_way"`
-	Total     *Money    `json:"total,omitempty"`
-	ItemCount int       `json:"item_count,omitempty"`
-	Link      string    `json:"open_in_yandex,omitempty"`
-	Problem   string    `json:"problem,omitempty"` // what is missing from this order
-	Untrusted orderText `json:"untrusted"`
+	Number         string    `json:"order_number"`
+	Store          string    `json:"store,omitempty"` // what search_items and update_basket take as store
+	OnItsWay       bool      `json:"on_its_way"`
+	Total          *Money    `json:"total,omitempty"`
+	DifferentItems int       `json:"different_items,omitempty"`
+	Link           string    `json:"open_in_yandex,omitempty"`
+	Problem        string    `json:"problem,omitempty"` // what is missing from this order
+	Untrusted      orderText `json:"untrusted"`
 }
 
 type historyOut struct {
@@ -82,7 +94,7 @@ func orderLink(host, number string) string {
 }
 
 func historyView(host string, o yandex.Order) orderView {
-	v := orderView{Number: shortened(o.Number), OnItsWay: o.OnItsWay, ItemCount: o.ItemCount,
+	v := orderView{Number: shortened(o.Number), OnItsWay: o.OnItsWay, DifferentItems: o.ItemCount,
 		Untrusted: orderText{Store: shortened(o.StoreName), Status: shortened(o.Status), Placed: shortened(o.Date)}}
 	for _, name := range o.Items {
 		v.Untrusted.Items = append(v.Untrusted.Items, shortened(name))
@@ -255,7 +267,7 @@ func orderHistory(ctx context.Context, c *Call, in historyIn) (any, string, erro
 	if len(out.Orders) == 0 {
 		return out, "No orders are listed. " + thinList + older, nil
 	}
-	return out, fmt.Sprintf("%d order(s), newest first. The list names what was in an order but gives no quantities.", len(out.Orders)) +
+	return out, fmt.Sprintf("%d order(s), newest first. The list names what was in an order but gives no quantities: track_order with a number gives its lines.", len(out.Orders)) +
 		older + countNote(out.Orders), nil
 }
 
@@ -306,11 +318,21 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 	if len(out.Orders) == 0 {
 		return out, "No order shows as on its way in Yandex Eats' list. " + thinList, nil
 	}
-	return out, fmt.Sprintf("%d order(s). The status is in Yandex Eats' words.", len(out.Orders)) + countNote(out.Orders), nil
+	said := fmt.Sprintf("%d order(s). The status is in Yandex Eats' words.", len(out.Orders))
+	if o := out.Orders[0].Untrusted; len(o.Lines)+len(o.Rows) > 0 {
+		said += linesSaid
+	}
+	return out, said + countNote(out.Orders), nil
 }
 
-// oneOrder gives what Yandex Eats tells of one order: from its list, its tracking, and, for one that neither
-// has, its details.
+const (
+	linesSaid = " Its lines are under untrusted (lines, or details), with amount and price where Yandex Eats gives them: " +
+		"where a line does not say how many, ask the person. The details do not give the choices made inside a dish, so before " +
+		"ordering the same again ask which choices they had, and do not guess."
+	noLines = "Its lines could not be read; try track_order again later."
+)
+
+// oneOrder gives what Yandex Eats tells of one order: from its list, its tracking and its details.
 func oneOrder(ctx context.Context, c *Call, token, number string, newest []yandex.Order) (orderView, error) {
 	v := orderView{Number: number, Link: orderLink(c.d.Host, number)}
 	i := slices.IndexFunc(newest, func(o yandex.Order) bool { return o.Number == number })
@@ -323,28 +345,40 @@ func oneOrder(ctx context.Context, c *Call, token, number string, newest []yande
 	switch {
 	case err == nil:
 		v.live(c.d.Host, t)
-		return v, nil
 	case !untracked(err):
 		return v, err
 	case i >= 0:
 		v.OnItsWay = false
-		return v, nil
 	}
+	// An order the list or the tracking has told of stands without its details.
+	known := err == nil || i >= 0
 	d, err := client.OrderDetails(ctx, token, number)
 	switch {
+	case err == nil:
+	case signInRefused(err):
+		return v, err
+	case known:
+		v.note(noLines)
+		return v, nil
 	case untracked(err):
 		return v, refuse("Yandex Eats shows no order with that number for this account.")
-	case err != nil:
+	default:
 		return v, err
 	}
-	v.Untrusted.Placed = shortened(d.Date)
+	v.Untrusted.Placed = cmp.Or(v.Untrusted.Placed, shortened(d.Date))
 	for _, it := range d.Items {
-		v.Untrusted.Items = append(v.Untrusted.Items, shortened(strings.Join(
-			slices.DeleteFunc([]string{it.Name, it.Amount, it.Price}, func(s string) bool { return s == "" }), ", ")))
+		v.Untrusted.Lines = append(v.Untrusted.Lines, orderLine{Name: shortened(it.Name), Amount: shortened(it.Amount),
+			Price: shortened(it.Price), Replacement: it.Replacement})
+	}
+	// The lines say all the list's names do, and more.
+	if len(d.Items) > 0 {
+		v.Untrusted.Items = nil
 	}
 	for _, row := range d.Lines {
 		v.Untrusted.Rows = append(v.Untrusted.Rows, shortened(row))
 	}
-	v.note("Yandex Eats is not tracking it, so it is not on its way; its status is not in the newest orders.")
+	if !known {
+		v.note("Yandex Eats is not tracking it, so it is not on its way; its status is not in the newest orders.")
+	}
 	return v, nil
 }

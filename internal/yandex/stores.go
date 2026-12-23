@@ -69,6 +69,21 @@ type seenItem struct {
 	own  bool // shown by the store's own search
 }
 
+// storeZones are the time zones of the countries, by host. None of them moves its clocks.
+var storeZones = map[string]*time.Location{
+	"eda.yandex.kz":   time.FixedZone("Asia/Almaty", 5*60*60),
+	"eda.yandex.ru":   time.FixedZone("Europe/Moscow", 3*60*60),
+	"eda.yandex.by":   time.FixedZone("Europe/Minsk", 3*60*60),
+	"eda.yandex.kg":   time.FixedZone("Asia/Bishkek", 6*60*60),
+	"eda.yandex.uz":   time.FixedZone("Asia/Tashkent", 5*60*60),
+	"eats.yandex.com": time.FixedZone("Asia/Yerevan", 4*60*60),
+	// The made-up Yandex's, which dates in Almaty's time.
+	"eda.yandex.invalid": time.FixedZone("Asia/Almaty", 5*60*60),
+}
+
+// StoreZone is the time zone of the stores at host, nil where it is not known.
+func StoreZone(host string) *time.Location { return storeZones[host] }
+
 func (c *Client) rememberKind(slug string, k Kind) {
 	c.stores.mu.Lock()
 	defer c.stores.mu.Unlock()

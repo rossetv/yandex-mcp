@@ -1,8 +1,10 @@
 package devyandex
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -27,7 +29,7 @@ func pastOrders(places []*place) []*order {
 		}
 		out = append(out, &order{
 			nr: "2612" + time.Date(2026, 12, 1+i, 0, 0, 0, 0, time.UTC).Format("02") + "-00000001", owner: owner, place: p,
-			items: p.items[:2],
+			items: p.items[:2], quantities: []int{2, 1},
 			total: 3000 + 100*i, created: time.Date(2026, 12, 1+i, 18, 46, 0, 0, time.UTC), over: "delivered",
 		})
 	}
@@ -136,16 +138,20 @@ func (s *Server) orderDetails(c *call) (int, any) {
 		return http.StatusNotFound, map[string]any{"code": 404, "err": "Order not found"}
 	}
 	products := []any{}
-	for _, it := range o.items {
+	for i, it := range o.items {
+		amount := it.size
+		if n := o.quantities[i]; n > 1 {
+			amount = strings.TrimSuffix(fmt.Sprintf("%d × %s", n, it.size), " × ")
+		}
 		products = append(products, map[string]any{"payload": map[string]any{"product": map[string]any{
-			"name": it.name, "actual_measurement": map[string]any{"value": it.size},
+			"name": it.name, "actual_measurement": map[string]any{"value": amount},
 			"price": map[string]any{"actual_price": map[string]any{"price_value": it.now()}},
 		}}})
 	}
 	return http.StatusOK, map[string]any{
 		"order": map[string]any{
 			"order_nr": o.nr, "currency": currency(),
-			"header":       map[string]any{"created_at": o.created.Format(time.RFC3339), "receipts": []any{}},
+			"header":       map[string]any{"created_at": o.created.In(storeZone).Format(time.RFC3339), "receipts": []any{}},
 			"main_section": map[string]any{"type": "tracking", "payload": map[string]any{"tracked_order": trackedOrder(o)}},
 			"sections": []any{
 				map[string]any{"type": "products", "payload": map[string]any{

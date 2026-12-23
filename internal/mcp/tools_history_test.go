@@ -89,3 +89,22 @@ func TestTrackOrderByNumberTellsADeliveredOrderAndNothingIsOnItsWay(t *testing.T
 		t.Errorf("a number that is none was taken: %s", got.said)
 	}
 }
+
+func TestTrackOrderByNumberGivesAPastOrdersLinesWithHowMany(t *testing.T) {
+	t.Parallel()
+	r := newShopRig(t)
+	all, _ := ask[historyOut](t, r, "order_history", `{"limit":20}`)
+	past := all.Orders[0]
+	if past.DifferentItems != 2 {
+		t.Fatalf("%+v", past)
+	}
+	out, got := ask[trackOut](t, r, "track_order", `{"order_number":"`+past.Number+`"}`)
+	o := out.Orders[0]
+	lines := o.Untrusted.Lines
+	if len(lines) != 2 || lines[0].Name == "" || !strings.HasPrefix(lines[0].Amount, "2 × ") || lines[0].Price == "" ||
+		strings.HasPrefix(lines[1].Amount, "2 × ") || len(o.Untrusted.Items) != 0 || o.Untrusted.Placed != past.Untrusted.Placed {
+		t.Errorf("%+v", o)
+	}
+	wantAll(t, got.said, "choices", "ask")
+	wantUnmarked(t, got, lines[0].Name)
+}

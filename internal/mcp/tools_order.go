@@ -180,7 +180,7 @@ func quoteAnswer(host string, q order.Quote) (any, string, error) {
 	bill.Total, bill.Link, bill.CheaperWith = &total, "", nil
 
 	out := prepareOut{
-		Code: q.Code, Expires: q.Expires.UTC().Format(time.RFC3339), Store: q.Store, Total: total,
+		Code: q.Code, Expires: inStoreTime(host, q.Expires).Format(time.RFC3339), Store: q.Store, Total: total,
 		Speed: q.Offer.Speed, Bill: bill, Earlier: q.Earlier,
 		Next: "Show the person every line with its choices and quantity, every charge, the delivery time, the store, the total and the " +
 			"acknowledgements. Then ask, and place_order only if they say yes to that store and total. " +
@@ -248,8 +248,16 @@ type resultText struct {
 
 const startedLayout = "2006-01-02 15:04 UTC-07:00"
 
+// inStoreTime is at as the clocks at the stores of host show it, and in UTC where their zone is not known.
+func inStoreTime(host string, at time.Time) time.Time {
+	if zone := yandex.StoreZone(host); zone != nil {
+		return at.In(zone)
+	}
+	return at.UTC()
+}
+
 // resultAnswer words an outcome as the order package gives it: none is softened into another.
-func resultAnswer(res order.Result) (orderOut, string, error) {
+func resultAnswer(host string, res order.Result) (orderOut, string, error) {
 	out := orderOut{Status: res.Status, Store: shortened(res.Store), Notes: res.Notes,
 		Untrusted: resultText{Store: shortened(res.StoreName), Reason: shortened(res.Reason)}}
 	which := ""
@@ -269,7 +277,7 @@ func resultAnswer(res order.Result) (orderOut, string, error) {
 		sum += " at store " + res.Store
 	}
 	if !res.Started.IsZero() {
-		out.Started = res.Started.Format(startedLayout)
+		out.Started = inStoreTime(host, res.Started).Format(startedLayout)
 	}
 	var said string
 	switch res.Status {
@@ -325,7 +333,7 @@ func placeOrder(ctx context.Context, c *Call, in placeIn) (any, string, error) {
 		return nil, "", lostRecord(callRefusal(c, err), c.d.Site,
 			"This call ordered nothing, but an earlier order, perhaps with this same code, "+lookFirst)
 	}
-	return resultAnswer(res)
+	return resultAnswer(c.d.Host, res)
 }
 
 func checkPayment(ctx context.Context, c *Call, _ struct{}) (any, string, error) {
@@ -333,7 +341,7 @@ func checkPayment(ctx context.Context, c *Call, _ struct{}) (any, string, error)
 	if err != nil {
 		return nil, "", lostRecord(err, c.d.Site, "Nothing was looked at, but an order "+lookFirst)
 	}
-	out, said, err := resultAnswer(res)
+	out, said, err := resultAnswer(c.d.Host, res)
 	if !res.JustSettled && (res.Status == order.StatusPlaced || res.Status == order.StatusNotOrdered) {
 		said += " This is the last one on record: a later place_order may have sent nothing, so it may not be the one just asked about."
 	}
@@ -374,7 +382,7 @@ func resolveOrder(ctx context.Context, c *Call, in resolveIn) (any, string, erro
 	if err != nil {
 		return nil, "", lostRecord(orderRefusal(err, c.d.Site), c.d.Site, "This call recorded nothing, and the order "+lookFirst)
 	}
-	out, said, err := resultAnswer(res)
+	out, said, err := resultAnswer(c.d.Host, res)
 	return out, said + " Nothing was ordered or paid by this call." + signInGone(ctx, c), err
 }
 

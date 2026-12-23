@@ -449,7 +449,7 @@ func TestASignInThatEndedIsToldAsLinkAgainAtPrepareAndPlace(t *testing.T) {
 // The arrival and the link are track_order's to give, so a placed answer sends Claude there.
 func TestAPlacedOrderSaysWhereItsArrivalAndLinkAreFound(t *testing.T) {
 	t.Parallel()
-	_, said, err := resultAnswer(order.Result{Status: order.StatusPlaced, Store: grocer, OrderNr: "111111-222222"})
+	_, said, err := resultAnswer("yandex.example.com", order.Result{Status: order.StatusPlaced, Store: grocer, OrderNr: "111111-222222"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +524,7 @@ func TestCheckPaymentDatesTheOrderItTellsOfAndCallsASettledOneTheLastOnRecord(t 
 
 func TestAnOrderBeingGivenUpIsNotToBeApprovedAndGivesNoLink(t *testing.T) {
 	t.Parallel()
-	out, said, err := resultAnswer(order.Result{Status: order.StatusWaiting, Store: grocer, GivingUp: true,
+	out, said, err := resultAnswer("yandex.example.com", order.Result{Status: order.StatusWaiting, Store: grocer, GivingUp: true,
 		VerifyURL: "https://bank.example.com/verify"})
 	if err != nil {
 		t.Fatal(err)
@@ -607,4 +607,38 @@ func TestWhatAStoreWroteOfARefusedBasketIsMarkedUntrusted(t *testing.T) {
 	}
 	wantAll(t, got.said, "item 1003", "cannot be had", "untrusted part")
 	wantUnmarked(t, got, choice)
+}
+
+func TestAnOrderOnItsWayIsToldWithItsLinesAndWithoutThemWhenTheyCannotBeRead(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.fill(t, ann)
+	placed := decode[orderOut](t, r.place(t, ann, r.prepare(t, ann, grocer)))
+	args := `{"order_number":"` + placed.OrderNumber + `"}`
+	o := decode[trackOut](t, r.tool(t, ann, "track_order", args)).Orders[0]
+	if !o.OnItsWay || len(o.Untrusted.Lines) != 1 || !strings.HasPrefix(o.Untrusted.Lines[0].Amount, "10 × ") {
+		t.Errorf("%+v", o)
+	}
+	r.yandex.FailNext("/eats/v1/orders-info/v1/desktop/order-details", http.StatusInternalServerError)
+	got := r.tool(t, ann, "track_order", args)
+	o = decode[trackOut](t, got).Orders[0]
+	if got.isError || !o.OnItsWay || o.Untrusted.Status == "" || len(o.Untrusted.Lines) != 0 || !strings.Contains(o.Problem, "lines could not be read") {
+		t.Errorf("%s %+v", got.said, o)
+	}
+}
+
+func TestTheTimesOfAnOrderAreGivenInTheStoresOwnZone(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 1, 17, 23, 0, 0, time.UTC)
+	out, said, err := resultAnswer("eda.yandex.kz", order.Result{Status: order.StatusPlaced, Store: grocer, Started: at})
+	if err != nil || out.Started != "2026-12-01 22:23 UTC+05:00" || !strings.Contains(said, out.Started) {
+		t.Errorf("started %q, %v: %s", out.Started, err, said)
+	}
+	quote := order.Quote{Code: "c", Store: grocer, Expires: at, Total: yandex.Money{Currency: "KZT"}}
+	quote.Offer.ServiceFee, quote.Offer.Delivery, quote.Offer.Hold = quote.Total, quote.Total, quote.Total
+	quote.Bill.Slug = grocer
+	ready, said, err := quoteAnswer("eda.yandex.kz", quote)
+	if p, ok := ready.(prepareOut); err != nil || !ok || p.Expires != "2026-12-01T22:23:00+05:00" || !strings.Contains(said, p.Expires) {
+		t.Errorf("%+v, %v: %s", ready, err, said)
+	}
 }

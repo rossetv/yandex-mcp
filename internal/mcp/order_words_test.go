@@ -13,7 +13,7 @@ import (
 func TestAWaitingAnswerNamesTheBankOnlyOnceItAsked(t *testing.T) {
 	t.Parallel()
 	for asked, want := range map[bool]string{true: "WAITING FOR THE BANK", false: "still taking the payment"} {
-		_, said, err := resultAnswer(order.Result{Status: order.StatusWaiting, Store: grocer, BankAsked: asked})
+		_, said, err := resultAnswer("yandex.example.com", order.Result{Status: order.StatusWaiting, Store: grocer, BankAsked: asked})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -27,7 +27,7 @@ func TestAWaitingAnswerNamesTheBankOnlyOnceItAsked(t *testing.T) {
 func TestAPlacedOrderIsSaidPaidOnlyWhereItWasReadSo(t *testing.T) {
 	t.Parallel()
 	for paid, want := range map[bool]string{true: "is PLACED and paid.", false: "is PLACED."} {
-		_, said, err := resultAnswer(order.Result{Status: order.StatusPlaced, Store: grocer, Paid: paid})
+		_, said, err := resultAnswer("yandex.example.com", order.Result{Status: order.StatusPlaced, Store: grocer, Paid: paid})
 		if err != nil {
 			t.Fatal(err)
 		}
