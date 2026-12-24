@@ -74,7 +74,7 @@ func (c *Client) History(ctx context.Context, token, cursor string) ([]Order, st
 		g := w.Widgets.General
 		o := Order{Number: cleanWords(w.Number), StoreName: cleanWords(g.Name), Date: cleanWords(g.Date),
 			Status: cleanWords(g.Status.Text), Items: []string{}, ItemCount: w.Widgets.Goods.Total,
-			OnItsWay: w.Widgets.Tracking != nil || w.Widgets.Progress != nil || slices.Contains(out.Update.Numbers, w.Number)}
+			Followed: w.Widgets.Tracking != nil || w.Widgets.Progress != nil || slices.Contains(out.Update.Numbers, w.Number)}
 		// An order that is followed can have its status there alone.
 		if o.Status == "" && w.Widgets.Progress != nil {
 			o.Status = cleanWords(scalar(w.Widgets.Progress.Title))

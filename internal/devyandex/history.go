@@ -92,7 +92,11 @@ func (s *Server) orderList(c *call) (int, any) {
 			},
 			"goods": map[string]any{"items": items, "total_items_number": len(o.items)},
 		}
-		if o.active() {
+		// One that was cancelled is still followed, and then its status is there alone.
+		if o.active() || o.over == "cancelled" {
+			if o.over == "cancelled" {
+				widgets["general"].(map[string]any)["status"] = map[string]any{"text": ""}
+			}
 			widgets["progress_bar_tracking"] = map[string]any{"title": text, "deeplink": "eda.yandex://tracking_order_nr_" + o.nr}
 		}
 		orders, cursor = append(orders, map[string]any{"order_nr": o.nr, "widgets": widgets}), o.nr

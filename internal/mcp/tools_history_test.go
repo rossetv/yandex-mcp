@@ -206,3 +206,24 @@ func TestAnEmptyHistoryIsToldAsYandexListingNoOrdersForTheAccount(t *testing.T) 
 	_, got := ask[historyOut](t, r, "order_history", `{}`)
 	wantAll(t, got.said, "Yandex Eats lists no orders for this account.", thinList)
 }
+
+func TestACancelledOrderThatIsStillFollowedIsNotOnItsWay(t *testing.T) {
+	t.Parallel()
+	r := orderRig(t)
+	r.fill(t, ann)
+	placed := decode[orderOut](t, r.place(t, ann, r.prepare(t, ann, grocer)))
+	r.yandex.CancelLastOrder()
+	all, _ := ask[historyOut](t, r, "order_history", `{}`)
+	if o := all.Orders[0]; o.Number != placed.OrderNumber || o.OnItsWay || o.Untrusted.Status != "Cancelled" {
+		t.Errorf("listed as %+v", o)
+	}
+	live, got := ask[trackOut](t, r, "track_order", `{}`)
+	if len(live.Orders) != 0 {
+		t.Errorf("tracked: %+v", live.Orders)
+	}
+	wantAll(t, got.said, "No order shows as on its way", "1 order(s) just ended")
+	one, _ := ask[trackOut](t, r, "track_order", `{"order_number":"`+placed.OrderNumber+`"}`)
+	if len(one.Orders) != 1 || one.Orders[0].OnItsWay || one.Orders[0].Untrusted.Status != "Cancelled" {
+		t.Errorf("by its number: %+v", one.Orders)
+	}
+}

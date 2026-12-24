@@ -248,7 +248,8 @@ type Order struct {
 	Total     *Money   `json:"total,omitempty"` // nil when Yandex's list gives no readable amount
 	Items     []string `json:"items"`           // titles only
 	ItemCount int      `json:"item_count"`
-	OnItsWay  bool     `json:"on_its_way"`
+	// Followed says Yandex shows the order's progress, which it still does for a while of one just cancelled.
+	Followed bool `json:"followed"`
 }
 
 // Tracking is the live state of an order on its way.

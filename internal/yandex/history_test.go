@@ -31,7 +31,7 @@ func TestHistoryIsReadPageByPage(t *testing.T) {
 	}
 	want := []Order{
 		{Number: madeUpOrderNr, StoreName: "Made-up Shop", Date: "1 January 12:00", Status: "Paid",
-			Total: &Money{Amount: 400000, Currency: "KZT"}, Items: []string{"Milk", "Bag"}, ItemCount: 3, OnItsWay: true},
+			Total: &Money{Amount: 400000, Currency: "KZT"}, Items: []string{"Milk", "Bag"}, ItemCount: 3, Followed: true},
 		{Number: "000000-00000002", StoreName: "Other", Status: "Delivered", Items: []string{}},
 	}
 	if !reflect.DeepEqual(orders, want) {
@@ -102,7 +102,7 @@ func TestAnOrderWithItsCurrencyAsAnObjectAndItsStatusInTheProgressIsListed(t *te
 		"progress_bar_tracking":{"title":"Order canceled","progress_bar":{}}}}],"pagination_settings":{"cursor":"","has_more":false}}`
 	orders, _, err := testClient(t, answer(200, body)).History(context.Background(), offerToken, "")
 	want := []Order{{Number: madeUpOrderNr, StoreName: "Made-up Shop", Status: "Order canceled",
-		Total: &Money{Amount: 300000, Currency: "KZT"}, Items: []string{}, OnItsWay: true}}
+		Total: &Money{Amount: 300000, Currency: "KZT"}, Items: []string{}, Followed: true}}
 	if err != nil || !reflect.DeepEqual(orders, want) {
 		t.Errorf("%+v, %v", orders, err)
 	}
