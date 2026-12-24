@@ -2,7 +2,7 @@
 
 Claude can place the order and pay with a card saved in Yandex Eats. **This spends real money**, so it starts off.
 
-<p align="center"><img src="ordering.svg" alt="Three switches must be on. Claude prepares the bill, you say yes to the store and total, and Claude orders once. If your bank asks, Claude waits while you approve in your banking app. An order is placed and paid, not ordered, or unclear; an unclear one puts the store on hold until you check." width="830"></p>
+<p align="center"><img src="ordering.svg" alt="Three switches must be on. Claude prepares the bill, you say yes to the store and total, and Claude orders once. If your bank asks, you open the link Claude gives, then approve in your banking app, while Claude waits. An order is placed and paid, not ordered, or unclear; an unclear one puts the store on hold until you check." width="830"></p>
 
 ## Turn it on
 
@@ -21,7 +21,12 @@ In Claude Desktop, instead add `"env": { "YANDEX_MCP_ORDERING": "on" }` to [its 
 
 ## When your bank asks
 
-If Yandex Eats gives a link to the bank's page, Claude passes it on. Open it, leave it open, and approve there or in your banking app; Claude waits. The prompt may not come until that page is open.
+Claude gives you a link to the bank's page, if there is one, and waits.
+
+1. Open the link, and leave it open.
+2. The page sends you to your banking app, which only then asks you to approve.
+
+That is how it went with one bank. Another may ask on the page itself. With no link, approve in your banking app if it asks.
 
 - While the order waits, Claude can order nothing else for you, at any store.
 - Don't open Yandex Eats' own checkout meanwhile: that could cancel the order.
