@@ -93,7 +93,7 @@ func TestADeclinedPaymentIsGivenUpOnceAndSaidNotOrdered(t *testing.T) {
 	}
 }
 
-func TestAPaymentNobodyApprovesGivesTheBanksLinkAsAFallbackThenIsGivenUp(t *testing.T) {
+func TestAPaymentNobodyApprovesGivesTheBanksLinkAtOnceThenIsGivenUp(t *testing.T) {
 	t.Parallel()
 	var logged lockedLog
 	fake := devyandex.New()
@@ -104,7 +104,7 @@ func TestAPaymentNobodyApprovesGivesTheBanksLinkAsAFallbackThenIsGivenUp(t *test
 	link, _ := waiting["verification_link"].(string)
 	notes := fmt.Sprint(waiting["notes"])
 	if waiting["status"] != "waiting_for_bank" || !strings.Contains(notes, "banking app") ||
-		!strings.Contains(notes, "If no prompt has come after about a minute, offer the verification link") {
+		!strings.Contains(notes, "Give them the verification link now") {
 		t.Errorf("%v", waiting)
 	}
 	r.ahead.Add(int64(16 * time.Minute))

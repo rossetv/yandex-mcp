@@ -167,6 +167,8 @@ func (p *Placer) byNumber(ctx context.Context, account string, a accounts.Attemp
 				"resolve_order with person_checked_app: ordered if the order goes ahead, not_ordered if it does not."}
 	}
 	switch {
+	case pay.MaybeCharged:
+		return accounts.AttemptFailed, cancelledCharged, nil
 	case charged && status == "delivered":
 		return accounts.AttemptPlaced, shownDelivered, nil
 	case cancelSent && status == "cancelled", charged && !ordered && checked:

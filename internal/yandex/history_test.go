@@ -69,7 +69,7 @@ func TestAnOrdersDetailsAreReadFromTheHistory(t *testing.T) {
 	d, err := testClient(t, answer(200, body)).OrderDetails(context.Background(), offerToken, madeUpOrderNr)
 	want := OrderDetail{Number: madeUpOrderNr, Date: "1 January",
 		Items: []OrderedItem{{Name: "Milk", Amount: "1 l", Price: "500 KZT"}, {Name: "Other milk", Replacement: true}},
-		Lines: []string{"Delivery: 500 KZT", "Paid by card"}}
+		Lines: []string{"Delivery: 500 KZT"}}
 	if err != nil || !reflect.DeepEqual(d, want) {
 		t.Errorf("%+v, %v", d, err)
 	}
@@ -92,5 +92,51 @@ func TestARunningOrderInTheHistoryIsTracked(t *testing.T) {
 	}
 	if _, err := testClient(t, answer(200, `{}`)).Track(context.Background(), offerToken, madeUpOrderNr); !errors.Is(err, ErrNotTracked) {
 		t.Errorf("an order not followed: %v", err)
+	}
+}
+
+func TestAnOrderWithItsCurrencyAsAnObjectAndItsStatusInTheProgressIsListed(t *testing.T) {
+	t.Parallel()
+	body := `{"orders":[{"order_nr":"` + madeUpOrderNr + `","widgets":{"general":{"name":"Made-up Shop","cost_value":"3000",
+		"currency":{"code":"KZT","sign":"₸","template":"$VALUE$","text":"tenge"},"status":{"text":""}},
+		"progress_bar_tracking":{"title":"Order canceled","progress_bar":{}}}}],"pagination_settings":{"cursor":"","has_more":false}}`
+	orders, _, err := testClient(t, answer(200, body)).History(context.Background(), offerToken, "")
+	want := []Order{{Number: madeUpOrderNr, StoreName: "Made-up Shop", Status: "Order canceled",
+		Total: &Money{Amount: 300000, Currency: "KZT"}, Items: []string{}, OnItsWay: true}}
+	if err != nil || !reflect.DeepEqual(orders, want) {
+		t.Errorf("%+v, %v", orders, err)
+	}
+}
+
+func TestDetailsNestedInPartsAreReadWithoutTheDeliveryAddress(t *testing.T) {
+	t.Parallel()
+	body := `{"order":{"order_nr":"` + madeUpOrderNr + `","currency":{"code":"KZT"},"header":{"created_at":"1 January"},"sections":[
+		{"type":"rows","payload":{"title":"Address","rows":[
+			{"type":"one_side_row","payload":{"text":{"type":"title","payload":{"title":{"value":"Example Street 1"},"subtitle":{"value":"Entrance 2"}}}}},
+			{"type":"two_side_row","payload":{"left_part":{"type":"title_with_headtitle","payload":{"title":{"value":"Made-up Shop"},"headtitle":{"value":"From"}}},
+				"right_part":{"text":{"type":"text_button","payload":{"text":{"value":"Open"}}}}}}]}},
+		{"type":"products","payload":{"blocks":[{"type":"products_rows","payload":{"rows":[{"type":"product","payload":{"product":{"name":{"value":"Milk"},
+			"actual_measurement":{"value":"2 pcs"},"price":{"actual_price":{"price_value":"1000"}}},"replacement_products":[]}}]}}]}},
+		{"type":"rows","payload":{"rows":[{"type":"two_side_row","payload":{"left_part":{"type":"title","payload":{"value":"Service fee"}},
+			"right_part":{"text":{"type":"price","payload":{"actual_price":{"price_value":"200"},"original_price":{"price_value":"300"}}}}}}]}}]}}`
+	d, err := testClient(t, answer(200, body)).OrderDetails(context.Background(), offerToken, madeUpOrderNr)
+	want := OrderDetail{Number: madeUpOrderNr, Date: "1 January", Items: []OrderedItem{{Name: "Milk", Amount: "2 pcs", Price: "1000 KZT"}},
+		Lines: []string{"Service fee: 200 KZT"}}
+	if err != nil || !reflect.DeepEqual(d, want) {
+		t.Errorf("%+v, %v", d, err)
+	}
+}
+
+func TestAWrongShapeNamesItsFieldForTheLogAndNoValue(t *testing.T) {
+	t.Parallel()
+	_, _, err := testClient(t, answer(200, `{"orders":[{"order_nr":["private"]}]}`)).History(context.Background(), offerToken, "")
+	var shape *shapeError
+	if !errors.As(err, &shape) || shape.Cause() != "yandex's answer has the wrong shape at orders.0.order_nr" {
+		t.Errorf("%v, %+v", err, shape)
+	}
+	for _, field := range []string{"", "a b", "x\ny", "имя"} {
+		if got := (&shapeError{field: field}).Cause(); got != "yandex's answer has the wrong shape" {
+			t.Errorf("%q gives %q", field, got)
+		}
 	}
 }

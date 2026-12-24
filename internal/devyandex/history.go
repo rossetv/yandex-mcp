@@ -87,13 +87,13 @@ func (s *Server) orderList(c *call) (int, any) {
 		}
 		widgets := map[string]any{
 			"general": map[string]any{
-				"name": o.place.name, "date": o.created.In(storeZone).Format("2 January 15:04"), "cost_value": money(o.total), "currency": "KZT",
+				"name": o.place.name, "date": o.created.In(storeZone).Format("2 January 15:04"), "cost_value": money(o.total), "currency": currency(),
 				"status": map[string]any{"text": text}, "deeplink": "eda.yandex://order_nr_" + o.nr,
 			},
 			"goods": map[string]any{"items": items, "total_items_number": len(o.items)},
 		}
 		if o.active() {
-			widgets["tracking"] = map[string]any{"title": text, "subtitle": "", "deeplink": "eda.yandex://tracking_order_nr_" + o.nr}
+			widgets["progress_bar_tracking"] = map[string]any{"title": text, "deeplink": "eda.yandex://tracking_order_nr_" + o.nr}
 		}
 		orders, cursor = append(orders, map[string]any{"order_nr": o.nr, "widgets": widgets}), o.nr
 	}
@@ -149,7 +149,7 @@ func (s *Server) orderDetails(c *call) (int, any) {
 			amount = strings.TrimSuffix(fmt.Sprintf("%d × %s", n, it.size), " × ")
 		}
 		products = append(products, map[string]any{"payload": map[string]any{"product": map[string]any{
-			"name": it.name, "actual_measurement": map[string]any{"value": amount},
+			"name": map[string]any{"value": it.name}, "actual_measurement": map[string]any{"value": amount},
 			"price": map[string]any{"actual_price": map[string]any{"price_value": it.now()}},
 		}}})
 	}
@@ -159,13 +159,26 @@ func (s *Server) orderDetails(c *call) (int, any) {
 			"header":       map[string]any{"created_at": o.created.In(storeZone).Format(time.RFC3339), "receipts": []any{}},
 			"main_section": map[string]any{"type": "tracking", "payload": map[string]any{"tracked_order": trackedOrder(o)}},
 			"sections": []any{
+				map[string]any{"type": "rows", "payload": map[string]any{"title": "Address", "rows": []any{
+					map[string]any{"type": "one_side_row", "payload": map[string]any{"text": map[string]any{"type": "title", "payload": map[string]any{
+						"title": map[string]any{"value": "Example Street 1"}, "subtitle": map[string]any{"value": "Entrance 2"},
+					}}}},
+					map[string]any{"type": "two_side_row", "payload": map[string]any{
+						"left_part": map[string]any{"type": "title_with_headtitle", "payload": map[string]any{"title": map[string]any{"value": o.place.name}}},
+						"right_part": map[string]any{"text": map[string]any{"type": "text_button", "payload": map[string]any{
+							"text": map[string]any{"value": "Open"},
+						}}},
+					}},
+				}}},
 				map[string]any{"type": "products", "payload": map[string]any{
 					"blocks": []any{map[string]any{"payload": map[string]any{"rows": products}}},
 				}},
 				map[string]any{"type": "rows", "payload": map[string]any{"title": o.place.name, "rows": []any{
 					map[string]any{"type": "two_side_row", "payload": map[string]any{
-						"left_part":  map[string]any{"value": "Total"},
-						"right_part": map[string]any{"text": map[string]any{"price_value": o.total}},
+						"left_part": map[string]any{"type": "title", "payload": map[string]any{"value": "Total"}},
+						"right_part": map[string]any{"text": map[string]any{"type": "price", "payload": map[string]any{
+							"actual_price": map[string]any{"price_value": money(o.total)},
+						}}},
 					}},
 				}}},
 			},

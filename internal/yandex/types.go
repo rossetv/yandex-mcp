@@ -234,6 +234,9 @@ type Payment struct {
 	State     PaymentState `json:"state"`
 	VerifyURL string       `json:"verify_url,omitempty"` // the bank's page
 	Words     string       `json:"words,omitempty"`      // Yandex's own words
+	// MaybeCharged is set on a cancelled order whose payment was over: Yandex says the same of one that was
+	// paid and one that never was.
+	MaybeCharged bool `json:"maybe_charged,omitempty"`
 }
 
 // Order is one order of the history list.

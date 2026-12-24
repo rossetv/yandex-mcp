@@ -71,6 +71,8 @@ const (
 	// shownPaid and shownDelivered are on an order that a reading of Yandex settled as placed.
 	shownPaid      = "Yandex Eats shows it paid"
 	shownDelivered = "Yandex Eats shows it delivered"
+	// cancelledSince is on an order that was placed and that Yandex shows cancelled since.
+	cancelledSince = "Yandex Eats shows it cancelled since it was placed"
 	// Why an order went unpaid, in Attempt.Cause: empty on records that did not keep it.
 	causeRefused    = "refused"
 	causeUnapproved = "unapproved"
@@ -475,6 +477,8 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 			w.cancelSince = start
 		}
 		switch {
+		case cancelled && pay.MaybeCharged:
+			return f.settle(account, a, accounts.AttemptFailed, cancelledCharged)
 		case cancelled && a.Outcome == paidCancelled:
 			return f.settle(account, a, accounts.AttemptFailed, notPaidGiven)
 		case cancelled:
@@ -501,6 +505,9 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 		if _, err := p.Attempts.ChangeAttempt(account, a.Key, a.State, a.OrderNr, func(x *accounts.Attempt) { x.Cause = causeCancelled }); err != nil {
 			logUnrecorded(account, "why an order was not paid", err)
 			return maxPace
+		}
+		if pay.MaybeCharged {
+			return f.settle(account, a, accounts.AttemptFailed, cancelledCharged)
 		}
 		return f.settle(account, a, accounts.AttemptFailed, notPaid)
 	case !start.Before(a.Deadline):

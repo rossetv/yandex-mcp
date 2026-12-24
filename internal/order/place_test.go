@@ -806,3 +806,60 @@ func TestCheckPaymentReadsNothingWhileYandexHoldsTheLoginBack(t *testing.T) {
 	e.advance(2 * time.Minute)
 	check(2)
 }
+
+func TestAPlacedOrderCancelledSinceIsToldSoAndBlocksNothing(t *testing.T) {
+	e := newEnv(t)
+	e.dev.SetPayment(devyandex.Payment{Script: devyandex.PaidAtOnce})
+	res := e.placed(e.quoted())
+	_, _, err := e.p.Settle(person, e.only(), accounts.AttemptPlaced, "", "")
+	must(t, err)
+	still, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	if still.Status != StatusPlaced {
+		t.Fatalf("before the cancel: %+v", still)
+	}
+	e.dev.CancelLastOrder()
+	gone, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	if gone.Status != StatusCancelled || gone.OrderNr != res.OrderNr || gone.Paid || strings.Contains(strings.Join(gone.Notes, " "), "is placed") {
+		t.Fatalf("after the cancel: %+v", gone)
+	}
+	if a := e.only(); a.Outcome != cancelledSince || a.BasketPending {
+		t.Fatalf("recorded %+v", a)
+	}
+	e.add(noodles, tea, 5)
+	q, err := e.p.Prepare(ctx, person, noodles, false)
+	must(t, err)
+	if q.Earlier != "" {
+		t.Fatalf("warned of a cancelled order: %q", q.Earlier)
+	}
+}
+
+func TestPrepareItselfSeesThatTheLastOrderWasCancelled(t *testing.T) {
+	e := newEnv(t)
+	e.dev.SetPayment(devyandex.Payment{Script: devyandex.PaidAtOnce})
+	e.placed(e.quoted())
+	_, _, err := e.p.Settle(person, e.only(), accounts.AttemptPlaced, "", "")
+	must(t, err)
+	e.dev.CancelLastOrder()
+	e.add(noodles, tea, 5)
+	q, err := e.p.Prepare(ctx, person, noodles, false)
+	must(t, err)
+	if q.Earlier != "" || len(q.Bill.Lines) != 1 {
+		t.Fatalf("%+v", q)
+	}
+}
+
+func TestAPlacedOrderStaysPlacedWhereYandexCannotBeAsked(t *testing.T) {
+	e := newEnv(t)
+	e.dev.SetPayment(devyandex.Payment{Script: devyandex.PaidAtOnce})
+	nr := e.placed(e.quoted()).OrderNr
+	_, _, err := e.p.Settle(person, e.only(), accounts.AttemptPlaced, "", "")
+	must(t, err)
+	e.answer(ordersPath+"/"+nr, http.StatusInternalServerError, "")
+	res, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	if res.Status != StatusPlaced || e.only().Outcome != "" {
+		t.Fatalf("%+v", res)
+	}
+}

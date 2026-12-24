@@ -104,8 +104,9 @@ func (v visitor) order(body map[string]any) (int, string) {
 }
 
 type awaited struct {
-	Nr   string `json:"order_nr"`
-	Cart *struct {
+	Nr     string `json:"order_nr"`
+	Awaits bool   `json:"awaiting_payment"`
+	Cart   *struct {
 		ID    string `json:"id"`
 		Total string `json:"decimal_total"`
 	} `json:"cart"`
@@ -116,6 +117,10 @@ func (v visitor) awaiting() awaited {
 	var out awaited
 	if status := v.call("GET", "/api/v1/orders/awaiting-payment", "", &out); status != 200 {
 		v.t.Fatalf("awaiting = %d", status)
+	}
+	// The last order is given whatever became of it.
+	if !out.Awaits {
+		return awaited{}
 	}
 	return out
 }

@@ -1102,6 +1102,7 @@ func TestTheStoredOutcomesKeepTheirWords(t *testing.T) {
 		notPaidGiven:    "not paid, given up",
 		shownPaid:       "Yandex Eats shows it paid",
 		shownDelivered:  "Yandex Eats shows it delivered",
+		cancelledSince:  "Yandex Eats shows it cancelled since it was placed",
 		causeRefused:    "refused",
 		causeUnapproved: "unapproved",
 		causeCancelled:  "cancelled",
@@ -1259,5 +1260,25 @@ func expectedDeliveryToldUnlessGivenUp(t *testing.T, givenUp bool) {
 	told := strings.Contains(strings.Join(res.Notes, " "), "expected delivery")
 	if res.GivingUp != givenUp || told == givenUp {
 		t.Errorf("given up %v: %+v", givenUp, res)
+	}
+}
+
+// The bank was never answered and the person cancelled the order in the app: Yandex then says done.
+func TestFollowDoesNotPlaceAnOrderCancelledBeforeItWasPaid(t *testing.T) {
+	e := newFollowing(t)
+	e.keepBasket()
+	e.woke = func(n int) {
+		if n == 3 {
+			e.dev.CancelLastOrder()
+		}
+	}
+	want(t, e.settled(devyandex.Payment{Script: devyandex.NeverApproved}), accounts.AttemptFailed, cancelledCharged)
+	if e.cancels() != 0 || !e.basketKept() {
+		t.Fatalf("%d cancels, basket kept %v", e.cancels(), e.basketKept())
+	}
+	res, err := e.p.CheckPayment(ctx, person)
+	must(t, err)
+	if res.Status != StatusNotOrdered || res.Paid {
+		t.Fatalf("%+v", res)
 	}
 }
