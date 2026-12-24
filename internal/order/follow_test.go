@@ -1282,3 +1282,22 @@ func TestFollowDoesNotPlaceAnOrderCancelledBeforeItWasPaid(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 }
+
+func TestGiveUpSaysWhyWhereThePaymentReadsDoneAfterTheCancel(t *testing.T) {
+	for name, c := range map[string]struct {
+		script       devyandex.Script
+		says, reason string
+	}{
+		"refused": {devyandex.ErrorHeld, "refused the payment", "The bank declined the payment"},
+		"late":    {devyandex.NeverApproved, "not approved within 15 minutes", cancelledCharged},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newFollowing(t)
+			want(t, e.settled(devyandex.Payment{Script: c.script, Cancel: devyandex.CancelAcceptedDone}), accounts.AttemptFailed, cancelledCharged)
+			res := e.told(t)
+			if notes := strings.Join(res.Notes, " "); res.Status != StatusNotOrdered || res.Reason != c.reason || !strings.Contains(notes, c.says) || !strings.Contains(notes, cancelledCharged) {
+				t.Fatalf("%+v", res)
+			}
+		})
+	}
+}

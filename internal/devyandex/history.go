@@ -30,7 +30,7 @@ func pastOrders(places []*place) []*order {
 		out = append(out, &order{
 			nr: "2612" + time.Date(2026, 12, 1+i, 0, 0, 0, 0, time.UTC).Format("02") + "-00000001", owner: owner, place: p,
 			items: p.items[:2], quantities: []int{2, 1},
-			total: 3000 + 100*i, created: time.Date(2026, 12, 1+i, 18, 46, 0, 0, time.UTC), over: "delivered",
+			total: 3000 + 100*i, created: time.Date(2026, 12, 1+i, 18, 46, 0, 0, time.UTC), over: "delivered", hidden: true,
 		})
 	}
 	return out

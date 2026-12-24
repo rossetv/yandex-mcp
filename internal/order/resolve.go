@@ -212,7 +212,7 @@ func (p *Placer) otherLogin(a accounts.Attempt) error {
 // orders of the history passed over on the person's word.
 func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.Attempt) (others []string, err error) {
 	c := p.Preparer.Accounts.Client()
-	var waiting *yandex.AwaitingOrder
+	var last *yandex.LastOrder
 	var found []candidate
 	var whole bool
 	saidOther, _ := ctx.Value(otherOrderKey{}).([]string)
@@ -220,13 +220,17 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 	from := a.StartedAt.Add(-clockSlack)
 	to := a.StartedAt.Add(orDefault(p.SendTimeout, DefaultSendTimeout) + sendGrace + clockSlack)
 	err = p.ofLogin(ctx, account, a, func(ctx context.Context, token string) (err error) {
-		if waiting, err = c.AwaitingPayment(ctx, token, a.Total.Currency); err != nil {
+		if last, err = c.LastOrder(ctx, token, a.Total.Currency); err != nil {
 			return err
 		}
 		var history []yandex.Order
 		history, whole, err = historyBack(ctx, c, token, a.StartedAt, from, p.now())
 		if err != nil {
 			return err
+		}
+		// The history can be late: the last order may be this one, paid, and not listed yet.
+		if last != nil && !last.Awaits && !slices.ContainsFunc(history, func(o yandex.Order) bool { return o.Number == last.Number }) {
+			history = append(history, yandex.Order{Number: last.Number, StoreName: last.StoreName, Total: last.Total})
 		}
 		rec, err := p.Attempts.Get(account)
 		if err != nil {
@@ -252,8 +256,8 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 		return nil, &Refusal{Verb: VerbResolve, Reason: "Yandex Eats could not be asked about that order",
 			Advice: "Try again shortly, or call resolve_order with ordered: that never sends anything, and it is the safe choice when unsure."}
 	}
-	if waiting != nil && (waiting.CartID == "" || waiting.CartID == a.BasketID || waiting.StoreSlug == "" || waiting.StoreSlug == a.Store) {
-		return nil, &Refusal{Verb: VerbResolve, Reason: named("order", waiting.Number) + " awaits payment at Yandex Eats and may be that order",
+	if last != nil && last.Awaits && (last.CartID == "" || last.CartID == a.BasketID || last.StoreSlug == "" || last.StoreSlug == a.Store) {
+		return nil, &Refusal{Verb: VerbResolve, Reason: named("order", last.Number) + " awaits payment at Yandex Eats and may be that order",
 			Advice: "Ask the person to pay or cancel it in the Yandex Eats app, then call resolve_order again."}
 	}
 	if len(found) == 0 {

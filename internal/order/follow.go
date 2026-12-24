@@ -645,9 +645,10 @@ func (f *Follower) giveUp(account string, a accounts.Attempt, w *watch, pay yand
 // its basket and its total are. Finding none proves nothing.
 func (f *Follower) look(account string, a accounts.Attempt, w *watch) time.Duration {
 	p, c := f.p, f.p.Preparer.Accounts.Client()
-	var found *yandex.AwaitingOrder
+	var found *yandex.LastOrder
 	err := p.ofLogin(f.ctx, account, a, func(ctx context.Context, token string) (err error) {
-		found, err = c.AwaitingPayment(ctx, token, a.Total.Currency)
+		// Also one that is paid already: its payment is read next.
+		found, err = c.LastOrder(ctx, token, a.Total.Currency)
 		return err
 	})
 	if f.ctx.Err() == nil && signedOut(err) {

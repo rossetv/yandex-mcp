@@ -941,6 +941,15 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 		// The reason may quote Yandex, so what the person has to do is said among the notes too.
 		if a.Outcome == cancelledCharged {
 			r.Notes = append(r.Notes, cancelledCharged)
+			switch a.Cause {
+			case causeRefused:
+				r.Notes = append(r.Notes, "It was given up because the bank or the card refused the payment, or it was not approved in time.")
+				if a.BankWords != "" {
+					r.Reason = a.BankWords
+				}
+			case causeUnapproved:
+				r.Notes = append(r.Notes, "It was given up because the payment was not approved within 15 minutes.")
+			}
 		}
 	case accounts.AttemptWaiting:
 		r.Status, r.VerifyURL = StatusWaiting, p.verifyURL(account, a.Key)

@@ -98,7 +98,7 @@ func TestAPaymentGivesThePauseAndTheBanksPage(t *testing.T) {
 
 func TestAnOrderAwaitingPaymentIsRead(t *testing.T) {
 	t.Parallel()
-	read := func(status int, body string) (*AwaitingOrder, error) {
+	read := func(status int, body string) (*LastOrder, error) {
 		return testClient(t, answer(status, body)).AwaitingPayment(context.Background(), offerToken, "KZT")
 	}
 	for name, body := range map[string]string{"empty": ``, "an empty object": `{}`, "nulls": `{"cart":null,"order_nr":null}`} {

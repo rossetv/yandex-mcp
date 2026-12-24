@@ -25,7 +25,7 @@ type order struct {
 	quantities      []int // of each of items
 	total           int   // what the person pays
 	created, listed time.Time
-	hidden          bool // never listed as awaiting payment
+	hidden          bool // never given as the last order
 	steps           []step
 	reads           int
 	over            string // how it ended: done, cancelled or delivered; empty while unpaid
@@ -252,7 +252,7 @@ func (o *order) asOrder(payment map[string]any) map[string]any {
 
 var unpaid = map[string]any{"id": 0, "title": "order.payment.status.unpaid", "type": 1}
 
-// awaitingPayment gives the person's last order, whatever became of it.
+// awaitingPayment gives the person's last order since the Server started, whatever became of it.
 func (s *Server) awaitingPayment(c *call) (int, any) {
 	if c.person == nil {
 		return signedOut()
@@ -321,6 +321,8 @@ func (s *Server) cancelOrder(c *call) (int, any) {
 		return refused()
 	case CancelAcceptedPaid:
 		o.steps, o.reads, o.over = scripts[PaidAtOnce], 0, "done"
+	case CancelAcceptedDone:
+		o.steps, o.reads, o.over = scripts[PaidAtOnce], 0, "cancelled"
 	default:
 		o.steps, o.reads, o.over = []step{{status: "cancelled"}}, 0, "cancelled"
 	}

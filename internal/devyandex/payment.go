@@ -55,7 +55,8 @@ const (
 	CancelAccepted     Cancel = iota // 200, and readings say cancelled
 	CancelRefused                    // 400, and the script goes on
 	CancelRefusedPaid                // 400, and readings say done
-	CancelAcceptedPaid               // 200, and readings say done all the same
+	CancelAcceptedPaid               // 200, and readings say done all the same, of an order that goes ahead
+	CancelAcceptedDone               // 200, the order is cancelled, and readings say done
 )
 
 // Payment is how an order's payment goes.

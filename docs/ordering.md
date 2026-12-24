@@ -21,7 +21,7 @@ In Claude Desktop, instead add `"env": { "YANDEX_MCP_ORDERING": "on" }` to [its 
 
 ## When your bank asks
 
-Claude gives you a link to the bank's page. Open it, leave it open, and approve there or in your banking app; Claude waits. The prompt may not come until that page is open.
+If Yandex Eats gives a link to the bank's page, Claude passes it on. Open it, leave it open, and approve there or in your banking app; Claude waits. The prompt may not come until that page is open.
 
 - While the order waits, Claude can order nothing else for you, at any store.
 - Don't open Yandex Eats' own checkout meanwhile: that could cancel the order.
