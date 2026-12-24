@@ -43,7 +43,7 @@
 {{define "blocked"}}{{range .Blocked}}<p class="notice">Ordering at store {{.}} is on hold: an earlier order there may have gone through. Ask Claude to settle it with <code>resolve_order</code>.</p>
 {{end}}{{end}}
 
-{{define "waiting"}}{{with .Waiting}}{{if .GivingUp}}<p class="notice"><b>An order at {{.Store}} is being given up.</b> Do not approve {{.Total}} in your banking app. Nothing else can be ordered until this is settled.</p>{{else}}<p class="notice"><b>An order at {{.Store}} is not yet paid.</b> If your banking app shows a prompt, approve {{.Total}} there, and don't open Yandex Eats' checkout meanwhile, as that could cancel the order. If Claude gave you a link, open it first. Nothing else can be ordered until it is paid or given up.</p>{{end}}
+{{define "waiting"}}{{with .Waiting}}{{if .GivingUp}}<p class="notice"><b>An order at {{.Store}} is being given up.</b> Do not approve {{.Total}} in your banking app. Nothing else can be ordered until this is settled.</p>{{else}}<p class="notice"><b>An order at {{.Store}} is not yet paid.</b> If your banking app shows a prompt, approve {{.Total}} there, and don't open Yandex Eats' checkout meanwhile, as that could cancel the order. If Claude gave you the bank's link, open that first. Nothing else can be ordered until it is paid or given up.</p>{{end}}
 {{end}}{{end}}
 
 {{define "linkform"}}
