@@ -862,8 +862,9 @@ func waitingNote(asked bool, verifyURL string) string {
 	}
 	note += waitAdvice
 	if verifyURL != "" {
-		note += " Give them the verification link now, and ask them to open it and leave it open: the bank may ask only once that page is " +
-			"open, which Yandex Eats' own site does by itself and this server cannot."
+		note += " Give them the verification link now. They open it first and leave it open: the bank's page usually tells them to check " +
+			"their banking app, and only then does the app ask them to approve. With another bank the page itself may ask. That no " +
+			"prompt has come before the link is opened is normal."
 	}
 	return note + " Do not place the order again."
 }

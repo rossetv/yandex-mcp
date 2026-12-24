@@ -31,7 +31,7 @@ func registerOrder(r *registry) {
 			"said yes, in the chat, to exactly that store and that total. Give the code, the store and the total (amount and currency) from "+
 			"prepare_order. Placing also gives the acknowledgements Yandex Eats requires, because the person told you to order. The answer is "+
 			"placed, not_ordered, waiting_for_bank or unknown (unclear). While it waits for its payment, give the person the verification_link "+
-			"at once if there is one, tell them to approve the payment there or in their banking app, then wait and use check_payment. NEVER retry and never place a second order for the same request, whatever the "+
+			"at once if there is one: they open it first, and usually only then does their banking app ask them to approve. Then wait and use check_payment. NEVER retry and never place a second order for the same request, whatever the "+
 			"answer, and also when the call fails or times out: look with check_payment. An unclear order blocks that store until it is settled "+
 			"with resolve_order. A code that was used already orders nothing more.",
 		true, placeOrder)
