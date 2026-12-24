@@ -344,7 +344,7 @@ func resultAnswer(host string, res order.Result) (orderOut, string, error) {
 		if res.BankAsked {
 			said = "WAITING FOR THE BANK: order" + which + sum + " is made and NOT yet paid."
 			if out.VerifyLink == "" {
-				said += " Tell the person their banking app should show a prompt to approve it."
+				said += " No link to the bank's page is known: their banking app may show a prompt to approve it."
 			}
 			break
 		}

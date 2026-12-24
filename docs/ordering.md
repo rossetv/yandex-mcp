@@ -26,7 +26,7 @@ Claude gives you a link to the bank's page, if there is one, and waits.
 1. Open the link, and leave it open.
 2. The page sends you to your banking app, which only then asks you to approve.
 
-That is how it went with one bank. Another may ask on the page itself.
+That is how it went with one bank. Another may ask on the page itself. With no link, approve in your banking app if it asks.
 
 - While the order waits, Claude can order nothing else for you, at any store.
 - Don't open Yandex Eats' own checkout meanwhile: that could cancel the order.

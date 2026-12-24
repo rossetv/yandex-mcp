@@ -531,7 +531,7 @@ func TestAnOrderBeingGivenUpIsNotToBeApprovedAndGivesNoLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantAll(t, said, "BEING GIVEN UP", "must not be approved")
-	if out.VerifyLink != "" || strings.Contains(said, "banking app should show") {
+	if out.VerifyLink != "" || strings.Contains(said, "prompt to approve it") {
 		t.Errorf("%q %q", out.VerifyLink, said)
 	}
 }

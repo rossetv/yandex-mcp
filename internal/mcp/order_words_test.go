@@ -18,7 +18,7 @@ func TestAWaitingAnswerNamesTheBankOnlyOnceItAsked(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantAll(t, said, want, "banking app")
-		if early := strings.Contains(said, "WAITING FOR THE BANK") || strings.Contains(said, "should show"); early != asked {
+		if early := strings.Contains(said, "WAITING FOR THE BANK") || strings.Contains(said, "prompt to approve it"); early != asked {
 			t.Errorf("asked %v: %q", asked, said)
 		}
 	}

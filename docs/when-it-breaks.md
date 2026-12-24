@@ -8,7 +8,7 @@
 
 Add something to a basket: Yandex Eats lists cards only then. With no usable card, add one there.
 
-They are also hidden while an order waits for its payment. If Claude is still waiting on it, approve it in your banking app or let the 15 minutes pass, and don't open Yandex Eats' checkout meanwhile. If it is unclear, or your own, pay or cancel it in the app.
+They are also hidden while an order waits for its payment. If Claude is still waiting on it, open the link Claude gave, if any, and approve it, or let the 15 minutes pass, and don't open Yandex Eats' checkout meanwhile. If it is unclear, or your own, pay or cancel it in the app.
 
 ## Ordering is refused
 
