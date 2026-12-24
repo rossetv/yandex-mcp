@@ -657,7 +657,9 @@ func (f *Follower) look(account string, a accounts.Attempt, w *watch) time.Durat
 	}
 	// A long wait must still leave a last look.
 	wait := min(w.slower(maxPace, err), max(p.lookLeft(a)-minPace, maxPace))
-	if err != nil || found == nil || a.BasketID == "" || found.CartID != a.BasketID || found.Total == nil || *found.Total != a.Total {
+	// A cancelled one may be an earlier order of the same basket: taking it for this one would call this one
+	// not ordered.
+	if err != nil || found == nil || found.Cancelled || a.BasketID == "" || found.CartID != a.BasketID || found.Total == nil || *found.Total != a.Total {
 		return wait
 	}
 	rec, err := p.Attempts.Get(account)

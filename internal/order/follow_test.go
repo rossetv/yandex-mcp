@@ -3,6 +3,7 @@ package order
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1300,4 +1301,32 @@ func TestGiveUpSaysWhyWhereThePaymentReadsDoneAfterTheCancel(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFollowFindsALostOrderThatIsPaidAlready(t *testing.T) {
+	e := newFollowing(t)
+	e.dev.LoseOrderAnswer(500, 0)
+	want(t, e.settled(devyandex.Payment{Script: devyandex.PaidAtOnce}), accounts.AttemptPlaced, "")
+}
+
+// The same basket was ordered in the app before, and cancelled: Yandex may still give that order as the last.
+func TestFollowTakesNoCancelledOrderForALostOne(t *testing.T) {
+	e := newFollowing(t)
+	q := e.quoted()
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != awaitingPath || e.posts() == 0 {
+			return false
+		}
+		_, _ = io.WriteString(w, `{"order_nr":"261208-00000001","status":{"id":5,"title":"order.status.cancelled"},"awaiting_payment":false,
+			"cart":{"id":"`+q.terms.Cart+`","decimal_total":"`+strconv.FormatInt(q.Total.Amount/100, 10)+`","place_slug":"`+noodles+`"}}`)
+		return true
+	})
+	e.dev.LoseOrderAnswer(500, devyandex.NeverListed)
+	e.placed(q)
+	e.idle(e.f)
+	if a := e.only(); a.State != accounts.AttemptUnknown || a.OrderNr != "" {
+		t.Fatalf("%+v", a)
+	}
+	_, err := e.p.Prepare(ctx, person, noodles, false)
+	refused(t, err, "may have gone through")
 }

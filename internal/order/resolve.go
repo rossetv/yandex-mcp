@@ -230,7 +230,12 @@ func (p *Placer) nothingShows(ctx context.Context, account string, a accounts.At
 		}
 		// The history can be late: the last order may be this one, paid, and not listed yet.
 		if last != nil && !last.Awaits && !slices.ContainsFunc(history, func(o yandex.Order) bool { return o.Number == last.Number }) {
-			history = append(history, yandex.Order{Number: last.Number, StoreName: last.StoreName, Total: last.Total})
+			o := yandex.Order{Number: last.Number, StoreName: last.StoreName, Total: last.Total}
+			// Its basket or store tells more than a name, which can be worded otherwise.
+			if last.StoreSlug == a.Store || last.CartID != "" && last.CartID == a.BasketID {
+				o.StoreName = a.StoreName
+			}
+			history = append(history, o)
 		}
 		rec, err := p.Attempts.Get(account)
 		if err != nil {

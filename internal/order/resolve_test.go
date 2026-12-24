@@ -678,3 +678,24 @@ func TestACancelledOrderWithItsPaymentOverIsRecordedAsPerhapsCharged(t *testing.
 		t.Fatalf("%+v", a)
 	}
 }
+
+func TestALastOrderOfTheSameStoreMayBeTheLostOneWhateverItsNameAndTotal(t *testing.T) {
+	e := newEnv(t)
+	e.unclear()
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.URL.Path == historyPath:
+			_, _ = io.WriteString(w, `{"orders":[]}`)
+		case r.URL.Path == awaitingPath:
+			_, _ = io.WriteString(w, `{"order_nr":"1-1","status":{"id":1},"payment_status":{"id":2},"awaiting_payment":false,
+				"cart":{"place_slug":"`+noodles+`","place":{"name":"Another name"},"decimal_total":"1"}}`)
+		case strings.HasSuffix(r.URL.Path, "order-details") || r.URL.Path == trackingPath:
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			return false
+		}
+		return true
+	})
+	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "nothing on the statement")
+	refused(t, err, "may be that order")
+}

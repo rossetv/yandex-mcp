@@ -137,8 +137,11 @@ func orderCancelled(send sender, token, orderNr string) (bool, error) {
 // LastOrder is the last order Yandex tells of where it is asked what awaits payment. What its answer does
 // not give is empty.
 type LastOrder struct {
-	// Awaits says it may still be waiting for its payment; else it is paid or cancelled.
+	// Awaits says it may still be waiting for its payment; else it is paid or cancelled. One that Yandex
+	// calls unpaid counts as awaiting whatever else it says, since opening the checkout could cancel it.
+	// That every other payment status is past paying is assumed: only unpaid and refunded have been seen.
 	Awaits    bool
+	Cancelled bool
 	Number    string
 	CartID    string
 	Total     *Money
@@ -183,7 +186,11 @@ func (c *Client) LastOrder(ctx context.Context, token, currency string) (*LastOr
 	if CheckOrderNr(nr) != nil {
 		return nil, &shapeError{}
 	}
-	a := &LastOrder{Number: nr, Awaits: !awaitsNothing(out)}
+	var status, payment statusOf
+	_ = json.Unmarshal(out["status"], &status)
+	_ = json.Unmarshal(out["payment_status"], &payment)
+	over := string(out["awaiting_payment"]) == "false" && payment.known() && !payment.unpaid()
+	a := &LastOrder{Number: nr, Cancelled: status.cancelled(), Awaits: !status.cancelled() && !over}
 	var cart map[string]json.RawMessage
 	var place struct {
 		Slug string `json:"slug"`
@@ -204,17 +211,6 @@ func (c *Client) LastOrder(ctx context.Context, token, currency string) (*LastOr
 		}
 	}
 	return a, nil
-}
-
-// awaitsNothing is true of an order that awaiting-payment gives though it awaits no payment: Yandex gives
-// the last order there, also once it is paid or cancelled. One that it calls unpaid still counts as
-// awaiting, whatever else it says, since opening the checkout could cancel it. That every other payment
-// status is past paying is assumed: only unpaid and refunded have been seen.
-func awaitsNothing(order map[string]json.RawMessage) bool {
-	var status, payment statusOf
-	_ = json.Unmarshal(order["status"], &status)
-	_ = json.Unmarshal(order["payment_status"], &payment)
-	return status.cancelled() || string(order["awaiting_payment"]) == "false" && payment.known() && !payment.unpaid()
 }
 
 // scalar is a text or a number as text, and "" for anything else.

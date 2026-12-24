@@ -71,6 +71,7 @@ type orderView struct {
 	Link           string    `json:"open_in_yandex,omitempty"`
 	Problem        string    `json:"problem,omitempty"` // what is missing from this order
 	Untrusted      orderText `json:"untrusted"`
+	over           bool      // its live state says that it was delivered or cancelled
 }
 
 type historyOut struct {
@@ -121,7 +122,8 @@ func (v *orderView) note(problem string) {
 // live adds what Yandex Eats tracks of an order, which listed says its list has too.
 func (v *orderView) live(host string, listed bool, t yandex.Tracking) {
 	// The status words are guesses, so a list that follows no tracking of the order is believed over them.
-	v.OnItsWay = (!listed || v.OnItsWay) && t.Status != "delivered" && t.Status != "cancelled"
+	v.over = t.Status == "delivered" || t.Status == "cancelled"
+	v.OnItsWay = (!listed || v.OnItsWay) && !v.over
 	v.Link = orderLink(host, t.Number)
 	v.Untrusted.Arrival, v.Untrusted.Words = shortened(t.Arrival), shortened(t.Words)
 	if v.Untrusted.Status == "" {
@@ -319,8 +321,7 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 			if err := addLive(ctx, c, tok, out.Orders); err != nil {
 				return err
 			}
-			// One whose live state could not be read says so, and stays.
-			out.Orders = slices.DeleteFunc(out.Orders, func(v orderView) bool { return !v.OnItsWay && v.Problem == "" })
+			out.Orders = slices.DeleteFunc(out.Orders, func(v orderView) bool { return v.over })
 			ended = listed - len(out.Orders)
 			return nil
 		}
