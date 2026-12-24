@@ -310,6 +310,10 @@ func (c *Client) send(ctx context.Context, id Identity, person *login, r request
 		if errors.As(err, &syn) {
 			return &TransientError{Reason: "the answer is not JSON", cause: "yandex's answer was not JSON"}
 		}
+		var kind *json.UnmarshalTypeError
+		if errors.As(err, &kind) {
+			return &shapeError{field: kind.Field}
+		}
 		return &shapeError{}
 	}
 	return nil

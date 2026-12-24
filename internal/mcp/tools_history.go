@@ -71,6 +71,7 @@ type orderView struct {
 	Link           string    `json:"open_in_yandex,omitempty"`
 	Problem        string    `json:"problem,omitempty"` // what is missing from this order
 	Untrusted      orderText `json:"untrusted"`
+	over           bool      // its live state says that it was delivered or cancelled
 }
 
 type historyOut struct {
@@ -93,13 +94,14 @@ func orderLink(host, number string) string {
 	return "https://" + host + "/orders?" + url.Values{"orderNr": {number}}.Encode()
 }
 
+// historyView takes an order that is followed for one on its way, until addLive or live has read its live state.
 func historyView(host string, o yandex.Order) orderView {
-	v := orderView{Number: shortened(o.Number), OnItsWay: o.OnItsWay, DifferentItems: o.ItemCount,
+	v := orderView{Number: shortened(o.Number), OnItsWay: o.Followed, DifferentItems: o.ItemCount,
 		Untrusted: orderText{Store: shortened(o.StoreName), Status: shortened(o.Status), Placed: shortened(o.Date)}}
 	for _, name := range o.Items {
 		v.Untrusted.Items = append(v.Untrusted.Items, shortened(name))
 	}
-	if o.OnItsWay {
+	if o.Followed {
 		v.Link = orderLink(host, o.Number)
 	}
 	if o.Total == nil {
@@ -120,7 +122,8 @@ func (v *orderView) note(problem string) {
 // live adds what Yandex Eats tracks of an order, which listed says its list has too.
 func (v *orderView) live(host string, listed bool, t yandex.Tracking) {
 	// The status words are guesses, so a list that follows no tracking of the order is believed over them.
-	v.OnItsWay = (!listed || v.OnItsWay) && t.Status != "delivered" && t.Status != "cancelled"
+	v.over = t.Status == "delivered" || t.Status == "cancelled"
+	v.OnItsWay = (!listed || v.OnItsWay) && !v.over
 	v.Link = orderLink(host, t.Number)
 	v.Untrusted.Arrival, v.Untrusted.Words = shortened(t.Arrival), shortened(t.Words)
 	if v.Untrusted.Status == "" {
@@ -299,7 +302,7 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 	if in.OrderNumber != "" && yandex.CheckOrderNr(in.OrderNumber) != nil {
 		return nil, "", refuse("That is not an order number; order_history lists them.")
 	}
-	out := trackOut{}
+	out, ended := trackOut{}, 0
 	err := c.d.Accounts.WithFreshSession(ctx, c.ID, func(ctx context.Context, tok string) error {
 		out = trackOut{Orders: []orderView{}}
 		all, err := newestOrders(ctx, c, tok)
@@ -308,13 +311,19 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 		}
 		if in.OrderNumber == "" {
 			for _, o := range all {
-				if o.OnItsWay {
+				if o.Followed {
 					v := historyView(c.d.Host, o)
 					v.Untrusted.Items = nil
 					out.Orders = append(out.Orders, v)
 				}
 			}
-			return addLive(ctx, c, tok, out.Orders)
+			listed := len(out.Orders)
+			if err := addLive(ctx, c, tok, out.Orders); err != nil {
+				return err
+			}
+			out.Orders = slices.DeleteFunc(out.Orders, func(v orderView) bool { return v.over })
+			ended = listed - len(out.Orders)
+			return nil
 		}
 		v, err := oneOrder(ctx, c, tok, in.OrderNumber, all)
 		out.Orders = append(out.Orders, v)
@@ -323,10 +332,14 @@ func trackOrder(ctx context.Context, c *Call, in trackIn) (any, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if len(out.Orders) == 0 {
-		return out, "No order shows as on its way in Yandex Eats' list. " + thinList, nil
+	over := ""
+	if ended > 0 {
+		over = fmt.Sprintf(" %d order(s) just ended, delivered or cancelled: order_history tells which.", ended)
 	}
-	said := fmt.Sprintf("%d order(s). The status is in Yandex Eats' words.", len(out.Orders))
+	if len(out.Orders) == 0 {
+		return out, "No order shows as on its way in Yandex Eats' list. " + thinList + over, nil
+	}
+	said := fmt.Sprintf("%d order(s). The status is in Yandex Eats' words.", len(out.Orders)) + over
 	if o := out.Orders[0].Untrusted; len(o.Lines)+len(o.Rows) > 0 {
 		said += linesSaid
 	}

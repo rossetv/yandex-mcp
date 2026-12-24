@@ -33,6 +33,7 @@ const (
 	pathLaunch    = "/eats/v1/launch/v2/native"
 	pathFullCarts = "/eats/v1/cart/v2/full-carts"
 	pathCarts     = "/api/v2/cart"
+	orderPrefix   = "/api/v1/orders/"
 	cancelPrefix  = "/api/v2/orders/"
 	cancelSuffix  = "/cancel"
 )
@@ -66,6 +67,7 @@ var baseRules = []rule{
 	// What settles an order already made. None of these spends money.
 	{method: http.MethodPost, exact: "/eats/v1/eats-payments/v1/order/tracking"},
 	{method: http.MethodGet, exact: "/api/v1/orders/awaiting-payment"},
+	{method: http.MethodGet, re: pat(orderPrefix + orderSeg)},
 	{method: http.MethodPost, re: pat(cancelPrefix + orderSeg + cancelSuffix)},
 }
 

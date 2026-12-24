@@ -76,12 +76,23 @@ func sentAlready(err error) error {
 }
 
 // shapeError is an answer that was read but is not what Yandex sends.
-type shapeError struct{}
+type shapeError struct {
+	field string // the path to what had another type, in field names and places in a list, where that is known
+}
 
 func (*shapeError) Error() string { return "the answer has an unexpected shape" }
 
 // Cause is what a log may hold.
-func (*shapeError) Cause() string { return "yandex's answer has the wrong shape" }
+func (e *shapeError) Cause() string {
+	const cause = "yandex's answer has the wrong shape"
+	if !fieldPath.MatchString(e.field) {
+		return cause
+	}
+	return cause + " at " + e.field
+}
+
+// fieldPath keeps anything but a path of field names out of the log.
+var fieldPath = regexp.MustCompile(`^[A-Za-z0-9_.]{1,120}$`)
 
 func answered(status int) string { return fmt.Sprintf("yandex answered %d", status) }
 

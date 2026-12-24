@@ -320,3 +320,10 @@ func TestNoVerificationLinkIsOfferedWhereThereIsNone(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestTheBanksPageIsGivenAtOnce(t *testing.T) {
+	got := waitingNote(true, "https://trust-rs.yandex.kz/x")
+	if !strings.Contains(got, "Give them the verification link now") || strings.Contains(got, "after about a minute") {
+		t.Fatal(got)
+	}
+}

@@ -51,6 +51,7 @@ func TestOnlyListedCallsLeave(t *testing.T) {
 		{method: get, path: "/eats/v1/eats-orders-tracking/v1/tracking-for-desktop", query: q("order_nr", nr)},
 		{method: post, path: "/eats/v1/eats-payments/v1/order/tracking"},
 		{method: get, path: "/api/v1/orders/awaiting-payment"},
+		{method: get, path: "/api/v1/orders/" + nr},
 		{method: post, path: cancel, giveUp: nr},
 		{ordering: true, method: post, path: "/api/v1/orders"},
 	}
@@ -64,6 +65,9 @@ func TestOnlyListedCallsLeave(t *testing.T) {
 			{method: post, path: "/eats/v1/orders-info/v1/remove-order"},
 			{method: post, path: "/api/v2/orders/cancel"},
 			{method: post, path: "/api/v1/orders/pickup"},
+			{method: post, path: "/api/v1/orders/" + nr},
+			{method: get, path: "/api/v1/orders/" + nr + "/cancel"},
+			{method: get, path: "/api/v1/orders/statuses"},
 			{method: post, path: "/eats/v1/eats-addresses/v2/address"},
 			{method: post, path: "/api/v3/user/addresses"},
 			{method: put, path: "/api/v3/user/addresses/1"},

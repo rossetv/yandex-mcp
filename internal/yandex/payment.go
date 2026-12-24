@@ -23,7 +23,8 @@ var bankHosts = map[string]string{
 func (c *Client) bankHost() string { return cmp.Or(bankHosts[c.Host()], bankHosts["eda.yandex.kz"]) }
 
 // PaymentStatus reads where the payment of an order stands, and how long Yandex asks to wait before the
-// next reading. PaymentRefused is a failed attempt: the order is still there, unpaid.
+// next reading. PaymentRefused is a failed attempt: the order is still there, unpaid. PaymentDone is only
+// given for an order that is not cancelled.
 func (c *Client) PaymentStatus(ctx context.Context, token, orderNr string) (Payment, time.Duration, error) {
 	if err := CheckOrderNr(orderNr); err != nil {
 		return Payment{}, 0, err
@@ -46,7 +47,8 @@ func (c *Client) PaymentStatus(ctx context.Context, token, orderNr string) (Paym
 		} `json:"meta"`
 		Transparent json.RawMessage `json:"transparentPayment"`
 	}
-	err := c.operation(ctx)(request{Method: http.MethodPost, Path: "/eats/v1/eats-payments/v1/order/tracking", Token: token, Order: orderNr, Settles: true,
+	send := c.operation(ctx)
+	err := send(request{Method: http.MethodPost, Path: "/eats/v1/eats-payments/v1/order/tracking", Token: token, Order: orderNr, Settles: true,
 		Body: map[string]string{"order_id": orderNr}}, &out)
 	if err != nil {
 		return Payment{}, 0, err
@@ -80,11 +82,66 @@ func (c *Client) PaymentStatus(ctx context.Context, token, orderNr string) (Paym
 	if json.Unmarshal(out.Order.Payment.Error, &words) == nil {
 		p.Words = cleanWords(words)
 	}
+	// Yandex calls the payment of a cancelled order done too, even of one that nobody paid.
+	if p.State == PaymentDone {
+		cancelled, err := orderCancelled(send, token, orderNr)
+		if err != nil {
+			return Payment{}, 0, err
+		}
+		if cancelled {
+			p.State, p.MaybeCharged = PaymentCancelled, true
+		}
+	}
 	return p, time.Duration(max(out.Meta.CheckAfter, 0) * float64(time.Second)), nil
 }
 
-// AwaitingOrder is an order that was made and not paid. What Yandex's answer does not give is empty.
-type AwaitingOrder struct {
+// statusOf is a status of an order, or of its payment, as the order itself gives it.
+type statusOf struct {
+	ID    *int   `json:"id"`
+	Title string `json:"title"`
+}
+
+func (s statusOf) known() bool { return s.ID != nil || s.Title != "" }
+
+func (s statusOf) is(id int, title string) bool {
+	return s.ID != nil && *s.ID == id || s.Title == title
+}
+
+func (s statusOf) cancelled() bool { return s.is(5, "order.status.cancelled") }
+func (s statusOf) unpaid() bool    { return s.is(0, "order.payment.status.unpaid") }
+
+// OrderCancelled reports whether Yandex shows the order cancelled, by whomever.
+func (c *Client) OrderCancelled(ctx context.Context, token, orderNr string) (bool, error) {
+	if err := CheckOrderNr(orderNr); err != nil {
+		return false, err
+	}
+	return orderCancelled(c.operation(ctx), token, orderNr)
+}
+
+func orderCancelled(send sender, token, orderNr string) (bool, error) {
+	var out struct {
+		Number string   `json:"order_nr"`
+		Status statusOf `json:"status"`
+	}
+	// The payment status here is not read: it says unpaid of an order that was paid and refunded.
+	err := send(request{Method: http.MethodGet, Path: orderPrefix + orderNr, Token: token, Order: orderNr, Settles: true}, &out)
+	if err != nil {
+		return false, err
+	}
+	if out.Number != orderNr || !out.Status.known() {
+		return false, &shapeError{}
+	}
+	return out.Status.cancelled(), nil
+}
+
+// LastOrder is the last order Yandex tells of where it is asked what awaits payment. What its answer does
+// not give is empty.
+type LastOrder struct {
+	// Awaits says it may still be waiting for its payment; else it is paid or cancelled. One that Yandex
+	// calls unpaid counts as awaiting whatever else it says, since opening the checkout could cancel it.
+	// That every other payment status is past paying is assumed: only unpaid and refunded have been seen.
+	Awaits    bool
+	Cancelled bool
 	Number    string
 	CartID    string
 	Total     *Money
@@ -94,7 +151,17 @@ type AwaitingOrder struct {
 
 // AwaitingPayment gives the order that awaits payment, or nil when there is none. The currency is the
 // one the total is in.
-func (c *Client) AwaitingPayment(ctx context.Context, token, currency string) (*AwaitingOrder, error) {
+func (c *Client) AwaitingPayment(ctx context.Context, token, currency string) (*LastOrder, error) {
+	last, err := c.LastOrder(ctx, token, currency)
+	if err != nil || last == nil || !last.Awaits {
+		return nil, err
+	}
+	return last, nil
+}
+
+// LastOrder gives the last order, whatever became of it, or nil where Yandex tells of none: that one is
+// there shows that it was made, also where it no longer awaits its payment.
+func (c *Client) LastOrder(ctx context.Context, token, currency string) (*LastOrder, error) {
 	var out map[string]json.RawMessage
 	err := c.operation(ctx)(request{Method: http.MethodGet, Path: "/api/v1/orders/awaiting-payment", Token: token, Settles: true, EmptyOK: true}, &out)
 	if err != nil {
@@ -119,7 +186,11 @@ func (c *Client) AwaitingPayment(ctx context.Context, token, currency string) (*
 	if CheckOrderNr(nr) != nil {
 		return nil, &shapeError{}
 	}
-	a := &AwaitingOrder{Number: nr}
+	var status, payment statusOf
+	_ = json.Unmarshal(out["status"], &status)
+	_ = json.Unmarshal(out["payment_status"], &payment)
+	over := string(out["awaiting_payment"]) == "false" && payment.known() && !payment.unpaid()
+	a := &LastOrder{Number: nr, Cancelled: status.cancelled(), Awaits: !status.cancelled() && !over}
 	var cart map[string]json.RawMessage
 	var place struct {
 		Slug string `json:"slug"`

@@ -46,6 +46,7 @@ const (
 // Statuses of an order.
 const (
 	StatusPlaced     = "placed"           // ordered, and as far as is known paid
+	StatusCancelled  = "cancelled"        // it was placed, and Yandex Eats shows it cancelled since
 	StatusNotOrdered = "not_ordered"      // nothing was ordered
 	StatusWaiting    = "waiting_for_bank" // the order exists and is not yet paid
 	StatusUnknown    = "unknown"          // the order may exist: ordering at the store is blocked until it is settled
@@ -205,6 +206,12 @@ func (p *Placer) Prepare(ctx context.Context, account, store string, faster bool
 	} else if err := linked(rec); err != nil {
 		return Quote{}, err
 	}
+	// Before the gate, which empties the basket of a placed order: a cancelled one's is still wanted.
+	if rec, err := p.Attempts.Get(account); err == nil {
+		if last, ok := p.justPlacedAt(rec, store); ok {
+			p.lookAgain(ctx, account, last)
+		}
+	}
 	if err := p.gate(ctx, account, store, VerbPrepare); err != nil {
 		return Quote{}, err
 	}
@@ -243,11 +250,37 @@ func (p *Placer) Prepare(ctx context.Context, account, store string, faster bool
 	return q, err
 }
 
-// justPlacedAt gives the latest order placed at the store, if that was within justPlaced.
+// lookAgain asks Yandex whether a placed order was cancelled since, by the store say, and records it if so.
+// It gives the attempt as it then stands, and as it was where Yandex could not be asked.
+func (p *Placer) lookAgain(ctx context.Context, account string, a accounts.Attempt) accounts.Attempt {
+	c := p.Preparer.Accounts.Client()
+	if a.State != accounts.AttemptPlaced || a.Outcome == cancelledSince || yandex.CheckOrderNr(a.OrderNr) != nil || c.Held(a.Login) {
+		return a
+	}
+	cancelled := false
+	err := p.ofLogin(ctx, account, a, func(ctx context.Context, token string) (err error) {
+		cancelled, err = c.OrderCancelled(ctx, token, a.OrderNr)
+		return err
+	})
+	if err != nil || !cancelled {
+		return a
+	}
+	if _, err := p.Attempts.ChangeAttempt(account, a.Key, a.State, a.OrderNr, func(x *accounts.Attempt) {
+		// Nothing comes of that order, so its basket may be ordered again.
+		x.Outcome, x.BasketPending = cancelledSince, false
+	}); err != nil {
+		logUnrecorded(account, "that an order was cancelled", err)
+	}
+	a.Outcome, a.BasketPending = cancelledSince, false
+	return a
+}
+
+// justPlacedAt gives the latest order placed at the store and not known to be cancelled, if that was
+// within justPlaced.
 func (p *Placer) justPlacedAt(rec accounts.Record, store string) (accounts.Attempt, bool) {
 	var last accounts.Attempt
 	for _, a := range rec.Attempts {
-		if a.Store == store && a.State == accounts.AttemptPlaced && !a.StartedAt.Before(last.StartedAt) {
+		if a.Store == store && a.State == accounts.AttemptPlaced && a.Outcome != cancelledSince && !a.StartedAt.Before(last.StartedAt) {
 			last = a
 		}
 	}
@@ -721,7 +754,7 @@ func (p *Placer) while(ctx context.Context, account string, a accounts.Attempt, 
 
 // CheckPayment tells of the order that waits for its payment, waiting up to CheckWait for it to stop;
 // else of the last one settled in the past day, or of an unclear one started after it, naming the others
-// beside it; else of the unclear ones, however old. It changes nothing.
+// beside it; else of the unclear ones, however old. All it records is that a placed one was cancelled since.
 func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, error) {
 	rec, err := p.Attempts.Get(account)
 	if err != nil {
@@ -777,6 +810,7 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 	} else if len(unclear) > 0 && unclear[0].StartedAt.After(last.StartedAt) {
 		last, unclear[0] = unclear[0], last
 	}
+	last = p.lookAgain(ctx, account, last)
 	res := p.fromAttempt(account, last)
 	for _, a := range unclear {
 		at, started := named("outlet", a.Store), p.told(a.StartedAt)
@@ -788,6 +822,9 @@ func (p *Placer) CheckPayment(ctx context.Context, account string) (Result, erro
 		came := "was not ordered"
 		if a.State == accounts.AttemptPlaced {
 			came = "was placed"
+		}
+		if a.Outcome == cancelledSince {
+			came = "was placed and cancelled since"
 		}
 		res.Notes = append(res.Notes, fmt.Sprintf("An earlier order, at %s, started %s for %s, %s: it is not the one told of here.",
 			at, started, moneyText(a.Total), came))
@@ -806,6 +843,8 @@ const (
 		"payment now, in their banking app or on any link. Call check_payment in a minute or two to learn how it ends."
 	givingUpNote  = "The order is made and not paid. " + givingUpAdvice + " Do not place the order again."
 	placedNote    = "The order is placed. Do not place it again. Cancelling and refunds are done in the Yandex Eats app."
+	cancelledNote = "Nothing is coming from it. Yandex Eats does not say here whether the card was charged: if the person's bank shows a " +
+		"charge that does not come back, they ask Yandex Eats' support. If they still want the things, offer to prepare a new order."
 	notYetEmptied = "Its basket is not known to be emptied yet: do not pay for that one."
 	// unrecordedNote goes with an order that was made and is not on the record, which check_payment reads.
 	unrecordedNote = "The order is made and not yet paid, but that could not be recorded here, so check_payment cannot follow it. " +
@@ -823,7 +862,8 @@ func waitingNote(asked bool, verifyURL string) string {
 	}
 	note += waitAdvice
 	if verifyURL != "" {
-		note += " If no prompt has come after about a minute, offer the verification link."
+		note += " Give them the verification link now, and ask them to open it and leave it open: the bank may ask only once that page is " +
+			"open, which Yandex Eats' own site does by itself and this server cannot."
 	}
 	return note + " Do not place the order again."
 }
@@ -876,6 +916,10 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 	r := Result{Store: a.Store, StoreName: a.StoreName, OrderNr: a.OrderNr, Total: a.Total, Started: a.StartedAt.In(zone)}
 	switch a.State {
 	case accounts.AttemptPlaced:
+		if a.Outcome == cancelledSince {
+			r.Status, r.Notes = StatusCancelled, []string{cancelledNote}
+			break
+		}
 		r.Status, r.Notes = StatusPlaced, []string{placedNote}
 		// The follower settles on a reading and says nothing.
 		r.Paid = a.Outcome == "" || a.Outcome == shownPaid || a.Outcome == shownDelivered
@@ -897,6 +941,15 @@ func (p *Placer) fromAttempt(account string, a accounts.Attempt) Result {
 		// The reason may quote Yandex, so what the person has to do is said among the notes too.
 		if a.Outcome == cancelledCharged {
 			r.Notes = append(r.Notes, cancelledCharged)
+			switch a.Cause {
+			case causeRefused:
+				r.Notes = append(r.Notes, "It was given up because the bank or the card refused the payment, or it was not approved in time.")
+				if a.BankWords != "" {
+					r.Reason = a.BankWords
+				}
+			case causeUnapproved:
+				r.Notes = append(r.Notes, "It was given up because the payment was not approved within 15 minutes.")
+			}
 		}
 	case accounts.AttemptWaiting:
 		r.Status, r.VerifyURL = StatusWaiting, p.verifyURL(account, a.Key)

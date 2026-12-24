@@ -30,14 +30,14 @@ func registerOrder(r *registry) {
 		"CREATES A REAL ORDER AND CHARGES REAL MONEY ON THE PERSON'S CARD. Use it only after prepare_order, and only after the person has "+
 			"said yes, in the chat, to exactly that store and that total. Give the code, the store and the total (amount and currency) from "+
 			"prepare_order. Placing also gives the acknowledgements Yandex Eats requires, because the person told you to order. The answer is "+
-			"placed, not_ordered, waiting_for_bank or unknown (unclear). While it waits for its payment, tell the person to approve it if their "+
-			"banking app shows a prompt, then wait and use check_payment. NEVER retry and never place a second order for the same request, whatever the "+
+			"placed, not_ordered, waiting_for_bank or unknown (unclear). While it waits for its payment, give the person the verification_link "+
+			"at once if there is one, tell them to approve the payment there or in their banking app, then wait and use check_payment. NEVER retry and never place a second order for the same request, whatever the "+
 			"answer, and also when the call fails or times out: look with check_payment. An unclear order blocks that store until it is settled "+
 			"with resolve_order. A code that was used already orders nothing more.",
 		true, placeOrder)
 	readTool(r, "check_payment",
 		"Tells what became of the order that waits for the bank, waiting a little for it to change, or else, where one was settled "+
-			"in the past day, of the settled one started last, or of an unclear one started after it, naming the others, or else of an unclear one. It only looks: it never orders, pays or cancels. Use it after place_order answers waiting_for_bank, and whenever you are "+
+			"in the past day, of the settled one started last, or of an unclear one started after it, naming the others, or else of an unclear one. A placed order that was cancelled since, by the store say, is told as cancelled. It only looks: it never orders, pays or cancels. Use it after place_order answers waiting_for_bank, and whenever you are "+
 			"not sure what became of place_order.",
 		checkPayment)
 	writeTool(r, "resolve_order",
@@ -342,12 +342,16 @@ func resultAnswer(host string, res order.Result) (orderOut, string, error) {
 		}
 		out.VerifyLink = res.VerifyURL
 		if res.BankAsked {
-			said = "WAITING FOR THE BANK: order" + which + sum + " is made and NOT yet paid. Tell the person their banking app should show a " +
-				"prompt to approve it."
+			said = "WAITING FOR THE BANK: order" + which + sum + " is made and NOT yet paid."
+			if out.VerifyLink == "" {
+				said += " Tell the person their banking app should show a prompt to approve it."
+			}
 			break
 		}
 		said = "NOT YET PAID: order" + which + sum + " is made and Yandex Eats is still taking the payment. If the person's banking app " +
 			"shows a prompt, tell them to approve it."
+	case order.StatusCancelled:
+		said = "CANCELLED: the order" + which + sum + " was placed, and Yandex Eats shows it cancelled since."
 	case order.StatusNotOrdered:
 		said = "NOT ORDERED" + sum + "."
 		if res.Reason != "" {
@@ -388,7 +392,7 @@ func checkPayment(ctx context.Context, c *Call, _ struct{}) (any, string, error)
 		return nil, "", lostRecord(err, c.d.Site, "Nothing was looked at, but an order "+lookFirst)
 	}
 	out, said, err := resultAnswer(c.d.Host, res)
-	if !res.JustSettled && (res.Status == order.StatusPlaced || res.Status == order.StatusNotOrdered) {
+	if !res.JustSettled && (res.Status == order.StatusPlaced || res.Status == order.StatusCancelled || res.Status == order.StatusNotOrdered) {
 		if out.OrderNumber != "" {
 			said += " This is the last one on record: if this is not the order number that place_order gave, that call may have sent nothing."
 		} else {

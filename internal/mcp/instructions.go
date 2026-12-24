@@ -18,7 +18,7 @@ Ordering (prepare_order, place_order, check_payment, resolve_order):
 - Each person turns ordering on and sets a per-order limit; if an answer says it is off, tell them.
 - Order only when asked, and never without agreement to the exact store and total from prepare_order; if anything changed, prepare and ask again. First show its lines, charges, time and total. It spends real money: never order twice for one request.
 - Say what Yandex asks to be acknowledged; asking to order covers it.
-- Until paid, tell the person to approve if their bank asks, and not to open Yandex Eats' checkout meanwhile, as that could cancel it. Wait; use check_payment.
+- Until paid, give any verification_link, tell them to approve at the bank and not to open Yandex Eats' checkout meanwhile (may cancel it). Then check_payment.
 - If an order is unclear, do not order again; settle it with resolve_order.`
 
 // instructionsFor gives what Claude is told of this server: how to order only where the server allows it.

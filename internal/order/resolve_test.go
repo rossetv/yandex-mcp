@@ -629,3 +629,73 @@ func TestAnOrderRecordedAsOrderedOnAWordIsNotToldAsPaid(t *testing.T) {
 		}
 	}
 }
+
+// The answer to the order was lost, it was paid at once, and the order list does not show it yet.
+func TestALostOrderThatWasPaidIsNotRecordedAsNotOrdered(t *testing.T) {
+	e := newEnv(t)
+	e.dev.SetPayment(devyandex.Payment{Script: devyandex.PaidAtOnce})
+	e.dev.LoseOrderAnswer(500, 0)
+	e.placed(e.quoted())
+	e.advance(time.Minute)
+	e.answer(historyPath, 200, `{"orders":[]}`)
+	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "nothing on the statement")
+	refused(t, err, "may be that order", "other_order_numbers")
+	if e.only().State != accounts.AttemptUnknown {
+		t.Fatal("settled")
+	}
+}
+
+func TestAnOldLastOrderDoesNotKeepALostOneOpen(t *testing.T) {
+	e := newEnv(t)
+	e.unclear()
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		body := ""
+		switch r.URL.Path {
+		case historyPath:
+			body = `{"orders":[]}`
+		case awaitingPath: // made long before, as its details say
+			body = `{"order_nr":"261208-00000001","status":{"id":4},"payment_status":{"id":2},"awaiting_payment":false}`
+		default:
+			return false
+		}
+		_, _ = io.WriteString(w, body)
+		return true
+	})
+	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "nothing on the statement")
+	must(t, err)
+	if e.only().State != accounts.AttemptFailed {
+		t.Fatal("still open")
+	}
+}
+
+func TestACancelledOrderWithItsPaymentOverIsRecordedAsPerhapsCharged(t *testing.T) {
+	e := newEnv(t)
+	e.numbered(devyandex.Payment{Script: devyandex.NeverApproved})
+	e.dev.CancelLastOrder()
+	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, true, "seen")
+	must(t, err)
+	if a := e.only(); a.State != accounts.AttemptFailed || a.Outcome != cancelledCharged {
+		t.Fatalf("%+v", a)
+	}
+}
+
+func TestALastOrderOfTheSameStoreMayBeTheLostOneWhateverItsNameAndTotal(t *testing.T) {
+	e := newEnv(t)
+	e.unclear()
+	e.on(func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.URL.Path == historyPath:
+			_, _ = io.WriteString(w, `{"orders":[]}`)
+		case r.URL.Path == awaitingPath:
+			_, _ = io.WriteString(w, `{"order_nr":"1-1","status":{"id":1},"payment_status":{"id":2},"awaiting_payment":false,
+				"cart":{"place_slug":"`+noodles+`","place":{"name":"Another name"},"decimal_total":"1"}}`)
+		case strings.HasSuffix(r.URL.Path, "order-details") || r.URL.Path == trackingPath:
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			return false
+		}
+		return true
+	})
+	_, err := e.p.Resolve(WithPersonChecked(ctx), person, noodles, false, "nothing on the statement")
+	refused(t, err, "may be that order")
+}

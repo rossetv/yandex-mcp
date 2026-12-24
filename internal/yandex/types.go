@@ -234,6 +234,9 @@ type Payment struct {
 	State     PaymentState `json:"state"`
 	VerifyURL string       `json:"verify_url,omitempty"` // the bank's page
 	Words     string       `json:"words,omitempty"`      // Yandex's own words
+	// MaybeCharged is set on a cancelled order whose payment was over: Yandex says the same of one that was
+	// paid and one that never was.
+	MaybeCharged bool `json:"maybe_charged,omitempty"`
 }
 
 // Order is one order of the history list.
@@ -245,7 +248,8 @@ type Order struct {
 	Total     *Money   `json:"total,omitempty"` // nil when Yandex's list gives no readable amount
 	Items     []string `json:"items"`           // titles only
 	ItemCount int      `json:"item_count"`
-	OnItsWay  bool     `json:"on_its_way"`
+	// Followed says Yandex shows the order's progress, which it still does for a while of one just cancelled.
+	Followed bool `json:"followed"`
 }
 
 // Tracking is the live state of an order on its way.

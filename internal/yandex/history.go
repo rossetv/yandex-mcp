@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 )
 
 const historyItems = 6
@@ -41,7 +40,7 @@ func (c *Client) History(ctx context.Context, token, cursor string) ([]Order, st
 					Name     string          `json:"name"`
 					Date     string          `json:"date"`
 					Cost     json.RawMessage `json:"cost_value"`
-					Currency string          `json:"currency"`
+					Currency json.RawMessage `json:"currency"`
 					Status   struct {
 						Text string `json:"text"`
 					} `json:"status"`
@@ -53,6 +52,9 @@ func (c *Client) History(ctx context.Context, token, cursor string) ([]Order, st
 					Total int `json:"total_items_number"`
 				} `json:"goods"`
 				Tracking *struct{} `json:"tracking"`
+				Progress *struct {
+					Title json.RawMessage `json:"title"`
+				} `json:"progress_bar_tracking"`
 			} `json:"widgets"`
 		} `json:"orders"`
 		Page   json.RawMessage `json:"pagination_settings"`
@@ -72,8 +74,12 @@ func (c *Client) History(ctx context.Context, token, cursor string) ([]Order, st
 		g := w.Widgets.General
 		o := Order{Number: cleanWords(w.Number), StoreName: cleanWords(g.Name), Date: cleanWords(g.Date),
 			Status: cleanWords(g.Status.Text), Items: []string{}, ItemCount: w.Widgets.Goods.Total,
-			OnItsWay: w.Widgets.Tracking != nil || slices.Contains(out.Update.Numbers, w.Number)}
-		if total, err := ParseMoney(scalar(g.Cost), g.Currency); err == nil {
+			Followed: w.Widgets.Tracking != nil || w.Widgets.Progress != nil || slices.Contains(out.Update.Numbers, w.Number)}
+		// An order that is followed can have its status there alone.
+		if o.Status == "" && w.Widgets.Progress != nil {
+			o.Status = cleanWords(scalar(w.Widgets.Progress.Title))
+		}
+		if total, err := ParseMoney(scalar(g.Cost), currencyCode(g.Currency)); err == nil {
 			o.Total = &total
 		}
 		for _, it := range w.Widgets.Goods.Items {
@@ -90,6 +96,18 @@ func (c *Client) History(ctx context.Context, token, cursor string) ([]Order, st
 		next = string(out.Page)
 	}
 	return orders, next, nil
+}
+
+// currencyCode reads a currency given as its code, or as an object with the code in it.
+func currencyCode(raw json.RawMessage) string {
+	if code := scalar(raw); code != "" {
+		return code
+	}
+	var named struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(raw, &named)
+	return named.Code
 }
 
 // OrderedItem is one line of an order's details, in Yandex's words.
@@ -109,19 +127,37 @@ type OrderDetail struct {
 	Lines  []string      `json:"lines,omitempty"` // the other rows, such as the sums
 }
 
-// detailText is a text of the details page: words, or an amount.
+// detailText is a text of the details page: words, or an amount, bare or inside other parts of the page.
 type detailText struct {
-	Value  json.RawMessage `json:"value"`
-	Amount json.RawMessage `json:"price_value"`
-	Text   *detailText     `json:"text"`
+	Value   json.RawMessage `json:"value"`
+	Amount  json.RawMessage `json:"price_value"`
+	Text    *detailText     `json:"text"`
+	Title   *detailText     `json:"title"`
+	Actual  *detailText     `json:"actual_price"`
+	Payload *detailText     `json:"payload"`
+}
+
+// UnmarshalJSON takes a bare text or number for the value itself, and passes over anything unreadable.
+func (t *detailText) UnmarshalJSON(raw []byte) error {
+	if scalar(raw) != "" {
+		t.Value = slices.Clone(raw)
+		return nil
+	}
+	var part struct {
+		Type json.RawMessage `json:"type"`
+	}
+	// A button's words tell nothing of the order.
+	if _ = json.Unmarshal(raw, &part); scalar(part.Type) == "text_button" {
+		return nil
+	}
+	type plain detailText
+	_ = json.Unmarshal(raw, (*plain)(t))
+	return nil
 }
 
 func (t *detailText) words(currency string) string {
-	switch {
-	case t == nil:
+	if t == nil {
 		return ""
-	case t.Text != nil:
-		return t.Text.words(currency)
 	}
 	if s := scalar(t.Value); s != "" {
 		return cleanWords(s)
@@ -129,11 +165,16 @@ func (t *detailText) words(currency string) string {
 	if s := scalar(t.Amount); s != "" {
 		return cleanWords(s + " " + currency)
 	}
+	for _, inner := range []*detailText{t.Text, t.Title, t.Actual, t.Payload} {
+		if s := inner.words(currency); s != "" {
+			return s
+		}
+	}
 	return ""
 }
 
 type detailProduct struct {
-	Name  string `json:"name"`
+	Name  *detailText `json:"name"`
 	Price struct {
 		Actual *detailText `json:"actual_price"`
 	} `json:"price"`
@@ -157,7 +198,6 @@ func (c *Client) OrderDetails(ctx context.Context, token, orderNr string) (Order
 				Payload struct {
 					Rows []struct {
 						Payload struct {
-							Text  *detailText `json:"text"`
 							Left  *detailText `json:"left_part"`
 							Right *detailText `json:"right_part"`
 						} `json:"payload"`
@@ -187,29 +227,18 @@ func (c *Client) OrderDetails(ctx context.Context, token, orderNr string) (Order
 	if o.Number != orderNr {
 		return OrderDetail{}, &shapeError{}
 	}
-	// A code, or an object with the code in it.
-	currency := scalar(o.Currency)
-	if currency == "" {
-		var named struct {
-			Code string `json:"code"`
-		}
-		_ = json.Unmarshal(o.Currency, &named)
-		currency = named.Code
-	}
+	currency := currencyCode(o.Currency)
 	d := OrderDetail{Number: o.Number, Date: cleanWords(o.Header.Created), Items: []OrderedItem{}}
 	item := func(p detailProduct, replacement bool) {
-		d.Items = append(d.Items, OrderedItem{Name: cleanWords(p.Name), Amount: p.Measurement.words(currency),
+		d.Items = append(d.Items, OrderedItem{Name: p.Name.words(currency), Amount: p.Measurement.words(currency),
 			Price: p.Price.Actual.words(currency), Replacement: replacement})
 	}
 	for _, s := range o.Sections {
 		for _, r := range s.Payload.Rows {
-			p := r.Payload
-			line := p.Text.words(currency)
-			if line == "" {
-				line = strings.Trim(p.Left.words(currency)+": "+p.Right.words(currency), ": ")
-			}
-			if line != "" {
-				d.Lines = append(d.Lines, line)
+			// Only what has something on both sides, such as a sum: a row of one text is the delivery address.
+			left, right := r.Payload.Left.words(currency), r.Payload.Right.words(currency)
+			if left != "" && right != "" {
+				d.Lines = append(d.Lines, left+": "+right)
 			}
 		}
 		for _, b := range s.Payload.Blocks {

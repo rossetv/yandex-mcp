@@ -13,6 +13,7 @@ import (
 func init() {
 	routes["POST /api/v1/orders"] = (*Server).createOrder
 	routes["GET /api/v1/orders/awaiting-payment"] = (*Server).awaitingPayment
+	routes["GET /api/v1/orders/{nr}"] = (*Server).oneOrder
 	routes["POST /api/v2/orders/{nr}/cancel"] = (*Server).cancelOrder
 }
 
@@ -24,7 +25,7 @@ type order struct {
 	quantities      []int // of each of items
 	total           int   // what the person pays
 	created, listed time.Time
-	hidden          bool // never listed as awaiting payment
+	hidden          bool // never given as the last order
 	steps           []step
 	reads           int
 	over            string // how it ended: done, cancelled or delivered; empty while unpaid
@@ -234,16 +235,62 @@ func (s *Server) ownOrder(p *person, nr string) *order {
 	return nil
 }
 
+// asOrder is an order as Yandex's own order calls give it.
+func (o *order) asOrder(payment map[string]any) map[string]any {
+	status := map[string]any{"id": 1, "title": "order.status.created"}
+	switch o.over {
+	case "cancelled":
+		status = map[string]any{"id": 5, "title": "order.status.cancelled"}
+	case "delivered":
+		status = map[string]any{"id": 4, "title": "order.status.delivered"}
+	}
+	return map[string]any{
+		"order_nr": o.nr, "cart": o.cart, "shipping_type": "delivery", "status": status, "payment_status": payment,
+		"awaiting_payment": o.over == "",
+	}
+}
+
+var unpaid = map[string]any{"id": 0, "title": "order.payment.status.unpaid", "type": 1}
+
+// awaitingPayment gives the person's last order since the Server started, whatever became of it.
 func (s *Server) awaitingPayment(c *call) (int, any) {
 	if c.person == nil {
 		return signedOut()
 	}
 	for _, o := range slices.Backward(s.orders) {
-		if o.owner == c.person.uid && o.over == "" && !o.hidden && !s.now().Before(o.listed) {
-			return http.StatusOK, map[string]any{"cart": o.cart, "order_nr": o.nr, "shipping_type": "delivery"}
+		if o.owner != c.person.uid || o.hidden || s.now().Before(o.listed) {
+			continue
 		}
+		payment := unpaid
+		switch o.over {
+		case "done", "delivered":
+			payment = map[string]any{"id": 2, "title": "order.payment.status.paid", "type": 1}
+		case "cancelled":
+			payment = map[string]any{"id": 3, "title": "order.payment.status.refunded", "type": 1}
+		}
+		return http.StatusOK, o.asOrder(payment)
 	}
 	return http.StatusOK, map[string]any{}
+}
+
+// oneOrder calls every order unpaid, as Yandex does even of one paid and refunded.
+func (s *Server) oneOrder(c *call) (int, any) {
+	if c.person == nil {
+		return signedOut()
+	}
+	o := s.ownOrder(c.person, c.r.PathValue("nr"))
+	if o == nil {
+		return http.StatusNotFound, map[string]any{"code": 404, "err": "Order not found"}
+	}
+	return http.StatusOK, o.asOrder(unpaid)
+}
+
+// CancelLastOrder cancels the last order made, as its store or the person in the app does.
+func (s *Server) CancelLastOrder() {
+	s.set(func() {
+		o := s.orders[len(s.orders)-1]
+		o.steps, o.reads, o.over = []step{done}, 0, "cancelled"
+	})
 }
 
 func (s *Server) cancelOrder(c *call) (int, any) {
@@ -274,6 +321,8 @@ func (s *Server) cancelOrder(c *call) (int, any) {
 		return refused()
 	case CancelAcceptedPaid:
 		o.steps, o.reads, o.over = scripts[PaidAtOnce], 0, "done"
+	case CancelAcceptedDone:
+		o.steps, o.reads, o.over = scripts[PaidAtOnce], 0, "cancelled"
 	default:
 		o.steps, o.reads, o.over = []step{{status: "cancelled"}}, 0, "cancelled"
 	}

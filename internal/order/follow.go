@@ -71,6 +71,8 @@ const (
 	// shownPaid and shownDelivered are on an order that a reading of Yandex settled as placed.
 	shownPaid      = "Yandex Eats shows it paid"
 	shownDelivered = "Yandex Eats shows it delivered"
+	// cancelledSince is on an order that was placed and that Yandex shows cancelled since.
+	cancelledSince = "Yandex Eats shows it cancelled since it was placed"
 	// Why an order went unpaid, in Attempt.Cause: empty on records that did not keep it.
 	causeRefused    = "refused"
 	causeUnapproved = "unapproved"
@@ -475,6 +477,8 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 			w.cancelSince = start
 		}
 		switch {
+		case cancelled && pay.MaybeCharged:
+			return f.settle(account, a, accounts.AttemptFailed, cancelledCharged)
 		case cancelled && a.Outcome == paidCancelled:
 			return f.settle(account, a, accounts.AttemptFailed, notPaidGiven)
 		case cancelled:
@@ -501,6 +505,9 @@ func (f *Follower) read(account string, a accounts.Attempt, w *watch) time.Durat
 		if _, err := p.Attempts.ChangeAttempt(account, a.Key, a.State, a.OrderNr, func(x *accounts.Attempt) { x.Cause = causeCancelled }); err != nil {
 			logUnrecorded(account, "why an order was not paid", err)
 			return maxPace
+		}
+		if pay.MaybeCharged {
+			return f.settle(account, a, accounts.AttemptFailed, cancelledCharged)
 		}
 		return f.settle(account, a, accounts.AttemptFailed, notPaid)
 	case !start.Before(a.Deadline):
@@ -638,9 +645,10 @@ func (f *Follower) giveUp(account string, a accounts.Attempt, w *watch, pay yand
 // its basket and its total are. Finding none proves nothing.
 func (f *Follower) look(account string, a accounts.Attempt, w *watch) time.Duration {
 	p, c := f.p, f.p.Preparer.Accounts.Client()
-	var found *yandex.AwaitingOrder
+	var found *yandex.LastOrder
 	err := p.ofLogin(f.ctx, account, a, func(ctx context.Context, token string) (err error) {
-		found, err = c.AwaitingPayment(ctx, token, a.Total.Currency)
+		// Also one that is paid already: its payment is read next.
+		found, err = c.LastOrder(ctx, token, a.Total.Currency)
 		return err
 	})
 	if f.ctx.Err() == nil && signedOut(err) {
@@ -649,7 +657,9 @@ func (f *Follower) look(account string, a accounts.Attempt, w *watch) time.Durat
 	}
 	// A long wait must still leave a last look.
 	wait := min(w.slower(maxPace, err), max(p.lookLeft(a)-minPace, maxPace))
-	if err != nil || found == nil || a.BasketID == "" || found.CartID != a.BasketID || found.Total == nil || *found.Total != a.Total {
+	// A cancelled one may be an earlier order of the same basket: taking it for this one would call this one
+	// not ordered.
+	if err != nil || found == nil || found.Cancelled || a.BasketID == "" || found.CartID != a.BasketID || found.Total == nil || *found.Total != a.Total {
 		return wait
 	}
 	rec, err := p.Attempts.Get(account)

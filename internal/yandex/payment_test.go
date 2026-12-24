@@ -27,7 +27,6 @@ func TestEachPaymentStatusIsRead(t *testing.T) {
 		"sbp token":                 {paymentJSON(`"status":"sbp_token_required"`, ``), PaymentBank},
 		"error":                     {paymentJSON(`"status":"error","error_message":"the card was declined"`, ``), PaymentRefused},
 		"cancelled":                 {paymentJSON(`"status":"cancelled","error_message":"x"`, ``), PaymentCancelled},
-		"done":                      {paymentJSON(`"status":"done","error_message":null`, `,"transparentPayment":null`), PaymentDone},
 		"done, still shown":         {paymentJSON(`"status":"done"`, `,"transparentPayment":{"screen":{}}`), PaymentUnclear},
 		"done with an error":        {paymentJSON(`"status":"done","error_message":"no"`, ``), PaymentUnclear},
 		"done with an error object": {paymentJSON(`"status":"done","error_message":{"text":"no"}`, ``), PaymentUnclear},
@@ -99,7 +98,7 @@ func TestAPaymentGivesThePauseAndTheBanksPage(t *testing.T) {
 
 func TestAnOrderAwaitingPaymentIsRead(t *testing.T) {
 	t.Parallel()
-	read := func(status int, body string) (*AwaitingOrder, error) {
+	read := func(status int, body string) (*LastOrder, error) {
 		return testClient(t, answer(status, body)).AwaitingPayment(context.Background(), offerToken, "KZT")
 	}
 	for name, body := range map[string]string{"empty": ``, "an empty object": `{}`, "nulls": `{"cart":null,"order_nr":null}`} {
@@ -173,6 +172,61 @@ func TestTheBanksPageIsOfTheSitesOwnDomain(t *testing.T) {
 			if kept := p.VerifyURL == link; kept != (domain == own) {
 				t.Errorf("%s: a link of %s gave %q", host, domain, p.VerifyURL)
 			}
+		}
+	}
+}
+
+// Yandex says done of the payment of a cancelled order too, so the order itself is asked.
+func TestADonePaymentIsPaidOnlyWhereTheOrderIsNotCancelled(t *testing.T) {
+	t.Parallel()
+	of := func(status string) string { return `{"order_nr":"` + madeUpOrderNr + `","status":` + status + `}` }
+	for name, x := range map[string]struct {
+		order string
+		want  PaymentState
+		fails bool
+	}{
+		"on its way":        {order: of(`{"id":1,"title":"order.status.created"}`), want: PaymentDone},
+		"cancelled":         {order: of(`{"id":5,"title":"order.status.cancelled"}`), want: PaymentCancelled},
+		"cancelled, titled": {order: of(`{"title":"order.status.cancelled"}`), want: PaymentCancelled},
+		"no status":         {order: of(`null`), fails: true},
+		"another order":     {order: `{"order_nr":"000000-00000002","status":{"id":1}}`, fails: true},
+	} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				_, _ = io.WriteString(w, x.order)
+				return
+			}
+			_, _ = io.WriteString(w, paymentJSON(`"status":"done","error_message":null`, `,"transparentPayment":null`))
+		})
+		p, _, err := c.PaymentStatus(context.Background(), offerToken, madeUpOrderNr)
+		if (err != nil) != x.fails || p.State != x.want || p.MaybeCharged != (x.want == PaymentCancelled) {
+			t.Errorf("%s: %+v, %v", name, p, err)
+		}
+	}
+}
+
+// awaiting-payment gives the last order even once nothing is awaited.
+func TestOnlyAnOrderThatIsStillToBePaidAwaitsPayment(t *testing.T) {
+	t.Parallel()
+	const created, cancelled = `{"id":1,"title":"order.status.created"}`, `{"id":5,"title":"order.status.cancelled"}`
+	const unpaid, paid, refunded = `{"id":0,"title":"order.payment.status.unpaid"}`, `{"id":2,"title":"order.payment.status.paid"}`,
+		`{"id":3,"title":"order.payment.status.refunded"}`
+	for name, x := range map[string]struct {
+		status, payment, awaiting string
+		awaits                    bool
+	}{
+		"unpaid":                         {created, unpaid, "true", true},
+		"cancelled and refunded":         {cancelled, refunded, "false", false},
+		"cancelled and never paid":       {cancelled, unpaid, "false", false},
+		"paid and on its way":            {created, paid, "false", false},
+		"unpaid, though not awaited":     {created, unpaid, "false", true},
+		"of a payment that is not known": {created, "null", "false", true},
+	} {
+		body := `{"order_nr":"` + madeUpOrderNr + `","cart":{"place_slug":"made_up_shop"},"status":` + x.status +
+			`,"payment_status":` + x.payment + `,"awaiting_payment":` + x.awaiting + `}`
+		a, err := testClient(t, answer(200, body)).AwaitingPayment(context.Background(), offerToken, "KZT")
+		if err != nil || (a != nil) != x.awaits {
+			t.Errorf("%s: %+v, %v", name, a, err)
 		}
 	}
 }
