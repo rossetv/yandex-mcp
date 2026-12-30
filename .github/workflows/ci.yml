@@ -201,12 +201,53 @@ jobs:
         with:
           fail-on-severity: moderate
 
+  # A pull request builds the image with a token that can only read. Publishing is a job of its own.
   docker-build:
     name: Build (${{ matrix.platform.arch }})
-    # The PR build validates the Dockerfile alongside the checks; nothing publishes from a pull
-    # request. A docs-only change builds nothing: the condition is on the steps, because a skipped
+    # A docs-only change builds nothing: the condition is on the steps, because a skipped
     # matrix job never expands its name, and the required checks would not report.
     needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ${{ matrix.platform.runner }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - arch: amd64
+            runner: ubuntu-latest
+            target: linux/amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: linux/arm64
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: needs.changes.outputs.code != 'false'
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        if: needs.changes.outputs.code != 'false'
+
+      - name: Build
+        if: needs.changes.outputs.code != 'false'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform.target }}
+          push: false
+          # Per-arch gha cache scope so the two legs don't clobber each other.
+          cache-from: type=gha,scope=${{ matrix.platform.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.platform.arch }}
+          # Provenance/SBOM stays off: it fetches the PR's git context from the
+          # public endpoint, which 500s on Dependabot PRs.
+          provenance: false
+          sbom: false
+
+  docker-push:
+    name: Push (${{ matrix.platform.arch }})
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.platform.runner }}
 
     permissions:
@@ -227,41 +268,20 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        if: needs.changes.outputs.code == 'true'
         with:
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
-        if: needs.changes.outputs.code == 'true'
 
       - name: Login to GitHub Container Registry
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build (PR validation)
-        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
-        with:
-          context: .
-          platforms: ${{ matrix.platform.target }}
-          push: false
-          # Per-arch gha cache scope so the two legs don't clobber each other.
-          cache-from: type=gha,scope=${{ matrix.platform.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.platform.arch }}
-          # Provenance/SBOM stays off: it fetches the PR's git context from the
-          # public endpoint, which 500s on Dependabot PRs, and it complicates
-          # the digest-pinned push below. PR builds only validate that the
-          # Dockerfile compiles natively on each arch.
-          provenance: false
-          sbom: false
-
       - name: Build and push
         id: build
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
@@ -275,14 +295,12 @@ jobs:
           sbom: false
 
       - name: Export digest
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           mkdir -p "${{ runner.temp }}/digests"
           digest="${{ steps.build.outputs.digest }}"
           touch "${{ runner.temp }}/digests/${digest#sha256:}"
 
       - name: Upload digest
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: digest-${{ matrix.platform.arch }}
@@ -294,13 +312,13 @@ jobs:
   # attach the human tags. Cheap (no build) — just a registry-side manifest op.
   docker-merge:
     name: Docker manifest push
-    needs: [docker-build, tests, lint, secret-scan, vulnerability-scan, dependency-review, changes]
+    needs: [docker-push, tests, lint, secret-scan, vulnerability-scan, dependency-review, changes]
     # The tests, lint and vulnerability scan must have succeeded on this commit. The secret scan and
     # dependency review are pull-request checks, so skipped is fine for them, but a failed or
     # cancelled check still stops the publish.
     if: >-
       ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-          && needs.docker-build.result == 'success'
+          && needs.docker-push.result == 'success'
           && needs.tests.result == 'success' && needs.lint.result == 'success'
           && needs.vulnerability-scan.result == 'success'
           && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
