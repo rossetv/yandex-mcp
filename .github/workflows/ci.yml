@@ -43,7 +43,8 @@ jobs:
         run: |
           set -o pipefail
           # Only a pull request may skip a check: whatever can be published runs them all.
-          if [ "$EVENT" = pull_request ] && changed="$(git -c core.quotepath=false diff --no-renames --name-only HEAD^1 HEAD)"; then
+          # An empty list runs them all too.
+          if [ "$EVENT" = pull_request ] && changed="$(git -c core.quotepath=false diff --no-renames --name-only HEAD^1 HEAD)" && [ -n "$changed" ]; then
             echo "$changed"
             # Documentation alone runs no code check.
             if grep -qvE '^(docs/|.*\.md$|LICENSE$)' <<< "$changed"; then
@@ -64,8 +65,9 @@ jobs:
   tests:
     name: Tests
     # Runs on pull requests and again on main, so an image is only published from tested code.
-    if: needs.changes.outputs.code == 'true'
+    # A skipped required check counts as passed, so only a sure "nothing changed" skips one.
     needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -90,8 +92,8 @@ jobs:
 
   lint:
     name: Lint (gofmt, go vet, golangci-lint)
-    if: needs.changes.outputs.code == 'true'
     needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -157,8 +159,8 @@ jobs:
 
   vulnerability-scan:
     name: Vulnerability scan (govulncheck)
-    if: needs.changes.outputs.code == 'true'
     needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -181,7 +183,7 @@ jobs:
     name: Dependency review
     needs: changes
     # Only a pull request that changes what is installed: go.mod or go.sum.
-    if: github.event_name == 'pull_request' && needs.changes.outputs.deps == 'true'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.deps != 'false' }}
     runs-on: ubuntu-latest
 
     permissions:
